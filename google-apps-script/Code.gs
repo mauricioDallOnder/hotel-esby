@@ -33,9 +33,10 @@ function table_(collection) {
   if (headers.length > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
   const existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
   // Append-only upgrades preserve existing columns and every historical row.
-  if (collection === 'roomInspections') {
+  if (collection === 'roomInspections' || collection === 'inventory') {
     const firstMissing = existing.findIndex(value => !value);
-    if (firstMissing >= headers.indexOf('Poignée dégagée') && existing.slice(0, firstMissing).join('|') === headers.slice(0, firstMissing).join('|') && existing.slice(firstMissing).every(value => !value)) {
+    const firstExtension = collection === 'inventory' ? HEADERS.length : headers.indexOf('Poignée dégagée');
+    if (firstMissing >= firstExtension && existing.slice(0, firstMissing).join('|') === headers.slice(0, firstMissing).join('|') && existing.slice(firstMissing).every(value => !value)) {
       sheet.getRange(1, firstMissing + 1, 1, headers.length - firstMissing).setValues([headers.slice(firstMissing)]).setFontWeight('bold');
     }
   }
@@ -71,7 +72,7 @@ function doPost(e) {
       const file = DriveApp.getFileById(photoIds[index]);
       return json_({ ok: true, data: { base64: Utilities.base64Encode(file.getBlob().getBytes()) } });
     }
-    if (['listInventory', 'commitInventory', 'commitInventoryV2'].includes(input.action)) {
+    if (['listInventory', 'commitInventory', 'commitInventoryV2', 'commitInventoryV3'].includes(input.action)) {
       lock = LockService.getScriptLock(); lock.waitLock(20000);
       const inventory = records_('inventory');
       if (input.action === 'listInventory') return json_({ ok: true, data: inventory });
@@ -261,16 +262,20 @@ function syncRoomIssue_(input, record) {
 function commitInventory_(records, input) {
   const command = input.command;
   const uuid = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
-  if (!command || !['create', 'move'].includes(command.action) || !uuid.test(command.id) ||
-      !/^[a-f0-9]{64}$/.test(input.hash) || typeof command.actor !== 'string' || !command.actor.trim() || command.actor.length > 200 ||
-      !(command.room === null || command.room === InventoryLogic.receptionLocation || ROOM_GROUPS.some(group => group.rooms.includes(command.room)))) throw requestError_('Équipement ou emplacement invalide.');
+  if (!command || !['create', 'move', 'setCommissionedOn'].includes(command.action) || !uuid.test(command.id) ||
+      !/^[a-f0-9]{64}$/.test(input.hash) || typeof command.actor !== 'string' || !command.actor.trim() || command.actor.length > 200)
+    throw requestError_('Équipement ou auteur invalide.');
+  if (command.action !== 'setCommissionedOn' && !(command.room === null || command.room === InventoryLogic.receptionLocation ||
+      ROOM_GROUPS.some(group => group.rooms.includes(command.room)))) throw requestError_('Emplacement invalide.');
+  if ((command.action === 'setCommissionedOn' || command.commissionedOn !== undefined) &&
+      (input.action !== 'commitInventoryV3' || command.action === 'move')) throw requestError_('Commande de mise en service invalide.');
   if (command.notes !== undefined && (typeof command.notes !== 'string' || command.notes.length > InventoryLogic.inventoryNotesLimit))
     throw requestError_('Observations invalides.');
   if (command.action === 'create' && (!['microwave', 'fridge'].includes(command.kind) ||
       typeof command.photoData !== 'string' || command.photoData.length > 500000 ||
       !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(command.photoData))) throw requestError_('Photo ou catégorie invalide.');
-  if (command.action === 'move' && (!uuid.test(command.operationId) || !Number.isInteger(command.expectedVersion) || command.expectedVersion < 1))
-    throw requestError_('Déplacement invalide.');
+  if (command.action !== 'create' && (!uuid.test(command.operationId) || !Number.isInteger(command.expectedVersion) || command.expectedVersion < 1))
+    throw requestError_('Modification invalide.');
   const plan = InventoryLogic.planInventory(records, command, input.hash, new Date().toISOString());
   if (plan.error) return json_({ ok: false, code: plan.code, error: plan.error });
   if (!plan.replay) {
@@ -281,7 +286,7 @@ function commitInventory_(records, input) {
       plan.record.photoId = files.hasNext() ? files.next().getId() :
         folder.createFile(Utilities.newBlob(Utilities.base64Decode(command.photoData.split(',')[1]), 'image/jpeg', filename)).getId();
     }
-    writeRecord_('inventory', plan.record, false, command.action === 'move');
+    writeRecord_('inventory', plan.record, false, command.action !== 'create');
   }
   return json_({ ok: true, data: plan.record });
 }
@@ -306,11 +311,13 @@ function recordRow_(collection, record, isEntry) {
       row = visible.map(safe).concat(chunks.map(chunk => 'j' + chunk), extra.map(safe));
     }
     if (collection === 'inventory') {
-      const last = record.history[record.history.length - 1];
+      const changes = record.commissioningChanges || [];
+      const latestChange = changes[changes.length - 1];
+      const last = latestChange && latestChange.version === record.version ? latestChange : record.history[record.history.length - 1];
       const location = record.room === InventoryLogic.receptionLocation ? 'Réception' : record.room || 'Réserve';
       row = [record.id, record.version, record.number, location, InventoryLogic.inventoryKindLabels[record.kind],
         record.history[0].at, record.history.length - 1, last.actor, 'https://drive.google.com/file/d/' + record.photoId + '/view', last.at]
-        .map(safe).concat(chunks.map(chunk => 'j' + chunk));
+        .map(safe).concat(chunks.map(chunk => 'j' + chunk), record.commissionedOn === null ? 'Pas encore mis en service' : record.commissionedOn || '');
     }
     if (collection === 'workEvents') {
       row = [record.id, record.version, record.date, record.room || '', record.notes, record.kind, '', record.actor, '', record.updatedAt].map(safe).concat(chunks.map(chunk => 'j' + chunk));
@@ -564,7 +571,7 @@ function dispatchLaundryNotifications() {
 const ROOM_CHECK_KEYS = ['taps', 'switches', 'leaks', 'lights', 'smoke', 'damage', 'window', 'bed', 'mattress', 'fridge', 'door_handle_clear', 'door_closer', 'radiator_clear', 'room_clutter'];
 function headers_(collection) {
   const data = HEADERS.slice(10);
-  if (collection === 'inventory') return ['ID', 'Version', 'N° inventaire', 'Emplacement', 'Équipement', 'Ajouté le', 'Déplacements', 'Auteur', 'Photo Drive', 'Modifié le'].concat(data);
+  if (collection === 'inventory') return ['ID', 'Version', 'N° inventaire', 'Emplacement', 'Équipement', 'Ajouté le', 'Déplacements', 'Auteur', 'Photo Drive', 'Modifié le'].concat(data, ['Date de mise en service']);
   if (collection === 'workEvents') return ['ID', 'Version', 'Date', 'Chambre', 'Texte', 'Type de suivi', 'Réservé', 'Auteur', 'Réservé 2', 'Enregistré le'].concat(data);
   if (collection === 'familyEvents') return ['ID', 'Version', 'Date', 'Chambre', 'Famille', 'Événement', 'Signalé par', 'Observations', 'Photo Drive', 'Modifié le'].concat(data, ['Retour prévu']);
   if (collection === 'roomInspections') return ['ID', 'Version', 'Date', 'Chambre', 'Inspecteur', 'État', 'Ménage', 'Observations', 'Photo Drive', 'Modifié le'].concat(data, ['Moquette', 'Détail moquette', 'Micro-ondes', 'Robinets', 'Interrupteurs', 'Aucune fuite', 'Éclairage', 'Détecteur fumée', 'Rien de cassé', 'Fenêtre', 'Lit', 'Matelas', 'Minibar', 'Poignée dégagée', 'Ferme-porte', 'Chauffage / radiateur', 'Chambre encombrée d’affaires']);
@@ -1586,6 +1593,7 @@ var exports = {};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inventoryNotesLimit = exports.receptionLocation = exports.inventoryKindLabels = void 0;
 exports.inventoryLocationLabel = inventoryLocationLabel;
+exports.inventoryReceipt = inventoryReceipt;
 exports.planInventory = planInventory;
 exports.publicInventoryItem = publicInventoryItem;
 exports.inventoryKindLabels = { microwave: "Micro-ondes", fridge: "Réfrigérateur" };
@@ -1596,35 +1604,60 @@ function inventoryLocationLabel(room) {
         return "Réception";
     return room ? `Chambre ${room}` : "Réserve";
 }
+function inventoryReceipt(record, operationId) {
+    var _a, _b;
+    return (_a = record.history.find(event => event.operationId === operationId)) !== null && _a !== void 0 ? _a : (_b = record.commissioningChanges) === null || _b === void 0 ? void 0 : _b.find(change => change.operationId === operationId);
+}
+const parisDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" });
+function validCommissioningDate(value, at) {
+    if (value === null)
+        return true;
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+        return false;
+    const parsed = new Date(value + "T00:00:00Z");
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value && value <= parisDay.format(new Date(at));
+}
 // Called inside the same critical section as the write, by Node and Apps Script.
 function planInventory(records, command, hash, at) {
     const current = records.find(item => item.id === command.id);
     const operationId = command.action === "create" ? command.id : command.operationId;
-    const accepted = current === null || current === void 0 ? void 0 : current.history.find(event => event.operationId === operationId);
+    const accepted = current && inventoryReceipt(current, operationId);
     if (current && accepted) {
         return accepted.hash === hash ? { record: current, replay: true }
             : { error: "Cette demande a déjà été enregistrée avec un contenu différent.", code: 409 };
     }
-    const event = { at, room: command.room, actor: command.actor, operationId, hash,
-        ...(command.notes && { notes: command.notes }) };
+    if ((command.action === "setCommissionedOn" || (command.action === "create" && command.commissionedOn !== undefined)) &&
+        !validCommissioningDate(command.commissionedOn, at)) {
+        return { error: "Indiquez une date de mise en service valide, au plus tard aujourd’hui.", code: 400 };
+    }
+    const event = { at, actor: command.actor, operationId, hash,
+        ...("notes" in command && command.notes && { notes: command.notes }) };
     if (command.action === "create") {
         if (current)
             return { error: "Cet équipement existe déjà.", code: 409 };
         const sequence = records.reduce((max, item) => Math.max(max, Number(item.number.slice(4))), 0) + 1;
         const number = "INV-" + String(sequence).padStart(4, "0");
         return { replay: false, record: { id: command.id, number, kind: command.kind, room: command.room,
-                version: 1, photoId: "", history: [event] } };
+                ...(command.commissionedOn !== undefined && { commissionedOn: command.commissionedOn }),
+                version: 1, photoId: "", history: [{ ...event, room: command.room }] } };
     }
     if (!current)
         return { error: "Équipement introuvable.", code: 404 };
     if (current.version !== command.expectedVersion)
-        return { error: "Cet équipement a été déplacé. Actualisez sa fiche.", code: 409 };
+        return { error: "Cet équipement a été modifié. Actualisez sa fiche.", code: 409 };
+    const version = current.version + 1;
+    if (command.action === "setCommissionedOn") {
+        const change = { ...event, version, commissionedOn: command.commissionedOn };
+        return { replay: false, record: { ...current, version, commissionedOn: change.commissionedOn,
+                commissioningChanges: [...(current.commissioningChanges || []), change] } };
+    }
     if (current.room === command.room)
         return { error: "Cet équipement se trouve déjà à cet emplacement.", code: 409 };
-    return { replay: false, record: { ...current, room: command.room, version: current.version + 1, history: [...current.history, event] } };
+    return { replay: false, record: { ...current, room: command.room, version, history: [...current.history, { ...event, room: command.room }] } };
 }
 function publicInventoryItem(record) {
     return { id: record.id, number: record.number, kind: record.kind, room: record.room, version: record.version,
+        ...(record.commissionedOn !== undefined && { commissionedOn: record.commissionedOn }),
         history: record.history.map(({ at, room, actor, notes }) => ({ at, room, actor, ...(notes && { notes }) })) };
 }
 

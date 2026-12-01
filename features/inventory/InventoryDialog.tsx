@@ -2,19 +2,20 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack,
+  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack,
   TextField, Typography, useMediaQuery, useTheme,
 } from "@mui/material";
 import CameraAltOutlined from "@mui/icons-material/CameraAltOutlined";
 import { PhotoCaptureButton } from "@/components/PhotoCaptureButton";
 import { useAppContext } from "@/context/AppContext";
-import { createId } from "@/lib/domain";
+import { createId, today } from "@/lib/domain";
 import { inventoryKindLabels, inventoryLocationLabel, inventoryNotesLimit, receptionLocation, type InventoryItem, type InventoryKind } from "@/lib/inventory";
 import { compressPhoto } from "@/lib/photos";
 import { roomGroups } from "@/lib/rooms";
 
-export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
-  item?: InventoryItem;
+export type InventoryDialogAction = { action: "create"; item?: never } | { action: "move" | "setCommissionedOn"; item: InventoryItem };
+
+export function InventoryDialog({ action, item, onSaved, onClose, onConflict }: InventoryDialogAction & {
   onSaved: (item: InventoryItem) => void;
   onClose: () => void;
   onConflict: () => void;
@@ -26,6 +27,8 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
   const [location, setLocation] = useState(item ? "" : "reserve");
   const [actor, setActor] = useState("");
   const [notes, setNotes] = useState("");
+  const [serviceDate, setServiceDate] = useState(item?.commissionedOn || "");
+  const [notInService, setNotInService] = useState(false);
   const [photo, setPhoto] = useState("");
   const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -33,7 +36,9 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
   const [conflict, setConflict] = useState(false);
   const locked = useRef(false);
   const busy = preparing || saving;
-  const title = item ? "Déplacer l’équipement" : "Ajouter un équipement";
+  const editingDate = action === "setCommissionedOn";
+  const commissionedOn = notInService ? null : serviceDate;
+  const title = editingDate ? "Date de mise en service" : item ? "Déplacer l’équipement" : "Ajouter un équipement";
 
   async function selectPhoto(file: File) {
     setPreparing(true);
@@ -47,15 +52,20 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
     event.preventDefault();
     if (busy || locked.current) return;
     if (!item && !photo) { setError("Prenez une photo de l’équipement ou choisissez-en une dans la galerie."); return; }
-    if (!actor.trim()) { setError("Indiquez le nom de la personne qui enregistre cet emplacement."); return; }
+    if (!actor.trim()) { setError("Indiquez votre nom."); return; }
+    if (action !== "move" && commissionedOn !== null && (!commissionedOn || commissionedOn > today())) {
+      setError("Indiquez une date de mise en service passée ou celle d’aujourd’hui.");
+      return;
+    }
     locked.current = true;
     setSaving(true);
     setError("");
     const room = location === "reserve" ? null : location;
     const placement = { actor: actor.trim(), room, ...(notes.trim() && { notes: notes.trim() }) };
-    const command = item
-      ? { ...placement, action: "move", id: item.id, operationId, expectedVersion: item.version }
-      : { ...placement, action: "create", id: operationId, kind, photoData: photo };
+    const command = editingDate
+      ? { action, id: item.id, operationId, expectedVersion: item.version, actor: actor.trim(), commissionedOn }
+      : item ? { ...placement, action, id: item.id, operationId, expectedVersion: item.version }
+      : { ...placement, action, id: operationId, kind, photoData: photo, commissionedOn };
     try {
       const result = await request("/api/inventory", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
@@ -80,7 +90,7 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
             <option value="">Choisir le type</option>
             {Object.entries(inventoryKindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </TextField>}
-          <TextField select required label={item ? "Nouvel emplacement" : "Emplacement"} value={location} disabled={busy}
+          {!editingDate && <TextField select required label={item ? "Nouvel emplacement" : "Emplacement"} value={location} disabled={busy}
             onChange={event => setLocation(event.target.value)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
             {item && <option value="">Choisir la destination</option>}
             <option value="reserve" disabled={!!item && item.room === null}>Réserve</option>
@@ -88,11 +98,18 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
             {roomGroups.map(group => <optgroup key={group.label} label={group.label}>
               {group.rooms.map(room => <option key={room} value={room} disabled={room === item?.room}>Chambre {room}</option>)}
             </optgroup>)}
-          </TextField>
+          </TextField>}
+          {action !== "move" && <Stack spacing={0.25}>
+            <TextField type="date" label="Date de mise en service" required={!notInService} disabled={busy || notInService}
+              value={notInService ? "" : serviceDate} onChange={event => setServiceDate(event.target.value)}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today() } }} />
+            {(!item || item.commissionedOn === undefined) && <FormControlLabel label="Pas encore mis en service"
+              control={<Checkbox checked={notInService} disabled={busy} onChange={event => setNotInService(event.target.checked)} />} />}
+          </Stack>}
           <TextField required label="Votre nom" value={actor} disabled={busy} onChange={event => setActor(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 120, autoComplete: "off" } }} />
-          <TextField multiline minRows={2} label="Observations (facultatif)" value={notes} disabled={busy}
-            onChange={event => setNotes(event.target.value)} slotProps={{ htmlInput: { maxLength: inventoryNotesLimit } }} />
+          {!editingDate && <TextField multiline minRows={2} label="Observations (facultatif)" value={notes} disabled={busy}
+            onChange={event => setNotes(event.target.value)} slotProps={{ htmlInput: { maxLength: inventoryNotesLimit } }} />}
           {!item && <Stack spacing={1}>
             <Typography variant="subtitle2">Photo de l’équipement *</Typography>
             {photo && <Box component="img" src={photo} alt="Aperçu de la photo de l’équipement"
@@ -114,8 +131,8 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
       </DialogContent>
       <DialogActions sx={{ flexWrap: "wrap", p: 2 }}>
         <Button onClick={onClose} disabled={busy}>Annuler</Button>
-        <Button type="submit" variant="contained" disabled={busy || conflict}>
-          {saving ? "Enregistrement…" : item ? "Confirmer le déplacement" : "Enregistrer l’équipement"}
+        <Button type="submit" variant="contained" disabled={busy || conflict || (editingDate && commissionedOn === item.commissionedOn)}>
+          {saving ? "Enregistrement…" : editingDate ? "Enregistrer la date" : item ? "Confirmer le déplacement" : "Enregistrer l’équipement"}
         </Button>
       </DialogActions>
     </Box>
