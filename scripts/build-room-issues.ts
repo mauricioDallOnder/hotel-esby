@@ -22,6 +22,11 @@ function workBundle() {
 }
 const path = "google-apps-script/Code.gs";
 const original = readFileSync(path, "utf8").split("// BEGIN GENERATED ROOM ISSUE MATCHING")[0];
+const inventory = ts.transpileModule(readFileSync("lib/inventory.ts", "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2019, module: ts.ModuleKind.CommonJS },
+}).outputText;
+const inventoryBundle = `// BEGIN GENERATED INVENTORY — npm run build:apps-script\nvar InventoryLogic = (function () {\nvar exports = {};\n${inventory}\nreturn exports;\n})();\n// END GENERATED INVENTORY\n`;
+const generated = original + roomIssueBundle() + workBundle() + inventoryBundle;
 if (process.argv.includes("--check")) {
-  if (readFileSync(path, "utf8") !== original + roomIssueBundle() + workBundle()) throw new Error("Run npm run build:apps-script before committing.");
-} else writeFileSync(path, original + roomIssueBundle() + workBundle());
+  if (readFileSync(path, "utf8") !== generated) throw new Error("Run npm run build:apps-script before committing.");
+} else writeFileSync(path, generated);

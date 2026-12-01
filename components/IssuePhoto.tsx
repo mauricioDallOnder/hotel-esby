@@ -18,7 +18,7 @@ export function IssuePhoto({
   alt: string;
   width?: string;
   lazy?: boolean;
-  collection?: "issues" | "roomInspections";
+  collection?: "issues" | "roomInspections" | "inventory";
   photoCount?: number;
 }) {
   const source = photoSource(issueId, index, collection);
@@ -27,7 +27,7 @@ export function IssuePhoto({
 }
 
 function PhotoFrame({ issueId, collection, source, index, alt, width, lazy, photoCount }: {
-  issueId: string; collection: "issues" | "roomInspections"; source: string; index: number; alt: string; width: string; lazy: boolean; photoCount: number;
+  issueId: string; collection: "issues" | "roomInspections" | "inventory"; source: string; index: number; alt: string; width: string; lazy: boolean; photoCount: number;
 }) {
   const [ready, setReady] = useState(false);
   const [expanded, setExpanded] = useState(false);

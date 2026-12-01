@@ -40,6 +40,7 @@ type Context = Data & {
   saveError: string;
   clearSaveError: () => void;
   cachedAt: string;
+  request: (url: string, options?: RequestInit) => Promise<unknown>;
   refresh: (fresh?: boolean) => Promise<void>;
   readRecoveryState: () => Promise<State>;
   importOccupancy: (batch: OccupancyImport) => Promise<void>;
@@ -379,6 +380,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         saveError,
         clearSaveError: () => setSaveError(""),
         cachedAt,
+        request,
         refresh,
         readRecoveryState,
         importOccupancy,

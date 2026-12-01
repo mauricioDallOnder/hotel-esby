@@ -9,6 +9,8 @@ import { commandOperation, hasCommandReceipt, isCommandReplay, stampCommandRecei
 import { isRoomCondition, prepareRoomInspection, validateRoomIssuePlan } from "./roomIssueMatching";
 import { hasInspectionUpdates } from "./roomInspectionReceipt";
 import { ReadCache } from "./readCache";
+import { planInventory, publicInventoryItem, type InventoryRecord } from "./inventory";
+import { inventoryCommandSchema } from "./inventorySchema";
 import {
   applyCommand,
   DomainError,
@@ -60,7 +62,7 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url))
     throw new DomainError("URL Google Apps Script invalide.", 503);
     
-  const readOnly = ["list", "photo", "laundryPushList", "laundryPushStatus"].includes(String(payload.action));
+  const readOnly = ["list", "photo", "listInventory", "laundryPushList", "laundryPushStatus"].includes(String(payload.action));
   const started = Date.now();
   
   for (let attempt = 0; ; attempt++) {
@@ -116,6 +118,8 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       );
     }
     
+    if (!result.ok && ["listInventory", "commitInventory"].includes(String(payload.action)) && result.error === "Action invalide.")
+      throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’inventaire.", 503);
     if (!result.ok && payload.action === "importOccupancy" && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’import des séjours.", 503);
     if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
@@ -241,7 +245,7 @@ function releasePhotoToken() {
   }
 }
 
-export async function readPhoto(issueId: string, index = 0, collection: "issues" | "roomInspections" = "issues"): Promise<Buffer> {
+export async function readPhoto(issueId: string, index = 0, collection: "issues" | "roomInspections" | "inventory" = "issues"): Promise<Buffer> {
   if (!/^[\da-f-]{36}$/i.test(issueId) || !Number.isInteger(index) || index < 0 || index >= MAX_ISSUE_PHOTOS)
     throw new DomainError("Photo introuvable.", 404);
     
@@ -259,6 +263,11 @@ export async function readPhoto(issueId: string, index = 0, collection: "issues"
     });
   }
   
+  if (collection === "inventory") {
+    if (index !== 0 || !localInventory().some(item => item.id === issueId))
+      throw new DomainError("Photo introuvable.", 404);
+    return readFileSync(path.join(directory(), "photos", "inventory-" + issueId + ".jpg"));
+  }
   const issue = ((await readState())[collection] || []).find((i) => i.id === issueId);
   const photoId = issue && issuePhotoIds(issue)[index];
   
@@ -268,6 +277,50 @@ export async function readPhoto(issueId: string, index = 0, collection: "issues"
     throw new DomainError("Photo invalide.");
     
   return readFileSync(path.join(directory(), "photos", photoId + ".jpg"));
+}
+
+function localInventory(): InventoryRecord[] {
+  try { return JSON.parse(readFileSync(path.join(directory(), "inventory.json"), "utf8")); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export async function listInventory() {
+  const records = storageMode() === "sheets"
+    ? await google<InventoryRecord[]>({ action: "listInventory" })
+    : localInventory();
+  return records.map(publicInventoryItem);
+}
+
+export async function executeInventory(input: unknown) {
+  const command = inventoryCommandSchema.parse(input);
+  const hash = createHash("sha256").update(JSON.stringify(command)).digest("hex");
+  if (storageMode() === "sheets") {
+    const record = await google<InventoryRecord>({ action: "commitInventory", command, hash });
+    const operationId = command.action === "create" ? command.id : command.operationId;
+    if (record?.id !== command.id || !record.photoId ||
+      !record.history?.some(event => event.operationId === operationId && event.hash === hash))
+      throw new DomainError("Google n’a pas confirmé l’enregistrement. Réessayez la même demande.", 503);
+    return publicInventoryItem(record);
+  }
+  // Synchronous critical section, matching the single-process local driver.
+  const records = localInventory();
+  const plan = planInventory(records, command, hash, new Date().toISOString());
+  if ("error" in plan) throw new DomainError(plan.error, plan.code);
+  if (plan.replay) return publicInventoryItem(plan.record);
+  if (command.action === "create") {
+    mkdirSync(path.join(directory(), "photos"), { recursive: true });
+    plan.record.photoId = "inventory-" + command.id;
+    writeFileSync(path.join(directory(), "photos", plan.record.photoId + ".jpg"),
+      Buffer.from(command.photoData.split(",")[1], "base64"), { mode: 0o600 });
+  }
+  const next = [...records.filter(item => item.id !== command.id), plan.record];
+  const temp = path.join(directory(), "inventory." + crypto.randomUUID() + ".tmp");
+  writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
+  renameSync(temp, path.join(directory(), "inventory.json"));
+  return publicInventoryItem(plan.record);
 }
 
 // New entries are immutable and idempotent: a retry returns the original receipt.

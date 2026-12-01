@@ -14,7 +14,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     
     const url = new URL(request.url);
     const index = Number(url.searchParams.get("index") ?? "0");
-    const collection = url.searchParams.get("collection") === "roomInspections" ? "roomInspections" : "issues";
+    const source = url.searchParams.get("collection");
+    const collection = source === "roomInspections" || source === "inventory" ? source : "issues";
     
     const photo = await readPhoto(id, index, collection);
     const etag = `"${createHash("sha256").update(photo).digest("hex")}"`;
