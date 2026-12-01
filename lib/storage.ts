@@ -6,10 +6,10 @@ import { occupancyImportSchema } from "./occupancyImport";
 import { today } from "./domain";
 import { planOccupancyImport, validateWorkEntry, validateWorkPredecessor } from "./work";
 import { commandOperation, hasCommandReceipt, isCommandReplay, stampCommandReceipt } from "./commandReceipt";
-import { isRoomCondition, prepareRoomInspection, validateRoomIssuePlan } from "./roomIssueMatching";
+import { isRoomCondition, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
 import { hasInspectionUpdates } from "./roomInspectionReceipt";
 import { ReadCache } from "./readCache";
-import { planInventory, publicInventoryItem, type InventoryRecord } from "./inventory";
+import { planInventory, publicInventoryItem, receptionLocation, type InventoryRecord } from "./inventory";
 import { inventoryCommandSchema } from "./inventorySchema";
 import {
   applyCommand,
@@ -118,11 +118,11 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       );
     }
     
-    if (!result.ok && ["listInventory", "commitInventory"].includes(String(payload.action)) && result.error === "Action invalide.")
+    if (!result.ok && ["listInventory", "commitInventory", "commitInventoryV2"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’inventaire.", 503);
     if (!result.ok && payload.action === "importOccupancy" && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’import des séjours.", 503);
-    if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
+    if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitRoomInspectionV6", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError(["commitIssueV2", "commitIssueV3", "commitIssueV4"].includes(String(payload.action))
         ? "Mettez à jour et redéployez le fichier Google Apps Script avant d’enregistrer ce problème. Votre demande est conservée sur cet appareil."
         : "Mettez à jour et redéployez le fichier Google Apps Script avant de synchroniser ces modifications. Elles restent conservées sur cet appareil.", 503);
@@ -298,7 +298,8 @@ export async function executeInventory(input: unknown) {
   const command = inventoryCommandSchema.parse(input);
   const hash = createHash("sha256").update(JSON.stringify(command)).digest("hex");
   if (storageMode() === "sheets") {
-    const record = await google<InventoryRecord>({ action: "commitInventory", command, hash });
+    const action = command.notes || command.room === receptionLocation ? "commitInventoryV2" : "commitInventory";
+    const record = await google<InventoryRecord>({ action, command, hash });
     const operationId = command.action === "create" ? command.id : command.operationId;
     if (record?.id !== command.id || !record.photoId ||
       !record.history?.some(event => event.operationId === operationId && event.hash === hash))
@@ -363,7 +364,7 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
         }
       }
       const protectedPredecessor = change.collection === "workEvents" && change.record.expectedPreviousEventId !== undefined;
-      const action = change.collection === "roomInspections" ? change.record.schemaVersion === 7 ? "commitRoomInspectionV5"
+      const action = change.collection === "roomInspections" ? change.record.schemaVersion === 8 ? "commitRoomInspectionV6" : change.record.schemaVersion === 7 ? "commitRoomInspectionV5"
         : (change.record.schemaVersion || 1) >= 6 ? "commitRoomInspectionV4" : "commitRoomInspectionV3"
         : change.collection === "workEvents" ? change.record.kind === "laundryCycle" ? protectedPredecessor ? "commitLaundryCycleV3" : "commitLaundryCycleV2"
           : change.record.kind === "cafardFollowup" ? protectedPredecessor ? "commitCafardFollowupV3" : "commitCafardFollowupV2"
@@ -402,6 +403,10 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
     if (error) throw new DomainError(error, 409);
   }
   if (change.collection === "roomInspections") {
+    if (change.record.inventoryEquipment) {
+      const error = validateInspectionInventory(change.record, localInventory());
+      if (error) throw new DomainError(error, 409);
+    }
     if (state.issues.some(issue => issue.id === entry.id))
       throw new DomainError("Le numéro du contrôle est déjà utilisé par une anomalie.", 409);
     try {

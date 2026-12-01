@@ -14,6 +14,7 @@ import { useWorkEvents } from "@/lib/useWorkEvents";
 import { rooms } from "@/lib/rooms";
 import { CafardFollowupDialog } from "./CafardFollowupDialog";
 import { IssueBadges } from "./HotelUI";
+import { InventoryItemLink } from "./InventoryItemLink";
 import { IssuePhoto } from "./IssuePhoto";
 import { PhotoCaptureButton } from "./PhotoCaptureButton";
 import { QuickChoice } from "./QuickChoice";
@@ -279,7 +280,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
             {issue && <><IssueBadges issue={issue} /><Typography variant="body2" sx={{ fontWeight: 600 }}>Responsable : {issueResponsible(issue) || "Non renseigné"}</Typography><Typography variant="caption" color="text.secondary">Signalée le {displayDate(issue.date)}</Typography></>}
             {readOnly && <Typography variant="body2" color="text.secondary">La direction gère les interventions et les changements d’état.</Typography>}
             {readOnly && issue?.roomFindingsActive === false && <Typography variant="caption">La fiche a été corrigée. Les constats ci-dessous proviennent du contrôle d’origine.</Typography>}
-            {readOnly && issue?.roomFindings?.map(finding => <Typography key={finding.key} variant="body2">{finding.label} · {statuses[issueFindingStates(issue).find(value => value.key === finding.key)!.status]}</Typography>)}
+            {readOnly && issue?.roomFindings?.map(finding => <Typography key={finding.key} variant="body2">{finding.label}<InventoryItemLink item={finding.inventoryItem} /> · {statuses[issueFindingStates(issue).find(value => value.key === finding.key)!.status]}</Typography>)}
             <Box component="fieldset" disabled={busy || processing || frozen} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
               <Stack spacing={2.5}>
                 {issue && !readOnly && <Stack spacing={2}>
@@ -291,7 +292,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
                     </Alert>}
                     <Typography variant="subtitle2">{findingStates.filter(finding => finding.status !== "resolu").length} / {findingStates.length} problème(s) restant(s)</Typography>
                     {findingDetails.map(finding => <Box key={finding.key} sx={{ p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 1.5 }}>
-                      <Typography sx={{ fontWeight: 600 }}>{finding.label}</Typography>
+                      <Typography sx={{ fontWeight: 600 }}>{finding.label}<InventoryItemLink item={issue.roomFindings?.find(item => item.key === finding.key)?.inventoryItem} /></Typography>
                       {finding.description && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{finding.description}</Typography>}
                       {grouped && <QuickChoice label={`État · ${finding.label}`} value={findingStates.find(item => item.key === finding.key)?.status || status}
                         options={[{ value: "ouvert", label: "À traiter", color: "warning" }, { value: "en_cours", label: "En cours" }, { value: "resolu", label: "Résolu", color: "success" }]}

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Issue, Status } from "./domain";
 import { getLaundryMachine } from "./work";
 import { getProblemPreset } from "./problemPresets";
+import { inspectionFindingItem } from "./roomIssueMatching";
 
 export const roomGroups = [
   { label: "1er étage", rooms: ["101", "102", "103", "104", "105", "106", "107", "108", "109", "110", "114", "115", "116", "117", "118", "119", "120", "121", "122", "123", "124", "125", "126"] },
@@ -26,7 +27,8 @@ export const roomChecks = [
   { key: "radiator_clear", label: "Chauffage / radiateur" },
   { key: "room_clutter", label: "Chambre encombrée d’affaires" },
 ] as const;
-export type RoomCheckKey = typeof roomChecks[number]["key"];
+export const microwaveFunctionCheck = { key: "microwave_function", label: "Micro-ondes fonctionnel" } as const;
+export type RoomCheckKey = typeof roomChecks[number]["key"] | typeof microwaveFunctionCheck.key;
 // Other answers remain in the inspection history without creating an automatic anomaly.
 const roomAnomalyCheckKeys: readonly RoomCheckKey[] = ["taps", "switches", "leaks", "lights", "smoke", "damage", "window", "radiator_clear", "room_clutter"];
 export const conditionLabels = { bon: "Bon état", a_revoir: "À revoir", mauvais: "Mauvais état" } as const;
@@ -42,6 +44,9 @@ export function roomCheckResultLabel(key: RoomCheckKey, result: keyof typeof res
 export const carpetLabels = { ok: "OK", tachee: "Tachée", sale: "Sale" } as const;
 const note = z.string().trim().max(4000);
 const required = z.string().trim().min(1, "Ce champ est obligatoire.").max(200);
+const inventoryItemRef = z.object({ id: z.uuid(), number: z.string().regex(/^INV-\d{4,}$/) });
+const inventoryEquipment = z.object({ microwave: inventoryItemRef.optional(), fridge: inventoryItemRef.optional() }).strict();
+export type InventoryItemRef = z.infer<typeof inventoryItemRef>;
 const base = { id: z.string().uuid(), room: roomSchema, date: z.iso.date(), actor: required, notes: note };
 
 export const familyEntrySchema = z.object({
@@ -58,7 +63,7 @@ const roomFields = z.object({
   type: z.literal("createRoomInspection"), ...base,
   condition: z.enum(["bon", "a_revoir", "mauvais"]),
   cleaning: z.enum(["faite", "non_faite"]).nullish(),
-  checks: z.array(z.object({ key: z.enum(roomChecks.map(c => c.key)), result: z.enum(["non_verifie", "ok", "probleme", "absent"]) })),
+  checks: z.array(z.object({ key: z.enum([...roomChecks.map(c => c.key), microwaveFunctionCheck.key]), result: z.enum(["non_verifie", "ok", "probleme", "absent"]) })),
   carpet: z.enum(["ok", "tachee", "sale"]),
   carpetNotes: note,
   microwave: z.enum(["oui", "non", "non_verifie"]),
@@ -134,7 +139,7 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
   return roomFields.extend({
   // V6 and V7 use the same questions. One schema keeps field-level errors
   // available to the form when several answers are missing at once.
-  occupied: z.boolean(), schemaVersion: version === 6 ? z.literal([6, 7]).default(6) : z.literal(version).default(version),
+  occupied: z.boolean(), schemaVersion: version === 6 ? z.literal([6, 7, 8]).default(6) : z.literal(version).default(version),
   microwaveCleaning: applianceCleaning, fridgeCleaning: applianceCleaning,
   inspectedAt: z.iso.datetime().optional(),
   distinctProblemKeys: z.array(z.string().min(1).max(80)).max(30).optional(),
@@ -146,8 +151,14 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
     problemType: z.string().refine(value => !!getProblemPreset(value), "Choisissez un type de problème connu."),
     description: z.string().trim().max(1000).optional(),
   })).max(roomAnomalyCheckKeys.length).optional(),
+  inventoryEquipment: inventoryEquipment.optional(),
 }).superRefine((v, ctx) => {
-  if (v.checks.length !== requiredChecks.length || new Set(v.checks.map(c => c.key)).size !== requiredChecks.length)
+  const microwaveCheck = v.checks.find(c => c.key === microwaveFunctionCheck.key);
+  if (version < 6 && v.inventoryEquipment !== undefined)
+    ctx.addIssue({ code: "custom", path: ["inventoryEquipment"], message: "Utilisez le checklist actuel pour identifier les appareils." });
+  if (microwaveCheck && (!v.inventoryEquipment?.microwave || v.microwave !== "oui" || microwaveCheck.result === "absent"))
+    ctx.addIssue({ code: "custom", path: ["checks", microwaveFunctionCheck.key], message: "Vérifiez le micro-ondes indiqué dans l’inventaire." });
+  if (v.checks.length !== requiredChecks.length + (microwaveCheck ? 1 : 0) || new Set(v.checks.map(c => c.key)).size !== v.checks.length)
     ctx.addIssue({ code: "custom", path: ["checks"], message: "Vérifiez chaque point une seule fois." });
   requiredChecks.forEach(check => {
     if (!v.checks.some(c => c.key === check.key && c.result !== "non_verifie"))
@@ -193,7 +204,7 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
     ctx.addIssue({ code: "custom", path: ["problemDetails"], message: "Précisez le meuble ou l’équipement endommagé, ou associez le problème déjà signalé." });
 }).transform(v => ({ ...v,
   // Old servers must reject a command whose issue decisions they cannot apply.
-  schemaVersion: version === 6 && v.issueLinks?.some(link => link.outcome) ? 7 as const : v.schemaVersion,
+  schemaVersion: v.inventoryEquipment !== undefined ? 8 as const : version === 6 && v.issueLinks?.some(link => link.outcome) ? 7 as const : v.schemaVersion,
   cleaning: v.occupied ? null : v.cleaning,
   microwaveCleaning: v.microwave === "oui" ? v.microwaveCleaning : null,
   fridgeCleaning: v.checks.some(c => c.key === "fridge" && c.result === "absent") ? null : v.fridgeCleaning,
@@ -323,7 +334,7 @@ export type WorkEvent = WorkEntry & { version: number; updatedAt: string; submis
 
 export const entrySchema = z.union([familyEntrySchema, roomEntrySchema, workEntrySchema]);
 export type FamilyEntry = z.infer<typeof familyEntrySchema>;
-export type RoomEntry = z.infer<typeof roomFields> & { occupied?: boolean | null; schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: { key: RoomCheckKey; problemType: string; description?: string }[]; distinctProblemKeys?: string[]; microwaveCleaning?: z.infer<typeof applianceCleaning>; fridgeCleaning?: z.infer<typeof applianceCleaning>; bugs?: "non" | "oui" | "non_verifie"; temperatureC?: number };
+export type RoomEntry = z.infer<typeof roomFields> & { occupied?: boolean | null; schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8; inventoryEquipment?: z.infer<typeof inventoryEquipment>; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: { key: RoomCheckKey; problemType: string; description?: string }[]; distinctProblemKeys?: string[]; microwaveCleaning?: z.infer<typeof applianceCleaning>; fridgeCleaning?: z.infer<typeof applianceCleaning>; bugs?: "non" | "oui" | "non_verifie"; temperatureC?: number };
 export type Entry = FamilyEntry | RoomEntry | WorkEntry;
 
 const legacyRoom = z.string().refine(v => (rooms.includes(v) && v !== "233") || ["111", "112", "113", "213", "313"].includes(v));
@@ -349,7 +360,7 @@ export function parseEntry(input: unknown, legacy = false): Entry {
   return z.discriminatedUnion("type", [legacyFamilySchema, legacyRoomSchema]).parse(input);
 }
 
-export function normalizeRoomDraft<T extends { occupied?: boolean | null; checks: RoomEntry["checks"]; schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: RoomEntry["problemDetails"]; distinctProblemKeys?: string[]; bugs?: "non" | "oui" | "non_verifie" }>(draft: T): T {
+export function normalizeRoomDraft<T extends { occupied?: boolean | null; checks: RoomEntry["checks"]; schemaVersion?: RoomEntry["schemaVersion"]; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: RoomEntry["problemDetails"]; distinctProblemKeys?: string[]; bugs?: "non" | "oui" | "non_verifie" }>(draft: T): T {
   return { microwaveCleaning: "non_verifie", fridgeCleaning: "non_verifie", bugs: "non_verifie", ...draft, schemaVersion: 6, occupied: draft.occupied ?? null, checks: [...draft.checks,
     ...roomChecks.filter(check => !draft.checks.some(c => c.key === check.key)).map(check => ({ key: check.key, result: "non_verifie" as const }))] };
 }
@@ -404,11 +415,15 @@ export function roomRecordTime(record: RoomEntry | RoomInspection) {
 }
 
 export function roomFindings(record: RoomEntry | RoomInspection): NonNullable<Issue["roomFindings"]> {
-  const findings = record.checks.filter(c => roomAnomalyCheckKeys.includes(c.key) && c.result === "probleme")
+  const findings = record.checks.filter(c => (roomAnomalyCheckKeys.includes(c.key) || inspectionFindingItem(record, c.key)) && c.result === "probleme")
     .map(c => {
       const detail = record.problemDetails?.find(item => item.key === c.key);
       const preset = getProblemPreset(detail?.problemType);
+      const inventoryItem = inspectionFindingItem(record, c.key);
+      if (c.key === "fridge" && inventoryItem) return { key: c.key, problemType: "fridge_fault", label: "Réfrigérateur en panne", inventoryItem };
+      if (c.key === microwaveFunctionCheck.key && inventoryItem) return { key: c.key, problemType: "microwave_fault", label: "Micro-ondes en panne", inventoryItem };
       if (detail && preset) return { key: c.key, problemType: detail.problemType,
+        ...(inventoryItem ? { inventoryItem } : {}),
         ...(detail.description ? { description: detail.description } : {}),
         label: [preset.label, detail.description].filter(Boolean).join(" : ") };
       if (c.key === "room_clutter") return { key: c.key, problemType: "room_cluttered", label: "Chambre encombrée d’affaires" };

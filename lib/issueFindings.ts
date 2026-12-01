@@ -64,7 +64,7 @@ export function updatedIssueFindings(current: Issue, requestedStatus: Status, st
     const detail = details?.find(value => value.key === finding.key);
     const status = states?.find(value => value.key === finding.key)?.status ||
       (requestedStatus !== current.status ? requestedStatus : issueFindingStatus(current, finding));
-    return { ...(detail || finding), status };
+    return { ...(detail || finding), ...(finding.inventoryItem ? { inventoryItem: finding.inventoryItem } : {}), status };
   });
   return { roomFindings, status: aggregateFindingStatus(roomFindings, requestedStatus) };
 }

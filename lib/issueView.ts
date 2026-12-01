@@ -23,7 +23,8 @@ export function lastIntervention(issue: Issue) { return issue.history.length > 1
 
 function matchesSearch(issue: Issue, words: string[]) {
   if (!words.length) return true;
-  const text = normalizeIssueText([issue.room, issue.title, issue.location, issue.description, issue.category, issueResponsible(issue), issue.assignee, issue.reportedBy, ...issue.history.map(e => `${e.note} ${e.actor} ${e.assignee || ""}`)].join(" "));
+  const inventoryNumbers = issue.roomFindings?.map(finding => finding.inventoryItem?.number) || [];
+  const text = normalizeIssueText([issue.room, issue.title, issue.location, issue.description, issue.category, ...inventoryNumbers, issueResponsible(issue), issue.assignee, issue.reportedBy, ...issue.history.map(e => `${e.note} ${e.actor} ${e.assignee || ""}`)].join(" "));
   const tokens = new Set(text.split(" "));
   return words.every(word => /^\d+$/.test(word) ? tokens.has(word) : text.includes(word));
 }

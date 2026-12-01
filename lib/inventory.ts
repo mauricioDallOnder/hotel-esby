@@ -1,7 +1,15 @@
 export const inventoryKindLabels = { microwave: "Micro-ondes", fridge: "Réfrigérateur" } as const;
 export type InventoryKind = keyof typeof inventoryKindLabels;
 
-type Placement = { at: string; room: string | null; actor: string };
+export const receptionLocation = "reception";
+export const inventoryNotesLimit = 1000;
+
+export function inventoryLocationLabel(room: string | null): string {
+  if (room === receptionLocation) return "Réception";
+  return room ? `Chambre ${room}` : "Réserve";
+}
+
+type Placement = { at: string; room: string | null; actor: string; notes?: string };
 export type InventoryItem = {
   id: string;
   number: string;
@@ -14,7 +22,7 @@ export type InventoryRecord = Omit<InventoryItem, "history"> & {
   photoId: string;
   history: (Placement & { operationId: string; hash: string })[];
 };
-type Destination = { id: string; room: string | null; actor: string };
+type Destination = Pick<Placement, "room" | "actor" | "notes"> & { id: string };
 export type InventoryCommand =
   | (Destination & { action: "create"; kind: InventoryKind; photoData: string })
   | (Destination & { action: "move"; operationId: string; expectedVersion: number });
@@ -30,7 +38,8 @@ export function planInventory(records: InventoryRecord[], command: InventoryComm
     return accepted.hash === hash ? { record: current, replay: true }
       : { error: "Cette demande a déjà été enregistrée avec un contenu différent.", code: 409 };
   }
-  const event = { at, room: command.room, actor: command.actor, operationId, hash };
+  const event = { at, room: command.room, actor: command.actor, operationId, hash,
+    ...(command.notes && { notes: command.notes }) };
   if (command.action === "create") {
     if (current) return { error: "Cet équipement existe déjà.", code: 409 };
     const sequence = records.reduce((max, item) => Math.max(max, Number(item.number.slice(4))), 0) + 1;
@@ -46,5 +55,5 @@ export function planInventory(records: InventoryRecord[], command: InventoryComm
 
 export function publicInventoryItem(record: InventoryRecord): InventoryItem {
   return { id: record.id, number: record.number, kind: record.kind, room: record.room, version: record.version,
-    history: record.history.map(({ at, room, actor }) => ({ at, room, actor })) };
+    history: record.history.map(({ at, room, actor, notes }) => ({ at, room, actor, ...(notes && { notes }) })) };
 }

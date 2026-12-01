@@ -6,6 +6,8 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { mergeHotel } from "../lib/mergeHotel";
+import { wasInRoomOnDate, findDuplicateOpenIssue } from "../lib/roomIssueMatching";
+import { updatedIssueFindings } from "../lib/issueFindings";
 import { entrySchema, roomChecks, roomGroups, rooms, parseEntry, roomEntrySchema, roomIssue, normalizeRoomDraft, countRoomsOnDate, cleaningText, type RoomEntry, type FamilyEntry } from "../lib/rooms";
 import { createId, today } from "../lib/domain";
 import { deleteAbsence, executeEntry, executeInventory, listInventory, readPhoto, readState } from "../lib/storage";
@@ -187,6 +189,7 @@ for (const driver of ["local", "sheets"]) {
     assert.deepEqual(await listInventory(), []);
     const create = { action: "create", id: createId(), actor: "Marie", room: null, kind: "fridge", photoData: "data:image/jpeg;base64,YQ==" };
     await assert.rejects(executeInventory({ ...create, room: "999" }));
+    await assert.rejects(executeInventory({ ...create, notes: "a".repeat(1001) }));
     await assert.rejects(executeInventory({ ...create, photoData: "" }));
     const [fridge, microwave] = await Promise.all([
       executeInventory(create), executeInventory({ ...create, id: createId(), kind: "microwave", room: "101" }),
@@ -194,22 +197,82 @@ for (const driver of ["local", "sheets"]) {
     assert.equal(fridge.number, "INV-0001");
     assert.equal(microwave.number, "INV-0002");
     assert.deepEqual(await executeInventory(create), fridge);
+    assert.deepEqual(await executeInventory({ ...create, notes: " " }), fridge);
     await assert.rejects(executeInventory({ ...create, kind: "microwave" }), { code: 409 });
 
-    const move = { action: "move", id: fridge.id, operationId: createId(), expectedVersion: 1, room: "101", actor: "Paul" };
+    const move = { action: "move", id: fridge.id, operationId: createId(), expectedVersion: 1, room: "101", actor: "Paul", notes: " Livré avec bac à glaçons. " };
     const placed = await executeInventory(move);
     assert.deepEqual(await executeInventory(move), placed);
+    await assert.rejects(executeInventory({ ...move, notes: "Autre observation" }), { code: 409 });
     await assert.rejects(executeInventory({ ...move, room: "102" }), { code: 409 });
     await assert.rejects(executeInventory({ ...move, operationId: createId(), room: "103" }), { code: 409 });
     assert.equal((await listInventory()).filter(item => item.room === "101").length, 2);
-    const back = await executeInventory({ ...move, operationId: createId(), expectedVersion: 2, room: null });
+    const back = await executeInventory({ ...move, operationId: createId(), expectedVersion: 2, room: "reception", notes: "" });
     assert.equal(back.number, fridge.number);
-    assert.deepEqual(back.history.map(event => [event.room, event.actor]), [[null, "Marie"], ["101", "Paul"], [null, "Paul"]]);
+    assert.deepEqual(back.history.map(event => [event.room, event.actor, event.notes]), [
+      [null, "Marie", undefined], ["101", "Paul", "Livré avec bac à glaçons."], ["reception", "Paul", undefined],
+    ]);
+    assert.deepEqual((await listInventory()).find(item => item.room === "reception"), back);
     assert.deepEqual(await executeInventory(move), back);
     assert.equal((await readPhoto(fridge.id, 0, "inventory")).toString(), "a");
     await assert.rejects(readPhoto(fridge.id, 1, "inventory"), { code: 404 });
     await assert.rejects(readPhoto(fridge.id, 0, "issues"), { code: 404 });
     assert.equal((await listInventory()).length, 2);
+  });
+}
+
+test("room assignments end at the next movement, including Paris midnight", () => {
+  const history = [
+    { room: "101", at: "2026-07-07T18:00:00.000Z", actor: "Marie" },
+    { room: "reception", at: "2026-07-07T22:00:00.000Z", actor: "Sara" },
+  ];
+  assert.ok(wasInRoomOnDate({ history }, "101", "2026-07-07"));
+  assert.equal(wasInRoomOnDate({ history }, "101", "2026-07-08"), false);
+  assert.ok(wasInRoomOnDate({ history }, "reception", "2026-07-08"));
+});
+
+for (const driver of ["local", "sheets"]) {
+  test(`room checklist (${driver}) preserves each appliance's identity through a move, replacement and replay`, async t => {
+    const settings = ["STORAGE_DRIVER", "LOCAL_DATA_DIR", "GOOGLE_SCRIPT_URL", "GOOGLE_API_TOKEN"].map(key => [key, process.env[key]] as const);
+    t.after(() => settings.forEach(([key, value]) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; }));
+    process.env.STORAGE_DRIVER = driver;
+    if (driver === "sheets") {
+      const book = googleWorkbook();
+      process.env.GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/test/exec";
+      process.env.GOOGLE_API_TOKEN = "test-token";
+      t.mock.method(globalThis, "fetch", async (_url: unknown, options: RequestInit) => Response.json(book.call(JSON.parse(String(options.body)))));
+    } else process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-room-inventory-"));
+
+    const entry = roomEntry();
+    const create = (kind: string) => executeInventory({ action: "create", id: createId(), room: entry.room, actor: "Marie", kind, photoData: "data:image/jpeg;base64,YQ==" });
+    const oven = await create("microwave"), refrigerator = await create("fridge");
+    const ref = ({ id, number }: { id: string; number: string }) => ({ id, number });
+    entry.inventoryEquipment = { microwave: ref(oven), fridge: ref(refrigerator) };
+    entry.checks.push({ key: "microwave_function", result: "probleme" });
+    entry.checks.find(check => check.key === "fridge")!.result = "probleme";
+    entry.checks.find(check => check.key === "taps")!.result = "probleme";
+    await assert.rejects(executeEntry({ ...entry, room: "101" }), { code: 409 });
+    await assert.rejects(executeEntry({ ...entry, inventoryEquipment: { microwave: ref(refrigerator) } }), { code: 409 });
+    const result = await executeEntry(entry);
+    assert.ok(result.collection === "roomInspections" && result.issue);
+    assert.equal(result.record.schemaVersion, 8);
+    const original = result.issue;
+    assert.deepEqual(original.roomFindings?.map(f => [f.key, f.inventoryItem]), [
+      ["taps", undefined], ["fridge", ref(refrigerator)], ["microwave_function", ref(oven)],
+    ]);
+    const edited = updatedIssueFindings(original, "ouvert", undefined, original.roomFindings?.map(({ key, label }) => ({ key, label: label + " vérifié" })));
+    assert.deepEqual(edited.roomFindings?.map(f => f.inventoryItem), original.roomFindings?.map(f => f.inventoryItem));
+    await executeInventory({ action: "move", id: refrigerator.id, operationId: createId(), expectedVersion: 1, room: "reception", actor: "Sara" });
+    assert.deepEqual((await executeEntry(entry)).record, result.record);
+    const replacement = await create("fridge");
+    const next = roomEntry();
+    next.inventoryEquipment = { fridge: ref(replacement) };
+    next.checks.find(check => check.key === "fridge")!.result = "probleme";
+    await assert.rejects(executeEntry({ ...next, issueLinks: [{ key: "fridge", issueId: original.id, findingKey: "fridge", outcome: "present", expectedVersion: 1 }] }), { code: 409 });
+    const second = await executeEntry(next);
+    assert.ok(second.collection === "roomInspections" && second.issue);
+    assert.deepEqual(second.issue.roomFindings?.map(f => f.inventoryItem), [ref(replacement)]);
+    assert.equal(findDuplicateOpenIssue(second.issue, [original]), undefined);
   });
 }
 

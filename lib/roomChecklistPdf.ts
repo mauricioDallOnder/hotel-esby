@@ -2,9 +2,10 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import type { RoomRotationDetail } from "./roomRotation";
 import { displayDate, statuses, today } from "./domain";
+import { inspectionFindingItem } from "./roomIssueMatching";
 import {
   applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels,
-  latestRoomRecords, roomCheckResultLabel, roomChecks, rooms,
+  latestRoomRecords, microwaveFunctionCheck, roomCheckResultLabel, roomChecks, rooms,
   roomFindings,
   type RoomEntry, type RoomInspection,
 } from "./rooms";
@@ -121,6 +122,7 @@ export function buildRoomChecklist(options: Options) {
     if (index) doc.addPage();
     pageRooms.set(doc.getNumberOfPages(), room);
     const record = latest.get(room);
+    const visitChecks = record?.inventoryEquipment?.microwave ? [...equipmentChecks, microwaveFunctionCheck] : equipmentChecks;
     let y = paragraph(options.hotelName || "Hôtel", 15, 10);
     text("Checklist de chambre", margin, y + 6, 18, true);
     y += 11;
@@ -143,9 +145,13 @@ export function buildRoomChecklist(options: Options) {
       startY: y, theme: "grid", tableWidth: width,
       margin: { top: 34, bottom: 18, left: margin, right: margin },
       head: [record ? ["Point de contrôle", "Résultat"] : ["Point de contrôle", "OK", "Problème", "Absent"]],
-      body: equipmentChecks.map(check => {
+      body: visitChecks.map(check => {
         const answer = record?.checks.find(item => item.key === check.key)?.result;
-        if (record) return [check.label, answer ? roomCheckResultLabel(check.key, answer) : "Non renseigné"];
+        if (record) {
+          const item = inspectionFindingItem(record, check.key);
+          const result = answer ? roomCheckResultLabel(check.key, answer) : check.key === microwaveFunctionCheck.key ? "Non vérifié" : "Non renseigné";
+          return [item ? `${check.label} · ${item.number}` : check.label, result];
+        }
         return check.key === "radiator_clear" ? [check.label, { content: "", colSpan: 3 }] : [check.label, "", "", ""];
       }),
       styles: { font: "helvetica", fontSize: 10, cellPadding: { top: 1.5, bottom: 1.5, left: 2, right: 2 }, minCellHeight: 6.7, textColor: 25, lineColor: 170, lineWidth: 0.15, valign: "middle" },
@@ -196,12 +202,12 @@ export function buildRoomChecklist(options: Options) {
     if (record) {
       const findings = roomFindings(record);
       const technicalDetails = findings.map(finding => {
-        const check = roomChecks.find(item => item.key === finding.key)?.label || finding.key;
+        const check = finding.key === microwaveFunctionCheck.key ? microwaveFunctionCheck.label : roomChecks.find(item => item.key === finding.key)?.label || finding.key;
         const label = finding.label === check || finding.label.startsWith(`${check} :`) ? finding.label : `${check} : ${finding.label}`;
-        return `${label}${finding.description && !finding.label.includes(finding.description) ? ` - ${finding.description}` : ""}`;
+        return [label, finding.inventoryItem?.number, finding.description && !finding.label.includes(finding.description) ? finding.description : ""].filter(Boolean).join(" - ");
       }).join("\n");
       const associations = "issueAssociations" in record ? record.issueAssociations : undefined;
-      const followUp = associations?.map(item => `${item.label} · ${statuses[item.status]}`).join("\n");
+      const followUp = associations?.map(item => [item.label, inspectionFindingItem(record, item.key)?.number, statuses[item.status]].filter(Boolean).join(" · ")).join("\n");
       const notes = [technicalDetails ? `Problèmes techniques constatés\n${technicalDetails}` : "",
         followUp ? `État des anomalies lors de la visite\n${followUp}` : "",
         record.carpetNotes.trim() ? `Moquette : ${record.carpetNotes.trim()}` : "", record.notes.trim()].filter(Boolean).join("\n\n") || "Aucune observation saisie.";

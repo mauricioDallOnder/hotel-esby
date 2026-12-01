@@ -196,7 +196,7 @@ export type Event = {
 
 export type Issue = IssueFields & {
   room?: string;
-  roomFindings?: { key: string; label: string; problemType?: string; description?: string; status?: Status }[];
+  roomFindings?: { key: string; label: string; problemType?: string; description?: string; status?: Status; inventoryItem?: import("./rooms").InventoryItemRef }[];
   // A free-text correction preserves source findings for history but invalidates
   // their old classification until the individual details are reviewed.
   roomFindingsActive?: boolean;

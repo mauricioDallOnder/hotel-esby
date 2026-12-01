@@ -84,6 +84,19 @@ test("the printed visit keeps the recorded outcome of each linked repair", () =>
   assert.match(text, /Radiateur encombré · /);
 });
 
+test("the printed equipment tests identify the appliances recorded during the visit", () => {
+  const record = saved({ schemaVersion: 8, inventoryEquipment: {
+    microwave: { id: createId(), number: "INV-0021" }, fridge: { id: createId(), number: "INV-0042" },
+  } });
+  record.checks.push({ key: "microwave_function", result: "probleme" });
+  const doc = buildRoomChecklist({ hotelName: "Test", date, mode: "latest", selectedRooms: [record.room], history: [record] });
+  const text = pageText(doc).join(" ");
+  assert.match(text, /Micro-ondes fonctionnel · INV-0021 Problème/);
+  assert.match(text, /Minibar fonctionnel · INV-0042 Oui \/ OK/);
+  assert.match(text, /Micro-ondes en panne - INV-0021/);
+  assert.doesNotMatch(text, /microwave_function/);
+});
+
 test("latest checklists deduplicate selected rooms and choose by inspection date and time up to the export date", () => {
   const history = [
     saved({ notes: "OLDER_DATE", date: "2026-10-19", inspectedAt: "2026-10-21T18:00:00Z" }),

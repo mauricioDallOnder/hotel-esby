@@ -20,7 +20,7 @@ import Search from "@mui/icons-material/Search";
 import { EmptyState, PageTitle } from "@/components/HotelUI";
 import { IssuePhoto } from "@/components/IssuePhoto";
 import { useAppContext } from "@/context/AppContext";
-import { inventoryKindLabels, type InventoryItem } from "@/lib/inventory";
+import { inventoryKindLabels, inventoryLocationLabel, type InventoryItem } from "@/lib/inventory";
 import { rooms } from "@/lib/rooms";
 import { InventoryDialog } from "./InventoryDialog";
 import { InventoryLabelsButton } from "./InventoryLabels";
@@ -28,7 +28,6 @@ import { InventoryLabelsButton } from "./InventoryLabels";
 const displayTime = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "long", timeStyle: "short", timeZone: "Europe/Paris",
 });
-const locationName = (room: string | null) => room ? `Chambre ${room}` : "Réserve";
 const itemPath = (id: string) => "/inventaire/" + encodeURIComponent(id);
 const normalized = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -47,7 +46,7 @@ function InventoryDetails({ item, onMove }: { item: InventoryItem; onMove: () =>
         <IssuePhoto issueId={item.id} index={0} collection="inventory" alt={`${title} · ${item.number}`} lazy={false} />
         <Divider sx={{ my: 1.5 }} />
         <Typography color="text.secondary" variant="body2">Emplacement actuel</Typography>
-        <Typography variant="h5" sx={{ mb: 2 }}>{locationName(item.room)}</Typography>
+        <Typography variant="h5" sx={{ mb: 2 }}>{inventoryLocationLabel(item.room)}</Typography>
         <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 1, flexWrap: "wrap" }}>
           <Button startIcon={<PlaceOutlined />} variant="contained" onClick={onMove}>Déplacer l’équipement</Button>
           <InventoryLabelsButton items={[item]} />
@@ -58,8 +57,9 @@ function InventoryDetails({ item, onMove }: { item: InventoryItem; onMove: () =>
         <Stack component="ol" spacing={2} sx={{ listStyle: "none", pl: 0, mb: 0, mt: 2 }}>
           {item.history.slice().reverse().map((entry, index) => <Box component="li" key={item.history.length - index}
             sx={{ pl: 2, borderLeft: "3px solid", borderColor: index === 0 ? "primary.main" : "divider" }}>
-            <Typography sx={{ fontWeight: 700 }}>{locationName(entry.room)}</Typography>
+            <Typography sx={{ fontWeight: 700 }}>{inventoryLocationLabel(entry.room)}</Typography>
             <Typography variant="body2" color="text.secondary">{displayTime.format(new Date(entry.at))} · {entry.actor}</Typography>
+            {entry.notes && <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{entry.notes}</Typography>}
             {index === item.history.length - 1 && <Typography variant="caption" color="text.secondary">Entrée dans l’inventaire</Typography>}
           </Box>)}
         </Stack>
@@ -73,7 +73,7 @@ function InventoryList({ items, onCreate, onRefresh }: { items: InventoryItem[];
   const search = normalized(query.trim());
   const roomSearch = rooms.includes(search);
   const filtered = items.filter(item => roomSearch ? item.room === search :
-    normalized([locationName(item.room), item.number, inventoryKindLabels[item.kind]].join(" ")).includes(search));
+    normalized([inventoryLocationLabel(item.room), item.number, inventoryKindLabels[item.kind]].join(" ")).includes(search));
   const groups = new Map<string, InventoryItem[]>();
   for (const item of filtered) {
     const key = item.room ?? "";
@@ -97,10 +97,10 @@ function InventoryList({ items, onCreate, onRefresh }: { items: InventoryItem[];
       detail={items.length ? "Essayez un autre numéro de chambre, d’inventaire ou un type d’appareil." : "Ajoutez le premier appareil pour lui attribuer un numéro et imprimer son étiquette."} />}
     <Box sx={{ display: "grid", gap: 2, alignItems: "start", gridTemplateColumns: { xs: "1fr", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" } }}>
       {Array.from(groups).sort(([a], [b]) => a.localeCompare(b, "fr", { numeric: true })).map(([room, entries]) =>
-        <Paper component="section" key={room} aria-label={locationName(room)} variant="outlined" sx={{ overflow: "hidden" }}>
+        <Paper component="section" key={room} aria-label={inventoryLocationLabel(room)} variant="outlined" sx={{ overflow: "hidden" }}>
           <Stack direction="row" sx={{ alignItems: "center", gap: 1, p: 1.75, bgcolor: "action.hover" }}>
-            {room ? <DoorFrontOutlined color="primary" /> : <Inventory2Outlined color="primary" />}
-            <Typography component="h2" variant="h6" sx={{ flexGrow: 1 }}>{locationName(room)}</Typography>
+            {rooms.includes(room) ? <DoorFrontOutlined color="primary" /> : <Inventory2Outlined color="primary" />}
+            <Typography component="h2" variant="h6" sx={{ flexGrow: 1 }}>{inventoryLocationLabel(room)}</Typography>
             <Chip size="small" label={entries.length} />
           </Stack>
           {entries.sort((a, b) => a.number.localeCompare(b.number, "fr", { numeric: true })).map(item =>
@@ -166,7 +166,7 @@ export function InventoryPage({ itemId }: { itemId?: string }) {
         setDialog(null);
         setError("");
         if (dialog === "create") router.push(itemPath(updated.id));
-        else setSaved(`Déplacement enregistré · ${locationName(updated.room)}.`);
+        else setSaved(`Déplacement enregistré · ${inventoryLocationLabel(updated.room)}.`);
       }} />}
   </>;
 }

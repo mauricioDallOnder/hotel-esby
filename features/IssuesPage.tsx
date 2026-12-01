@@ -10,6 +10,7 @@ import { defaultIssueFilters, issueAge, issueView, lastIntervention, type IssueF
 import { findingKind, issueKindLabels } from "@/lib/issueCategory";
 import { ConnectionBar, EmptyState, IssueBadges, PageTitle } from "@/components/HotelUI";
 import { IssueDialog } from "@/components/IssueDialog";
+import { InventoryItemLink } from "@/components/InventoryItemLink";
 import { IssuePhoto } from "@/components/IssuePhoto";
 import { deviceStore } from "@/lib/deviceStore";
 import { type ActiveIssueDraft, type IssueDraft } from "@/lib/issueDraft";
@@ -42,6 +43,8 @@ function IssueCard({ issue: original, kind, onOpen, direction }: { issue: Issue;
         <Typography color="primary" variant="subtitle2" sx={{ fontWeight: 800, overflowWrap: "anywhere" }}>{issue.location}</Typography>
         <Typography variant="h6" sx={{ lineHeight: 1.3, overflowWrap: "anywhere" }}>{issue.title}</Typography>
         <Typography variant="caption" color="text.secondary">{issue.category} · Signalée le {displayDate(issue.date)}</Typography>
+        {issue.roomFindingsActive !== false && issue.roomFindings?.filter(finding => finding.inventoryItem).map(finding =>
+          <Typography variant="body2" key={finding.key}>{finding.label}<InventoryItemLink item={finding.inventoryItem} /></Typography>)}
       </Box>
       <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{issue.description}</Typography>
       {progress.total > 1 && <Typography variant="body2" sx={{ fontWeight: 700 }}>{progress.pending} / {progress.total} problème(s) restant(s) · {progress.resolved} résolu(s)</Typography>}
@@ -129,7 +132,7 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
         <Typography variant="caption" color="text.secondary">Recherche, dates et catégorie conservées.</Typography>
       </Stack>
       <Paper variant="outlined" sx={{ p: 2 }}><Stack spacing={2}>
-        <TextField fullWidth label="Rechercher une anomalie" placeholder="Chambre, problème, responsable ou intervention…" value={filters.query} onChange={e => change({ query: e.target.value })} />
+        <TextField fullWidth label="Rechercher une anomalie" placeholder="Chambre, numéro d’inventaire, problème…" value={filters.query} onChange={e => change({ query: e.target.value })} />
         <Stack direction="row" useFlexGap role="group" aria-label="Filtrer par état" sx={{ flexWrap: "wrap", gap: 1 }}>{Object.entries(statusChoices).map(([value, label]) => <Chip key={value} label={label} onClick={() => change({ status: value as IssueFilters["status"] })} color={filters.status === value ? "primary" : "default"} variant={filters.status === value ? "filled" : "outlined"} aria-pressed={filters.status === value} />)}</Stack>
         <Stack direction="row" useFlexGap role="group" aria-label="Filtrer par priorité" sx={{ flexWrap: "wrap", gap: 1 }}>{Object.entries({ all: "Toutes priorités", ...priorities }).map(([value, label]) => <Chip key={value} label={label} onClick={() => change({ priority: value as IssueFilters["priority"] })} color={filters.priority === value ? "primary" : "default"} variant={filters.priority === value ? "filled" : "outlined"} aria-pressed={filters.priority === value} />)}</Stack>
         <Stack spacing={1} role="group" aria-label="Filtrer par date du constat">

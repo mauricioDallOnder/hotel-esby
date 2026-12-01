@@ -9,7 +9,7 @@ import CameraAltOutlined from "@mui/icons-material/CameraAltOutlined";
 import { PhotoCaptureButton } from "@/components/PhotoCaptureButton";
 import { useAppContext } from "@/context/AppContext";
 import { createId } from "@/lib/domain";
-import { inventoryKindLabels, type InventoryItem, type InventoryKind } from "@/lib/inventory";
+import { inventoryKindLabels, inventoryLocationLabel, inventoryNotesLimit, receptionLocation, type InventoryItem, type InventoryKind } from "@/lib/inventory";
 import { compressPhoto } from "@/lib/photos";
 import { roomGroups } from "@/lib/rooms";
 
@@ -25,6 +25,7 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
   const [kind, setKind] = useState<InventoryKind | "">("");
   const [location, setLocation] = useState(item ? "" : "reserve");
   const [actor, setActor] = useState("");
+  const [notes, setNotes] = useState("");
   const [photo, setPhoto] = useState("");
   const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -51,9 +52,10 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
     setSaving(true);
     setError("");
     const room = location === "reserve" ? null : location;
+    const placement = { actor: actor.trim(), room, ...(notes.trim() && { notes: notes.trim() }) };
     const command = item
-      ? { action: "move", id: item.id, operationId, expectedVersion: item.version, actor: actor.trim(), room }
-      : { action: "create", id: operationId, kind, actor: actor.trim(), room, photoData: photo };
+      ? { ...placement, action: "move", id: item.id, operationId, expectedVersion: item.version }
+      : { ...placement, action: "create", id: operationId, kind, photoData: photo };
     try {
       const result = await request("/api/inventory", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
@@ -72,7 +74,7 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
       <DialogContent dividers>
         <Stack spacing={2.5}>
           {item && <Typography>{inventoryKindLabels[item.kind]} · {item.number}<br />
-            Actuellement {item.room ? `en chambre ${item.room}` : "en réserve"}.</Typography>}
+            Emplacement actuel · {inventoryLocationLabel(item.room)}</Typography>}
           {!item && <TextField select required label="Type d’équipement" value={kind} disabled={busy}
             onChange={event => setKind(event.target.value as InventoryKind)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
             <option value="">Choisir le type</option>
@@ -82,12 +84,15 @@ export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
             onChange={event => setLocation(event.target.value)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
             {item && <option value="">Choisir la destination</option>}
             <option value="reserve" disabled={!!item && item.room === null}>Réserve</option>
+            <option value={receptionLocation} disabled={item?.room === receptionLocation}>Réception</option>
             {roomGroups.map(group => <optgroup key={group.label} label={group.label}>
               {group.rooms.map(room => <option key={room} value={room} disabled={room === item?.room}>Chambre {room}</option>)}
             </optgroup>)}
           </TextField>
           <TextField required label="Votre nom" value={actor} disabled={busy} onChange={event => setActor(event.target.value)}
             slotProps={{ htmlInput: { maxLength: 120, autoComplete: "off" } }} />
+          <TextField multiline minRows={2} label="Observations (facultatif)" value={notes} disabled={busy}
+            onChange={event => setNotes(event.target.value)} slotProps={{ htmlInput: { maxLength: inventoryNotesLimit } }} />
           {!item && <Stack spacing={1}>
             <Typography variant="subtitle2">Photo de l’équipement *</Typography>
             {photo && <Box component="img" src={photo} alt="Aperçu de la photo de l’équipement"
