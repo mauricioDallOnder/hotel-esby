@@ -5,36 +5,39 @@
 }
 
 .label {
-  display: inline-flex;
-  align-items: center;
+  display: inline-grid;
+  grid-template-columns: 3fr 2fr;
   box-sizing: border-box;
-  width: 90mm;
-  max-width: 100%;
-  min-height: 40mm;
-  padding: 2mm;
-  gap: 2mm;
-  border: 0.25mm dashed #888;
+  flex: none;
+  width: 50mm;
+  height: 20mm;
+  border: 0.15mm solid #262622;
+  border-radius: 1mm;
+  overflow: hidden;
   background: white;
   color: black;
-  line-height: 1.25;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
 }
 
-.label svg {
-  width: 34mm;
-  max-width: 46%;
-  height: auto;
-  flex-shrink: 0;
+.mark {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.text {
+.codePanel {
   display: grid;
-  gap: 1mm;
-  overflow-wrap: anywhere;
-  font-size: 11pt;
+  place-items: center;
+  align-content: center;
+  grid-template-rows: 2.2mm 15mm 2.35mm;
+  font: 600 5.7pt/1 Arial, sans-serif;
+  white-space: nowrap;
+  text-transform: uppercase;
 }
 
-.text span:first-child { font-size: 9pt; }
-.text strong { font-size: 16pt; }
+.codePanel svg { display: block; width: 15mm; height: 15mm; }
+.codePanel strong { font-size: 6.4pt; }
 
 @media print {
   /* The dialog is portalled directly into body. Print only its label sheet. */
