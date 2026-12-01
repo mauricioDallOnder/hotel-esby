@@ -20,9 +20,10 @@ import Search from "@mui/icons-material/Search";
 import { EmptyState, PageTitle } from "@/components/HotelUI";
 import { IssuePhoto } from "@/components/IssuePhoto";
 import { useAppContext } from "@/context/AppContext";
+import { displayDate } from "@/lib/domain";
 import { inventoryKindLabels, inventoryLocationLabel, type InventoryItem } from "@/lib/inventory";
 import { rooms } from "@/lib/rooms";
-import { InventoryDialog } from "./InventoryDialog";
+import { InventoryDialog, type InventoryDialogAction } from "./InventoryDialog";
 import { InventoryLabelsButton } from "./InventoryLabels";
 
 const displayTime = new Intl.DateTimeFormat("fr-FR", {
@@ -35,7 +36,7 @@ function BackToInventory() {
   return <Button component={Link} href="/inventaire" startIcon={<ArrowBack />} sx={{ mb: 2 }}>Retour à l’inventaire</Button>;
 }
 
-function InventoryDetails({ item, onMove }: { item: InventoryItem; onMove: () => void }) {
+function InventoryDetails({ item, onMove, onEditDate }: { item: InventoryItem; onMove: () => void; onEditDate: () => void }) {
   const title = inventoryKindLabels[item.kind];
   return <>
     <BackToInventory />
@@ -47,6 +48,14 @@ function InventoryDetails({ item, onMove }: { item: InventoryItem; onMove: () =>
         <Divider sx={{ my: 1.5 }} />
         <Typography color="text.secondary" variant="body2">Emplacement actuel</Typography>
         <Typography variant="h5" sx={{ mb: 2 }}>{inventoryLocationLabel(item.room)}</Typography>
+        <Box sx={{ mb: 2 }}>
+          <Typography color="text.secondary" variant="body2">Date de mise en service</Typography>
+          <Typography sx={{ fontWeight: 600 }}>
+            {item.commissionedOn ? <time dateTime={item.commissionedOn}>{displayDate(item.commissionedOn)}</time>
+              : item.commissionedOn === null ? "Pas encore mis en service" : "Non renseignée"}
+          </Typography>
+          <Button size="small" onClick={onEditDate}>{item.commissionedOn ? "Modifier la date" : "Renseigner la date"}</Button>
+        </Box>
         <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 1, flexWrap: "wrap" }}>
           <Button startIcon={<PlaceOutlined />} variant="contained" onClick={onMove}>Déplacer l’équipement</Button>
           <InventoryLabelsButton items={[item]} />
@@ -110,6 +119,8 @@ function InventoryList({ items, onCreate, onRefresh }: { items: InventoryItem[];
               <Box sx={{ flexGrow: 1 }}>
                 <Typography sx={{ fontWeight: 600 }}>{inventoryKindLabels[item.kind]}</Typography>
                 <Typography variant="body2" color="text.secondary">{item.number}</Typography>
+                <Typography variant="body2" color="text.secondary">{item.commissionedOn ? `Mis en service le ${displayDate(item.commissionedOn)}`
+                  : item.commissionedOn === null ? "Pas encore mis en service" : "Mise en service à renseigner"}</Typography>
               </Box>
               <ChevronRight color="action" />
             </ListItemButton>)}
@@ -123,7 +134,7 @@ export function InventoryPage({ itemId }: { itemId?: string }) {
   const [items, setItems] = useState<InventoryItem[] | null>(null);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  const [dialog, setDialog] = useState<"create" | InventoryItem | null>(null);
+  const [dialog, setDialog] = useState<InventoryDialogAction | null>(null);
   const sequence = useRef(0);
   const router = useRouter();
   const invalidateReads = useCallback(() => { ++sequence.current; }, []);
@@ -155,17 +166,19 @@ export function InventoryPage({ itemId }: { itemId?: string }) {
     {error && <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" onClick={refresh}>Réessayer</Button>}>{error}</Alert>}
     {saved && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSaved("")} closeText="Fermer">{saved}</Alert>}
     {!items ? !error && <Typography role="status">Chargement de l’inventaire…</Typography> :
-      !itemId ? <InventoryList items={items} onCreate={() => setDialog("create")} onRefresh={refresh} /> :
-      item ? <InventoryDetails item={item} onMove={() => setDialog(item)} /> :
+      !itemId ? <InventoryList items={items} onCreate={() => setDialog({ action: "create" })} onRefresh={refresh} /> :
+      item ? <InventoryDetails item={item} onMove={() => setDialog({ action: "move", item })}
+        onEditDate={() => setDialog({ action: "setCommissionedOn", item })} /> :
       <><BackToInventory /><Alert severity="warning">Équipement introuvable. Vérifiez le numéro imprimé sur l’étiquette dans l’inventaire.</Alert></>}
-    {dialog && <InventoryDialog item={dialog === "create" ? undefined : dialog} onClose={() => setDialog(null)}
+    {dialog && <InventoryDialog {...dialog} onClose={() => setDialog(null)}
       onConflict={() => { setDialog(null); void refresh(); }}
       onSaved={updated => {
         invalidateReads();
         setItems(current => [...(current ?? []).filter(entry => entry.id !== updated.id), updated]);
         setDialog(null);
         setError("");
-        if (dialog === "create") router.push(itemPath(updated.id));
+        if (dialog.action === "create") router.push(itemPath(updated.id));
+        else if (dialog.action === "setCommissionedOn") setSaved("Mise en service mise à jour.");
         else setSaved(`Déplacement enregistré · ${inventoryLocationLabel(updated.room)}.`);
       }} />}
   </>;

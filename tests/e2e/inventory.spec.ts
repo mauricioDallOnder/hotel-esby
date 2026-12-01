@@ -1,4 +1,13 @@
-import { expect, test } from "./fixtures";
+import { expect, test, type Page } from "./fixtures";
+
+async function setServiceDate(page: Page, action: string, date: string) {
+  await page.getByRole("button", { name: action, exact: true }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Date de mise en service").fill(date);
+  await form.getByLabel("Votre nom").fill("Dominique");
+  await form.getByRole("button", { name: "Enregistrer la date", exact: true }).click();
+  await expect(form).toHaveCount(0);
+}
 
 test("a colleague opens a labelled appliance from reception on a phone and moves it to a room", async ({ page, browser, baseURL }, testInfo) => {
   test.setTimeout(120_000);
@@ -12,6 +21,7 @@ test("a colleague opens a labelled appliance from reception on a phone and moves
   const form = page.getByRole("dialog");
   await form.getByLabel("Type d’équipement").selectOption("microwave");
   await form.getByLabel("Emplacement").selectOption({ label: "Réception" });
+  await form.getByLabel("Date de mise en service").fill("2025-01-31");
   await form.getByLabel("Votre nom").fill("Camille");
   await form.getByLabel("Observations (facultatif)").fill("Posé sur le comptoir.");
   await form.locator('input[type="file"]').last().setInputFiles("docs/images/demo-objets.png");
@@ -21,6 +31,7 @@ test("a colleague opens a labelled appliance from reception on a phone and moves
   const itemUrl = page.url();
   await expect(page.getByRole("heading", { name: "Micro-ondes", exact: true })).toBeVisible();
   await expect(page.getByRole("main")).toContainText("INV-0001");
+  await expect(page.getByRole("main")).toContainText("31/01/2025");
   await page.getByRole("button", { name: "Imprimer l’étiquette", exact: true }).click();
   const label = page.getByRole("article", { name: "Étiquette INV-0001" });
   await expect(label).toContainText("Micro-ondes");
@@ -35,6 +46,7 @@ test("a colleague opens a labelled appliance from reception on a phone and moves
     await phone.getByLabel("Mot de passe · Employé").fill("test-employee");
     await phone.getByRole("button", { name: "Se connecter" }).click();
     await expect(phone.getByRole("heading", { name: "Historique des emplacements" })).toBeVisible();
+    await expect(phone.getByRole("main")).toContainText("31/01/2025");
     const photo = phone.locator('main img[src*="/api/photos/"]');
     await expect(photo).toBeVisible();
     await expect.poll(() => photo.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -50,6 +62,11 @@ test("a colleague opens a labelled appliance from reception on a phone and moves
     await expect(phone.getByRole("main")).toContainText("Réception");
     await expect(phone.getByRole("main")).toContainText("Posé sur le comptoir.");
     await expect(phone.getByRole("main")).toContainText("202");
+    await expect(phone.getByRole("main")).toContainText("31/01/2025");
+    await setServiceDate(phone, "Modifier la date", "2025-02-01");
+    await phone.reload();
+    await expect(phone.getByRole("main")).toContainText("01/02/2025");
+    await expect(phone.getByRole("main")).toContainText("Chambre 202");
     await expect(phone.locator("body")).toHaveJSProperty("scrollWidth", 390);
     await phone.screenshot({ path: testInfo.outputPath("inventaire-fiche-mobile.png"), fullPage: true });
   } finally {
@@ -61,4 +78,42 @@ test("a colleague opens a labelled appliance from reception on a phone and moves
   await expect(page.getByRole("link", { name: /INV-0001/ })).toBeVisible();
   await search.fill("reception");
   await expect(page.getByRole("link", { name: /INV-0001/ })).toHaveCount(0);
+});
+
+test("staff can enter the first service date for stock and legacy appliances", async ({ page }) => {
+  test.setTimeout(90_000);
+  const session = await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
+  expect(session.ok()).toBeTruthy();
+  await page.goto("/inventaire");
+  await page.getByRole("button", { name: "Ajouter un équipement" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Type d’équipement").selectOption("fridge");
+  await form.getByLabel("Votre nom").fill("Camille");
+  const date = form.getByLabel("Date de mise en service");
+  await expect(date).toHaveValue("");
+  await expect(date).toHaveJSProperty("required", true);
+  await form.getByRole("checkbox", { name: "Pas encore mis en service" }).check();
+  await form.locator('input[type="file"]').last().setInputFiles("docs/images/demo-objets.png");
+  await expect(form.getByAltText("Aperçu de la photo de l’équipement")).toBeVisible();
+  await form.getByRole("button", { name: "Enregistrer l’équipement" }).click();
+  await expect(page).toHaveURL(/\/inventaire\/[0-9a-f-]+$/, { timeout: 30_000 });
+  await expect(page.getByRole("main")).toContainText("Pas encore mis en service");
+  await setServiceDate(page, "Renseigner la date", "2025-03-02");
+  await page.reload();
+  await expect(page.getByRole("main")).toContainText("02/03/2025");
+
+  // An older client can still send the original creation payload without a date.
+  const id = crypto.randomUUID();
+  const photo = await page.screenshot({ type: "jpeg", clip: { x: 0, y: 0, width: 10, height: 10 } });
+  const legacy = await page.request.post("/api/inventory", { data: {
+    action: "create", id, actor: "Camille", room: "101", kind: "microwave",
+    photoData: "data:image/jpeg;base64," + photo.toString("base64"),
+  } });
+  expect(legacy.status(), await legacy.text()).toBe(200);
+  await page.goto("/inventaire/" + id);
+  await expect(page.getByRole("main")).toContainText("Non renseignée");
+  await setServiceDate(page, "Renseigner la date", "2024-02-29");
+  await page.reload();
+  await expect(page.getByRole("main")).toContainText("29/02/2024");
+  await expect(page.getByRole("main")).toContainText("Chambre 101");
 });

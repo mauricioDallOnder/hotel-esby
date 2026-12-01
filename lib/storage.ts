@@ -9,7 +9,7 @@ import { commandOperation, hasCommandReceipt, isCommandReplay, stampCommandRecei
 import { isRoomCondition, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
 import { hasInspectionUpdates } from "./roomInspectionReceipt";
 import { ReadCache } from "./readCache";
-import { planInventory, publicInventoryItem, receptionLocation, type InventoryRecord } from "./inventory";
+import { inventoryReceipt, planInventory, publicInventoryItem, receptionLocation, type InventoryRecord } from "./inventory";
 import { inventoryCommandSchema } from "./inventorySchema";
 import {
   applyCommand,
@@ -118,7 +118,7 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       );
     }
     
-    if (!result.ok && ["listInventory", "commitInventory", "commitInventoryV2"].includes(String(payload.action)) && result.error === "Action invalide.")
+    if (!result.ok && ["listInventory", "commitInventory", "commitInventoryV2", "commitInventoryV3"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’inventaire.", 503);
     if (!result.ok && payload.action === "importOccupancy" && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’import des séjours.", 503);
@@ -298,11 +298,11 @@ export async function executeInventory(input: unknown) {
   const command = inventoryCommandSchema.parse(input);
   const hash = createHash("sha256").update(JSON.stringify(command)).digest("hex");
   if (storageMode() === "sheets") {
-    const action = command.notes || command.room === receptionLocation ? "commitInventoryV2" : "commitInventory";
+    const action = command.action === "setCommissionedOn" || (command.action === "create" && command.commissionedOn !== undefined)
+      ? "commitInventoryV3" : command.notes || command.room === receptionLocation ? "commitInventoryV2" : "commitInventory";
     const record = await google<InventoryRecord>({ action, command, hash });
     const operationId = command.action === "create" ? command.id : command.operationId;
-    if (record?.id !== command.id || !record.photoId ||
-      !record.history?.some(event => event.operationId === operationId && event.hash === hash))
+    if (record?.id !== command.id || !record.photoId || !Array.isArray(record.history) || inventoryReceipt(record, operationId)?.hash !== hash)
       throw new DomainError("Google n’a pas confirmé l’enregistrement. Réessayez la même demande.", 503);
     return publicInventoryItem(record);
   }

@@ -178,8 +178,10 @@ for (const driver of ["local", "sheets"]) {
     const settings = ["STORAGE_DRIVER", "LOCAL_DATA_DIR", "GOOGLE_SCRIPT_URL", "GOOGLE_API_TOKEN"].map(key => [key, process.env[key]] as const);
     t.after(() => settings.forEach(([key, value]) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; }));
     process.env.STORAGE_DRIVER = driver;
-    if (driver === "sheets") {
-      const book = googleWorkbook();
+    const book = driver === "sheets" ? googleWorkbook() : undefined;
+    if (book) {
+      // Simulate the tab deployed before the commissioning column was added.
+      book.tables.get("Inventaire")![0].pop();
       process.env.GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/inventory-test/exec";
       process.env.GOOGLE_API_TOKEN = "test-token";
       t.mock.method(globalThis, "fetch", async (_url: unknown, options: RequestInit) =>
@@ -218,6 +220,37 @@ for (const driver of ["local", "sheets"]) {
     await assert.rejects(readPhoto(fridge.id, 1, "inventory"), { code: 404 });
     await assert.rejects(readPhoto(fridge.id, 0, "issues"), { code: 404 });
     assert.equal((await listInventory()).length, 2);
+
+    // A pre-upgrade item has no service date. A stock item can explicitly wait for first use.
+    assert.equal(Object.hasOwn(back, "commissionedOn"), false);
+    const stock = await executeInventory({ ...create, id: createId(), commissionedOn: null });
+    assert.equal(stock.commissionedOn, null);
+    const inUse = await executeInventory({ ...create, id: createId(), commissionedOn: "2020-02-29" });
+    assert.equal(inUse.commissionedOn, "2020-02-29");
+    const register = { action: "setCommissionedOn", id: back.id, expectedVersion: back.version, actor: "Léa",
+      operationId: createId(), commissionedOn: "2024-02-29" };
+    for (const invalid of ["2025-02-29", "9999-12-31", "", "2025-02-01T22:00:00Z"]) {
+      await assert.rejects(executeInventory({ ...register, commissionedOn: invalid }));
+    }
+    const started = await executeInventory(register);
+    assert.equal(started.commissionedOn, "2024-02-29");
+    assert.deepEqual(started.history, back.history);
+    assert.equal(started.version, back.version + 1);
+    const changeDate = { ...register, commissionedOn: "2024-03-01", operationId: createId() };
+    await assert.rejects(executeInventory(changeDate), { code: 409 });
+    await assert.rejects(executeInventory({ ...register, commissionedOn: "2024-03-01" }), { code: 409 });
+    const corrected = await executeInventory({ ...changeDate, expectedVersion: started.version });
+    const transferred = await executeInventory({ ...move, operationId: createId(), room: "102", expectedVersion: corrected.version });
+    assert.equal(transferred.commissionedOn, "2024-03-01");
+    assert.equal(transferred.history.length, back.history.length + 1);
+    assert.deepEqual(await executeInventory(register), transferred);
+    assert.deepEqual((await listInventory()).find(item => item.id === back.id), transferred);
+    if (book) {
+      const sheet = book.tables.get("Inventaire")!;
+      assert.equal(sheet[0][22], "Date de mise en service");
+      assert.equal(sheet.find(row => row[0] === back.id)?.[22], "2024-03-01");
+      assert.equal(sheet.find(row => row[0] === stock.id)?.[22], "Pas encore mis en service");
+    }
   });
 }
 
