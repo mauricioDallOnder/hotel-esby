@@ -20,24 +20,43 @@
   -webkit-print-color-adjust: exact;
 }
 
-.mark {
-  display: block;
-  width: 100%;
-  height: 100%;
+.details {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-inline: 2mm;
+  background: #262622;
+  color: white;
+  font: 500 7pt/1.12 Arial, sans-serif;
+}
+
+.details strong {
+  margin-bottom: 1.4mm;
+  font-size: 10pt;
+}
+
+.caption {
+  margin-bottom: 0.4mm;
+  font-size: 6pt;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.details time {
+  font-size: 8.5pt;
+  font-weight: 700;
 }
 
 .codePanel {
   display: grid;
   place-items: center;
   align-content: center;
-  grid-template-rows: 2.2mm 15mm 2.35mm;
-  font: 600 5.7pt/1 Arial, sans-serif;
+  grid-template-rows: 16mm 2.8mm;
+  font: 700 7pt/1 Arial, sans-serif;
   white-space: nowrap;
-  text-transform: uppercase;
 }
 
-.codePanel svg { display: block; width: 15mm; height: 15mm; }
-.codePanel strong { font-size: 6.4pt; }
+.codePanel svg { display: block; width: 16mm; height: 16mm; }
 
 @media print {
   /* The dialog is portalled directly into body. Print only its label sheet. */
