@@ -2,7 +2,7 @@
 // Run setup() once, then deploy as a web app. Never put API_TOKEN in client code.
 //https://script.google.com/macros/s/AKfycby8og5t12Q7D9_Nspi-CPu0j5bXygWcoCqPKeOP0sMy5mrRvQPkMfUd96cucJqrT7Xg/exec
 const SPREADSHEET_ID = '1mF0nUV0FihRnNJD0V6KnK7iJAjUleksrW-sPZvSd61I';
-const TABLES = { issues: 'Anomalies', inspections: 'Rondes', familyEvents: 'Absences et départs', roomInspections: 'Contrôles chambres', workEvents: 'Suivi quotidien' };
+const TABLES = { issues: 'Anomalies', inspections: 'Rondes', familyEvents: 'Absences et départs', roomInspections: 'Contrôles chambres', workEvents: 'Suivi quotidien', inventory: 'Inventaire' };
 const HEADERS = ['ID', 'Version', 'Date', 'Lieu / zone', 'Titre / inspecteur', 'Statut', 'Priorité', 'Responsable', 'Photo Drive', 'Modifié le'].concat(Array.from({length: 12}, (_, i) => 'Données ' + (i + 1)));
 
 function setup() {
@@ -63,7 +63,7 @@ function doPost(e) {
     if (String(input.action || '').indexOf('laundryPush') === 0) return laundryPushAction_(input);
     if (input.action === 'list') return json_({ ok: true, data: { issues: records_('issues'), inspections: records_('inspections'), familyEvents: records_('familyEvents'), roomInspections: records_('roomInspections'), workEvents: records_('workEvents'), maxIssuePhotos: 3, entryVersion: 4, deletedFamilyEventIds: deletedAbsences_() } });
     if (input.action === 'photo') {
-      const collection = input.collection === 'roomInspections' ? 'roomInspections' : 'issues';
+      const collection = ['roomInspections', 'inventory'].includes(input.collection) ? input.collection : 'issues';
       const issue = records_(collection).find(item => item.id === input.issueId);
       const photoIds = issue ? photoIds_(issue) : [];
       const index = input.index === undefined ? 0 : input.index;
@@ -71,6 +71,13 @@ function doPost(e) {
       const file = DriveApp.getFileById(photoIds[index]);
       return json_({ ok: true, data: { base64: Utilities.base64Encode(file.getBlob().getBytes()) } });
     }
+    if (input.action === 'listInventory' || input.action === 'commitInventory') {
+      lock = LockService.getScriptLock(); lock.waitLock(20000);
+      const inventory = records_('inventory');
+      if (input.action === 'listInventory') return json_({ ok: true, data: inventory });
+      return commitInventory_(inventory, input);
+    }
+    if (input.collection === 'inventory') throw requestError_('Utilisez commitInventory.');
     if (input.action === 'importOccupancy') {
       const rooms = ROOM_GROUPS.flatMap(group => group.rooms);
       if (!Array.isArray(input.records) || !input.records.length || input.records.length > rooms.length ||
@@ -245,6 +252,31 @@ function syncRoomIssue_(input, record) {
   writeRecord_('issues', issue, false, null);
   return issue;
 }
+function commitInventory_(records, input) {
+  const command = input.command;
+  const uuid = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
+  if (!command || !['create', 'move'].includes(command.action) || !uuid.test(command.id) ||
+      !/^[a-f0-9]{64}$/.test(input.hash) || typeof command.actor !== 'string' || !command.actor.trim() || command.actor.length > 200 ||
+      !(command.room === null || ROOM_GROUPS.some(group => group.rooms.includes(command.room)))) throw requestError_('Équipement ou emplacement invalide.');
+  if (command.action === 'create' && (!['microwave', 'fridge'].includes(command.kind) ||
+      typeof command.photoData !== 'string' || command.photoData.length > 500000 ||
+      !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(command.photoData))) throw requestError_('Photo ou catégorie invalide.');
+  if (command.action === 'move' && (!uuid.test(command.operationId) || !Number.isInteger(command.expectedVersion) || command.expectedVersion < 1))
+    throw requestError_('Déplacement invalide.');
+  const plan = InventoryLogic.planInventory(records, command, input.hash, new Date().toISOString());
+  if (plan.error) return json_({ ok: false, code: plan.code, error: plan.error });
+  if (!plan.replay) {
+    if (command.action === 'create') {
+      const folder = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('PHOTO_FOLDER_ID'));
+      const filename = 'inventory-' + command.id + '-' + input.hash + '.jpg';
+      const files = folder.getFilesByName(filename);
+      plan.record.photoId = files.hasNext() ? files.next().getId() :
+        folder.createFile(Utilities.newBlob(Utilities.base64Decode(command.photoData.split(',')[1]), 'image/jpeg', filename)).getId();
+    }
+    writeRecord_('inventory', plan.record, false, command.action === 'move');
+  }
+  return json_({ ok: true, data: plan.record });
+}
 function recordRow_(collection, record, isEntry) {
     const serialized = JSON.stringify(record);
     if (serialized.length > 420000) throw requestError_('Historique trop volumineux.');
@@ -264,6 +296,12 @@ function recordRow_(collection, record, isEntry) {
         return check.result;
       }));
       row = visible.map(safe).concat(chunks.map(chunk => 'j' + chunk), extra.map(safe));
+    }
+    if (collection === 'inventory') {
+      const last = record.history[record.history.length - 1];
+      row = [record.id, record.version, record.number, record.room || 'Réserve', InventoryLogic.inventoryKindLabels[record.kind],
+        record.history[0].at, record.history.length - 1, last.actor, 'https://drive.google.com/file/d/' + record.photoId + '/view', last.at]
+        .map(safe).concat(chunks.map(chunk => 'j' + chunk));
     }
     if (collection === 'workEvents') {
       row = [record.id, record.version, record.date, record.room || '', record.notes, record.kind, '', record.actor, '', record.updatedAt].map(safe).concat(chunks.map(chunk => 'j' + chunk));
@@ -517,6 +555,7 @@ function dispatchLaundryNotifications() {
 const ROOM_CHECK_KEYS = ['taps', 'switches', 'leaks', 'lights', 'smoke', 'damage', 'window', 'bed', 'mattress', 'fridge', 'door_handle_clear', 'door_closer', 'radiator_clear', 'room_clutter'];
 function headers_(collection) {
   const data = HEADERS.slice(10);
+  if (collection === 'inventory') return ['ID', 'Version', 'N° inventaire', 'Emplacement', 'Équipement', 'Ajouté le', 'Déplacements', 'Auteur', 'Photo Drive', 'Modifié le'].concat(data);
   if (collection === 'workEvents') return ['ID', 'Version', 'Date', 'Chambre', 'Texte', 'Type de suivi', 'Réservé', 'Auteur', 'Réservé 2', 'Enregistré le'].concat(data);
   if (collection === 'familyEvents') return ['ID', 'Version', 'Date', 'Chambre', 'Famille', 'Événement', 'Signalé par', 'Observations', 'Photo Drive', 'Modifié le'].concat(data, ['Retour prévu']);
   if (collection === 'roomInspections') return ['ID', 'Version', 'Date', 'Chambre', 'Inspecteur', 'État', 'Ménage', 'Observations', 'Photo Drive', 'Modifié le'].concat(data, ['Moquette', 'Détail moquette', 'Micro-ondes', 'Robinets', 'Interrupteurs', 'Aucune fuite', 'Éclairage', 'Détecteur fumée', 'Rien de cassé', 'Fenêtre', 'Lit', 'Matelas', 'Minibar', 'Poignée dégagée', 'Ferme-porte', 'Chauffage / radiateur', 'Chambre encombrée d’affaires']);
@@ -1485,3 +1524,46 @@ function familyComments(family, events) {
 return exports;
 })();
 // END GENERATED WORK EVENTS
+// BEGIN GENERATED INVENTORY — npm run build:apps-script
+var InventoryLogic = (function () {
+var exports = {};
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.inventoryKindLabels = void 0;
+exports.planInventory = planInventory;
+exports.publicInventoryItem = publicInventoryItem;
+exports.inventoryKindLabels = { microwave: "Micro-ondes", fridge: "Réfrigérateur" };
+// Called inside the same critical section as the write, by Node and Apps Script.
+function planInventory(records, command, hash, at) {
+    const current = records.find(item => item.id === command.id);
+    const operationId = command.action === "create" ? command.id : command.operationId;
+    const accepted = current === null || current === void 0 ? void 0 : current.history.find(event => event.operationId === operationId);
+    if (current && accepted) {
+        return accepted.hash === hash ? { record: current, replay: true }
+            : { error: "Cette demande a déjà été enregistrée avec un contenu différent.", code: 409 };
+    }
+    const event = { at, room: command.room, actor: command.actor, operationId, hash };
+    if (command.action === "create") {
+        if (current)
+            return { error: "Cet équipement existe déjà.", code: 409 };
+        const sequence = records.reduce((max, item) => Math.max(max, Number(item.number.slice(4))), 0) + 1;
+        const number = "INV-" + String(sequence).padStart(4, "0");
+        return { replay: false, record: { id: command.id, number, kind: command.kind, room: command.room,
+                version: 1, photoId: "", history: [event] } };
+    }
+    if (!current)
+        return { error: "Équipement introuvable.", code: 404 };
+    if (current.version !== command.expectedVersion)
+        return { error: "Cet équipement a été déplacé. Actualisez sa fiche.", code: 409 };
+    if (current.room === command.room)
+        return { error: "Cet équipement se trouve déjà à cet emplacement.", code: 409 };
+    return { replay: false, record: { ...current, room: command.room, version: current.version + 1, history: [...current.history, event] } };
+}
+function publicInventoryItem(record) {
+    return { id: record.id, number: record.number, kind: record.kind, room: record.room, version: record.version,
+        history: record.history.map(({ at, room, actor }) => ({ at, room, actor })) };
+}
+
+return exports;
+})();
+// END GENERATED INVENTORY

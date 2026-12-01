@@ -1,0 +1,74 @@
+.sheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3mm;
+}
+
+.label {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 90mm;
+  max-width: 100%;
+  min-height: 40mm;
+  padding: 2mm;
+  gap: 2mm;
+  border: 0.25mm dashed #888;
+  background: white;
+  color: black;
+  line-height: 1.25;
+}
+
+.label svg {
+  width: 34mm;
+  max-width: 46%;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.text {
+  display: grid;
+  gap: 1mm;
+  overflow-wrap: anywhere;
+  font-size: 11pt;
+}
+
+.text span:first-child { font-size: 9pt; }
+.text strong { font-size: 16pt; }
+
+@media print {
+  /* The dialog is portalled directly into body. Print only its label sheet. */
+  :global(body):has(> .dialog) {
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  :global(body):has(> .dialog) > :not(.dialog) { display: none !important; }
+  .dialog :global(.MuiBackdrop-root),
+  .dialog :global(.MuiDialogTitle-root),
+  .dialog :global(.MuiDialogActions-root),
+  .dialog .instructions { display: none !important; }
+  .dialog,
+  .dialog :global(.MuiDialog-container),
+  .dialog :global(.MuiDialog-paper),
+  .dialog :global(.MuiDialogContent-root) {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    transform: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    max-width: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .sheet { display: block; }
+  .label {
+    break-inside: avoid;
+    vertical-align: top;
+    margin: 0 2mm 2mm 0;
+  }
+}

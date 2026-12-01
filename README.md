@@ -34,6 +34,13 @@ Le résumé permet de relire les associations avant l’envoi. L’historique et
 
 **4. Pour transmettre :** ouvrez **Rapports**, choisissez une période et téléchargez un **PDF avec les constatations et leurs photos**, prêt à partager ou à imprimer.
 
+### À la réception d’un micro-ondes ou d’un réfrigérateur
+
+1. Dans **Inventaire des équipements**, touchez **Ajouter un équipement**. Choisissez son type, ajoutez sa photo et indiquez votre nom. Sélectionnez **Réserve** si l’appareil attend son installation, ou son numéro de chambre s’il est déjà en place.
+2. Enregistrez l’appareil puis imprimez son étiquette depuis sa fiche. Pour une livraison de plusieurs appareils, vous pouvez aussi imprimer ensemble les étiquettes des équipements affichés dans la liste. Collez chaque étiquette sur l’appareil correspondant. Le numéro imprimé permet aussi de retrouver la fiche par recherche.
+3. Pour vérifier le contenu d’une chambre, recherchez son numéro dans l’inventaire. Sur place, visez le QR avec l’appareil photo du téléphone et ouvrez le lien. Après connexion au compte du personnel, la fiche affiche la photo, le numéro d’inventaire et les emplacements successifs.
+4. Quand vous installez ou déplacez l’appareil, ouvrez sa fiche, touchez **Déplacer l’équipement** et confirmez la destination. L’équipe retrouve le nouvel emplacement avec la même étiquette.
+
 ## Découvrez l'application en images
 
 *Captures réelles de l'interface, réalisées pendant des tests avec des données fictives. Elles illustrent le fonctionnement et ne présentent aucune information de résident réel. Cliquez sur une image pour l'agrandir.*
@@ -96,6 +103,7 @@ Dans **Rapports**, choisissez un jour ou un mois, puis le contenu du PDF. Vous p
 | **État général de chambre** | Retrouver les remarques sur les chambres encombrées, y compris celles déjà enregistrées, avec leurs photos et leur historique. Pour ajouter un constat, cochez **Oui** à **Chambre encombrée d’affaires** dans la checklist. Le filtre **Résolu** permet de retrouver les constats clôturés. |
 | **Suivi des cafards** | Conserver les détections, les traitements et les vérifications dans le même dossier par chambre. |
 | **Lingerie** | Suivre les lave-linge et sèche-linge, leur temps restant et le retrait des vêtements. |
+| **Inventaire des équipements** | Retrouver les appareils par chambre, imprimer leurs étiquettes QR et suivre leurs déplacements depuis la réserve. |
 | **Objets récupérés** | Noter la collecte, la conservation et la restitution d'un objet. |
 | **Absences et départs** | Enregistrer les événements des familles et conserver les commentaires dans l'historique. |
 | **Rapports** | Exporter des rapports PDF avec les dates, les constatations et les photos disponibles. |
@@ -140,5 +148,7 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 <sub>Hôtel Contrôle — présentation fonctionnelle. Les captures utilisent uniquement des données fictives. Pour les notes de maintenance et de déploiement destinées aux techniciens, voir le [dossier technique](docs/NOTES-TECHNIQUES.md).</sub>
 
 **Déploiement des contrôles de chambre et de l’import des séjours.** En mode Google Sheets, publier la nouvelle version de `google-apps-script/Code.gs` avec le service Sheets v4 activé avant de mettre à jour l’application. L’import enregistre les occupations dans l’onglet existant **Suivi quotidien**. [Procédure de publication et de reprise](docs/NOTES-TECHNIQUES.md#publication-de-la-synchronisation-des-contrôles-de-chambre)
+
+**Mise en service de l’inventaire.** En mode Google Sheets, republiez le script fourni dans ce dépôt avant de déployer l’application. Il gère l’onglet **Inventaire** et les photos des appareils. Imprimez les étiquettes depuis l’adresse définitive du site, accessible aux téléphones du personnel. Si une même installation utilise plusieurs domaines, configurez `NEXT_PUBLIC_INVENTORY_ORIGIN` avec son adresse définitive lors du build.
 
 

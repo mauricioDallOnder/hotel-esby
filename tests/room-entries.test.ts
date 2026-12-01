@@ -8,7 +8,7 @@ import vm from "node:vm";
 import { mergeHotel } from "../lib/mergeHotel";
 import { entrySchema, roomChecks, roomGroups, rooms, parseEntry, roomEntrySchema, roomIssue, normalizeRoomDraft, countRoomsOnDate, cleaningText, type RoomEntry, type FamilyEntry } from "../lib/rooms";
 import { createId, today } from "../lib/domain";
-import { deleteAbsence, executeEntry, readPhoto, readState } from "../lib/storage";
+import { deleteAbsence, executeEntry, executeInventory, listInventory, readPhoto, readState } from "../lib/storage";
 
 const roomEntry = (): RoomEntry => ({ type: "createRoomInspection", id: createId(), room: "114", date: today(), actor: "Marie", bugs: "non", condition: "bon", occupied: true, cleaning: "faite", carpet: "ok", carpetNotes: "", microwave: "oui", microwaveCleaning: "propre", fridgeCleaning: "propre", notes: "", photosData: [], checks: roomChecks.map(c => ({ key: c.key, result: "ok" })) });
 const familyEntry = (): FamilyEntry => ({ type: "createFamilyEvent", id: createId(), room: "332", date: today(), actor: "Marie", family: "Famille test", notes: "", kind: "absence", returnDate: "" });
@@ -169,6 +169,48 @@ function googleWorkbook() {
   context.setup();
   const call = (input: object) => context.doPost({ postData: { contents: JSON.stringify({ ...input, token: "test-token" }) } });
   return { context, tables, files, call, failNextBatch(failure: "reject" | "loseReply") { batchFailure = failure; } };
+}
+
+for (const driver of ["local", "sheets"]) {
+  test(`inventory (${driver}) keeps numbered items, private photos and guarded placement history`, async t => {
+    const settings = ["STORAGE_DRIVER", "LOCAL_DATA_DIR", "GOOGLE_SCRIPT_URL", "GOOGLE_API_TOKEN"].map(key => [key, process.env[key]] as const);
+    t.after(() => settings.forEach(([key, value]) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; }));
+    process.env.STORAGE_DRIVER = driver;
+    if (driver === "sheets") {
+      const book = googleWorkbook();
+      process.env.GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/inventory-test/exec";
+      process.env.GOOGLE_API_TOKEN = "test-token";
+      t.mock.method(globalThis, "fetch", async (_url: unknown, options: RequestInit) =>
+        Response.json(book.call(JSON.parse(String(options.body)))));
+    } else process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-inventory-"));
+
+    assert.deepEqual(await listInventory(), []);
+    const create = { action: "create", id: createId(), actor: "Marie", room: null, kind: "fridge", photoData: "data:image/jpeg;base64,YQ==" };
+    await assert.rejects(executeInventory({ ...create, room: "999" }));
+    await assert.rejects(executeInventory({ ...create, photoData: "" }));
+    const [fridge, microwave] = await Promise.all([
+      executeInventory(create), executeInventory({ ...create, id: createId(), kind: "microwave", room: "101" }),
+    ]);
+    assert.equal(fridge.number, "INV-0001");
+    assert.equal(microwave.number, "INV-0002");
+    assert.deepEqual(await executeInventory(create), fridge);
+    await assert.rejects(executeInventory({ ...create, kind: "microwave" }), { code: 409 });
+
+    const move = { action: "move", id: fridge.id, operationId: createId(), expectedVersion: 1, room: "101", actor: "Paul" };
+    const placed = await executeInventory(move);
+    assert.deepEqual(await executeInventory(move), placed);
+    await assert.rejects(executeInventory({ ...move, room: "102" }), { code: 409 });
+    await assert.rejects(executeInventory({ ...move, operationId: createId(), room: "103" }), { code: 409 });
+    assert.equal((await listInventory()).filter(item => item.room === "101").length, 2);
+    const back = await executeInventory({ ...move, operationId: createId(), expectedVersion: 2, room: null });
+    assert.equal(back.number, fridge.number);
+    assert.deepEqual(back.history.map(event => [event.room, event.actor]), [[null, "Marie"], ["101", "Paul"], [null, "Paul"]]);
+    assert.deepEqual(await executeInventory(move), back);
+    assert.equal((await readPhoto(fridge.id, 0, "inventory")).toString(), "a");
+    await assert.rejects(readPhoto(fridge.id, 1, "inventory"), { code: 404 });
+    await assert.rejects(readPhoto(fridge.id, 0, "issues"), { code: 404 });
+    assert.equal((await listInventory()).length, 2);
+  });
 }
 
 test("Apps Script setup preserves old sheets; new tabs, photos and idempotent receipts work", () => {

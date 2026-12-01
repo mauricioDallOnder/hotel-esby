@@ -1,0 +1,118 @@
+"use client";
+
+import { useRef, useState, type FormEvent } from "react";
+import {
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack,
+  TextField, Typography, useMediaQuery, useTheme,
+} from "@mui/material";
+import CameraAltOutlined from "@mui/icons-material/CameraAltOutlined";
+import { PhotoCaptureButton } from "@/components/PhotoCaptureButton";
+import { useAppContext } from "@/context/AppContext";
+import { createId } from "@/lib/domain";
+import { inventoryKindLabels, type InventoryItem, type InventoryKind } from "@/lib/inventory";
+import { compressPhoto } from "@/lib/photos";
+import { roomGroups } from "@/lib/rooms";
+
+export function InventoryDialog({ item, onSaved, onClose, onConflict }: {
+  item?: InventoryItem;
+  onSaved: (item: InventoryItem) => void;
+  onClose: () => void;
+  onConflict: () => void;
+}) {
+  const { request } = useAppContext();
+  const mobile = useMediaQuery(useTheme().breakpoints.down("sm"));
+  const [operationId] = useState(createId);
+  const [kind, setKind] = useState<InventoryKind | "">("");
+  const [location, setLocation] = useState(item ? "" : "reserve");
+  const [actor, setActor] = useState("");
+  const [photo, setPhoto] = useState("");
+  const [preparing, setPreparing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const locked = useRef(false);
+  const busy = preparing || saving;
+  const title = item ? "Déplacer l’équipement" : "Ajouter un équipement";
+
+  async function selectPhoto(file: File) {
+    setPreparing(true);
+    setError("");
+    try { setPhoto(await compressPhoto(file, true)); }
+    catch (e) { setError(e instanceof Error ? e.message : "Impossible de préparer la photo."); }
+    finally { setPreparing(false); }
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy || locked.current) return;
+    if (!item && !photo) { setError("Prenez une photo de l’équipement ou choisissez-en une dans la galerie."); return; }
+    if (!actor.trim()) { setError("Indiquez le nom de la personne qui enregistre cet emplacement."); return; }
+    locked.current = true;
+    setSaving(true);
+    setError("");
+    const room = location === "reserve" ? null : location;
+    const command = item
+      ? { action: "move", id: item.id, operationId, expectedVersion: item.version, actor: actor.trim(), room }
+      : { action: "create", id: operationId, kind, actor: actor.trim(), room, photoData: photo };
+    try {
+      const result = await request("/api/inventory", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
+      }) as { item: InventoryItem };
+      onSaved(result.item);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Enregistrement impossible. Réessayez.");
+      if (e instanceof Error && "status" in e && e.status === 409) setConflict(true);
+    } finally { locked.current = false; setSaving(false); }
+  }
+
+  return <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" fullScreen={mobile}
+    aria-labelledby="inventory-dialog-title">
+    <DialogTitle id="inventory-dialog-title">{title}</DialogTitle>
+    <Box component="form" onSubmit={save} sx={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
+      <DialogContent dividers>
+        <Stack spacing={2.5}>
+          {item && <Typography>{inventoryKindLabels[item.kind]} · {item.number}<br />
+            Actuellement {item.room ? `en chambre ${item.room}` : "en réserve"}.</Typography>}
+          {!item && <TextField select required label="Type d’équipement" value={kind} disabled={busy}
+            onChange={event => setKind(event.target.value as InventoryKind)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
+            <option value="">Choisir le type</option>
+            {Object.entries(inventoryKindLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </TextField>}
+          <TextField select required label={item ? "Nouvel emplacement" : "Emplacement"} value={location} disabled={busy}
+            onChange={event => setLocation(event.target.value)} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
+            {item && <option value="">Choisir la destination</option>}
+            <option value="reserve" disabled={!!item && item.room === null}>Réserve</option>
+            {roomGroups.map(group => <optgroup key={group.label} label={group.label}>
+              {group.rooms.map(room => <option key={room} value={room} disabled={room === item?.room}>Chambre {room}</option>)}
+            </optgroup>)}
+          </TextField>
+          <TextField required label="Votre nom" value={actor} disabled={busy} onChange={event => setActor(event.target.value)}
+            slotProps={{ htmlInput: { maxLength: 120, autoComplete: "off" } }} />
+          {!item && <Stack spacing={1}>
+            <Typography variant="subtitle2">Photo de l’équipement *</Typography>
+            {photo && <Box component="img" src={photo} alt="Aperçu de la photo de l’équipement"
+              sx={{ width: "100%", height: 150, objectFit: "contain", bgcolor: "action.hover", borderRadius: 2 }} />}
+            {preparing && <Typography role="status">Préparation de la photo…</Typography>}
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              <PhotoCaptureButton disabled={busy} onCapture={selectPhoto} startIcon={<CameraAltOutlined />} />
+              <Button component="label" disabled={busy} variant="text">Choisir dans la galerie
+                <input hidden disabled={busy} type="file" accept="image/*" onChange={event => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void selectPhoto(file);
+                }} />
+              </Button>
+            </Stack>
+          </Stack>}
+          {error && <Alert severity="error" action={conflict && <Button onClick={onConflict} color="inherit">Actualiser</Button>}>{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: "wrap", p: 2 }}>
+        <Button onClick={onClose} disabled={busy}>Annuler</Button>
+        <Button type="submit" variant="contained" disabled={busy || conflict}>
+          {saving ? "Enregistrement…" : item ? "Confirmer le déplacement" : "Enregistrer l’équipement"}
+        </Button>
+      </DialogActions>
+    </Box>
+  </Dialog>;
+}

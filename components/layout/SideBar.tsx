@@ -21,6 +21,7 @@ const menuItems = [
     path: "/checklist",
     relatedPaths: ["/occupation"],
   },
+  { label: "Inventaire des équipements", path: "/inventaire" },
   { label: "Lingerie", path: "/lingerie" },
   { label: "Objets récupérés", path: "/objets-recuperes" },
   { label: "Absences et départs", path: "/familles" },
