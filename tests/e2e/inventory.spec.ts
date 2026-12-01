@@ -122,12 +122,16 @@ test("individual and batch labels measure 50 × 20 mm with each QR on the right"
   const session = await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   expect(session.ok()).toBeTruthy();
   const appliances = [
-    { id: "42c4368a-40c2-4c54-875c-dce33b063076", kind: "microwave", name: "Micro-ondes", number: "INV-0001" },
-    { id: "8a601467-8e06-4538-8baa-21dce9fc8fbc", kind: "fridge", name: "Réfrigérateur", number: "INV-0002" },
+    { id: "42c4368a-40c2-4c54-875c-dce33b063076", kind: "microwave", name: "Micro-ondes", number: "INV-0001",
+      commissionedOn: "2025-03-19", printedDate: "19/03/2025" },
+    { id: "8a601467-8e06-4538-8baa-21dce9fc8fbc", kind: "fridge", name: "Réfrigérateur", number: "INV-0002",
+      commissionedOn: null, printedDate: "Pas encore mis en service" },
+    { id: "49d596a3-beac-4cb7-85d8-824c80389ad7", kind: "microwave", name: "Micro-ondes", number: "INV-0003",
+      printedDate: "Non renseignée" },
   ];
-  for (const { id, kind } of appliances) {
+  for (const { id, kind, commissionedOn } of appliances) {
     const saved = await page.request.post("/api/inventory", { data: {
-      action: "create", id, kind, actor: "Camille", room: "101", commissionedOn: null, photoData: "data:image/jpeg;base64,/9j/2Q==",
+      action: "create", id, kind, actor: "Camille", room: "101", commissionedOn, photoData: "data:image/jpeg;base64,/9j/2Q==",
     } });
     expect(saved.status(), await saved.text()).toBe(200);
   }
@@ -135,7 +139,7 @@ test("individual and batch labels measure 50 × 20 mm with each QR on the right"
   await page.goto("/inventaire/" + appliances[0].id);
   await page.getByRole("button", { name: "Imprimer l’étiquette", exact: true }).click();
   const firstLabel = page.getByRole("article", { name: "Étiquette INV-0001" });
-  await expect(firstLabel).toBeVisible();
+  await expect(firstLabel.getByText(appliances[0].printedDate, { exact: true })).toBeVisible();
   await firstLabel.screenshot({ path: testInfo.outputPath("etiquette-apercu.png") });
   await page.pdf({ path: testInfo.outputPath("etiquette-individuelle.pdf"), format: "A4", printBackground: false });
 
@@ -145,19 +149,31 @@ test("individual and batch labels measure 50 × 20 mm with each QR on the right"
     await page.emulateMedia({ media });
     const labels = page.getByRole("dialog").getByRole("article");
     await expect(labels).toHaveCount(appliances.length);
-    for (const { number, name } of appliances) {
+    for (const { number, name, printedDate } of appliances) {
       const label = page.getByRole("article", { name: "Étiquette " + number, exact: true });
-      await expect(label.getByText(name, { exact: true })).toBeVisible();
-      await expect(label.getByText(number, { exact: true })).toBeVisible();
+      const equipmentName = label.getByText(name, { exact: true });
+      const serviceDate = label.getByText(printedDate, { exact: true });
+      const inventoryNumber = label.getByText(number, { exact: true });
+      await expect(equipmentName).toBeVisible();
+      await expect(label.getByText("Mise en service", { exact: true })).toBeVisible();
+      await expect(serviceDate).toBeVisible();
+      await expect(inventoryNumber).toBeVisible();
+      await expect(label.locator("svg, img")).toHaveCount(1);
       const bounds = await label.boundingBox();
       const qrTitle = page.locator("title", { hasText: "QR code de la fiche " + number });
       const qr = await label.locator("svg").filter({ has: qrTitle }).boundingBox();
-      const pictograms = await label.locator("svg").filter({ hasNot: qrTitle }).boundingBox();
+      const numberBounds = await inventoryNumber.boundingBox();
       expect(bounds!.width).toBeCloseTo(50 * 96 / 25.4, 1);
       expect(bounds!.height).toBeCloseTo(20 * 96 / 25.4, 1);
       expect(qr!.x).toBeGreaterThan(bounds!.x + bounds!.width / 2);
       expect(qr!.x + qr!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
-      expect(pictograms!.x + pictograms!.width).toBeLessThanOrEqual(qr!.x);
+      for (const text of [equipmentName, serviceDate]) {
+        const box = await text.boundingBox();
+        expect(box!.x + box!.width).toBeLessThanOrEqual(qr!.x);
+        expect(box!.y + box!.height).toBeLessThanOrEqual(bounds!.y + bounds!.height);
+      }
+      expect(numberBounds!.x).toBeGreaterThan(bounds!.x + bounds!.width / 2);
+      expect(numberBounds!.y).toBeGreaterThanOrEqual(qr!.y + qr!.height - 1);
     }
   }
   await page.pdf({ path: testInfo.outputPath("etiquettes-lot.pdf"), format: "A4", printBackground: false });
