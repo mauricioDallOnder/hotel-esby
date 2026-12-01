@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures";
 
-test("a colleague opens a labelled appliance on a phone and moves it to another room", async ({ page, browser, baseURL }, testInfo) => {
+test("a colleague opens a labelled appliance from reception on a phone and moves it to a room", async ({ page, browser, baseURL }, testInfo) => {
   test.setTimeout(120_000);
   const session = await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   expect(session.ok()).toBeTruthy();
@@ -11,8 +11,9 @@ test("a colleague opens a labelled appliance on a phone and moves it to another 
   await page.getByRole("button", { name: "Ajouter un équipement" }).click();
   const form = page.getByRole("dialog");
   await form.getByLabel("Type d’équipement").selectOption("microwave");
-  await form.getByLabel("Emplacement").selectOption("101");
+  await form.getByLabel("Emplacement").selectOption({ label: "Réception" });
   await form.getByLabel("Votre nom").fill("Camille");
+  await form.getByLabel("Observations (facultatif)").fill("Posé sur le comptoir.");
   await form.locator('input[type="file"]').last().setInputFiles("docs/images/demo-objets.png");
   await expect(form.getByAltText("Aperçu de la photo de l’équipement")).toBeVisible();
   await form.getByRole("button", { name: "Enregistrer l’équipement" }).click();
@@ -46,7 +47,8 @@ test("a colleague opens a labelled appliance on a phone and moves it to another 
     await phone.reload();
     await expect(phone.getByRole("main")).toContainText("Camille");
     await expect(phone.getByRole("main")).toContainText("Dominique");
-    await expect(phone.getByRole("main")).toContainText("101");
+    await expect(phone.getByRole("main")).toContainText("Réception");
+    await expect(phone.getByRole("main")).toContainText("Posé sur le comptoir.");
     await expect(phone.getByRole("main")).toContainText("202");
     await expect(phone.locator("body")).toHaveJSProperty("scrollWidth", 390);
     await phone.screenshot({ path: testInfo.outputPath("inventaire-fiche-mobile.png"), fullPage: true });
@@ -57,6 +59,6 @@ test("a colleague opens a labelled appliance on a phone and moves it to another 
   const search = page.getByLabel("Rechercher par chambre ou numéro");
   await search.fill("202");
   await expect(page.getByRole("link", { name: /INV-0001/ })).toBeVisible();
-  await search.fill("101");
+  await search.fill("reception");
   await expect(page.getByRole("link", { name: /INV-0001/ })).toHaveCount(0);
 });

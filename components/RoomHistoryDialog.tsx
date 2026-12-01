@@ -6,8 +6,8 @@ import CancelRounded from "@mui/icons-material/CancelRounded";
 import HelpOutlineRounded from "@mui/icons-material/HelpOutlineRounded";
 import { IssuePhoto } from "./IssuePhoto";
 import { displayDate, issuePhotoIds, statuses, type Issue } from "@/lib/domain";
-import { applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels, roomCheckResultLabel, roomChecks, roomProblems, roomRecordTime, type RoomEntry, type RoomInspection } from "@/lib/rooms";
-import { openRoomIssues } from "@/lib/roomIssueMatching";
+import { applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels, microwaveFunctionCheck, roomCheckResultLabel, roomChecks, roomProblems, roomRecordTime, type RoomEntry, type RoomInspection } from "@/lib/rooms";
+import { inspectionFindingItem, openRoomIssues } from "@/lib/roomIssueMatching";
 import { completeRoomInspection } from "@/lib/roomRotation";
 import { useEntries } from "@/context/EntriesContext";
 
@@ -46,7 +46,8 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
   const syncLabel = (record: Record) => blockedIds.has(record.id) ? "À vérifier · envoi suspendu" : "updatedAt" in record ? "Enregistré sur le serveur" : "En attente d’envoi";
   const open = room ? openRoomIssues(issues, room) : [];
   const linked = record && "relatedIssueIds" in record ? issues.filter(i => record.relatedIssueIds?.includes(i.id) || (record.createdIssue && i.id === record.id)) : [];
-  const changes = record && previous ? roomChecks.flatMap(check => {
+  const visitChecks = record?.inventoryEquipment?.microwave ? [...roomChecks, microwaveFunctionCheck] : roomChecks;
+  const changes = record && previous ? visitChecks.flatMap(check => {
     const before = previous.checks.find(c => c.key === check.key)?.result, after = record.checks.find(c => c.key === check.key)?.result;
     return before !== after ? [`${check.label} : ${before ? roomCheckResultLabel(check.key, before) : "Non renseigné"} → ${after ? roomCheckResultLabel(check.key, after) : "Non renseigné"}`] : [];
   }) : [];
@@ -87,7 +88,7 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
         {"issueAssociations" in record && !!record.issueAssociations?.length && <Box>
           <Typography variant="subtitle2">Anomalies lors du contrôle</Typography>
           {record.issueAssociations.map(link => <Typography key={link.key} variant="body2">
-            {link.label} · {link.source === "created" ? "Signalé" : link.outcome === "resolved" ? "Résolu lors du contrôle" : "Toujours présent"}
+            {[link.label, inspectionFindingItem(record, link.key)?.number, link.source === "created" ? "Signalé" : link.outcome === "resolved" ? "Résolu lors du contrôle" : "Toujours présent"].filter(Boolean).join(" · ")}
             {record.issueLinks?.find(item => item.key === link.key)?.note && <> · {record.issueLinks.find(item => item.key === link.key)?.note}</>}
           </Typography>)}
         </Box>}
@@ -96,9 +97,11 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
         <Button variant="outlined" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>{showAll ? "Masquer les points de contrôle" : "Afficher tous les points de contrôle"}</Button>
         {showAll && <Stack spacing={1.5}>
           <Result label="Cafards / nuisibles" text={record.bugs === "oui" ? "Détectés" : record.bugs === "non" ? "Aucun" : "Non vérifié"} status={record.bugs === "non" ? "ok" : record.bugs === "oui" ? "bad" : "neutral"} />
-          {roomChecks.map(check => {
+          {visitChecks.map(check => {
             const result = record.checks.find(c => c.key === check.key)?.result;
-            return <Result key={check.key} label={check.label} text={result ? roomCheckResultLabel(check.key, result) : "Non renseigné (ancien contrôle)"} status={result === "ok" ? "ok" : result === "probleme" || (result === "absent" && ["smoke", "door_closer"].includes(check.key)) ? "bad" : "neutral"} />;
+            const item = inspectionFindingItem(record, check.key);
+            const answer = result ? roomCheckResultLabel(check.key, result) : check.key === microwaveFunctionCheck.key ? "Non vérifié" : "Non renseigné (ancien contrôle)";
+            return <Result key={check.key} label={item ? `${check.label} · ${item.number}` : check.label} text={answer} status={result === "ok" ? "ok" : result === "probleme" || (result === "absent" && ["smoke", "door_closer"].includes(check.key)) ? "bad" : "neutral"} />;
           })}
           <Result label="Moquette" text={carpetLabels[record.carpet]} status={record.carpet === "ok" ? "ok" : "bad"} />
           {record.carpetNotes && <Typography>{record.carpetNotes}</Typography>}

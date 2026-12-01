@@ -25,8 +25,8 @@ export const problemPresets = [
   { id: "drain_blocked", label: "Douche / évacuation bouchée", category: "Plomberie", checkKeys: ["damage", "taps"] },
   { id: "door_damage", label: "Porte endommagée", category: "Bâtiment", checkKeys: ["damage"] },
   { id: "smoke_detector", label: "Détecteur de fumée défectueux", category: "Sécurité incendie", checkKeys: ["smoke"] },
-  // A minibar answer remains in the inspection; it never creates an automatic issue.
   { id: "fridge_fault", label: "Réfrigérateur en panne", category: "Équipements", checkKeys: [] },
+  { id: "microwave_fault", label: "Micro-ondes en panne", category: "Équipements", checkKeys: [] },
   { id: "other", label: "Autre problème", category: "Autre", checkKeys: ["taps", "switches", "leaks", "lights", "smoke", "damage", "window", "radiator_clear", "room_clutter"] },
 ] as const satisfies readonly Preset[];
 

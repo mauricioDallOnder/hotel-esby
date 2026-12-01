@@ -6,8 +6,9 @@ import { useEntries } from "@/context/EntriesContext";
 import { createId, displayDate, issueResponsible, statuses, today, type Issue } from "@/lib/domain";
 import { cafardCases, cafardStatusLabels, cafardTreatmentReminder } from "@/lib/cafards";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
-import { normalizeRoomDraft, roomCheckResultLabel, roomChecks, roomEntrySchema, roomFindings, roomIssue, roomProblems, type RoomCheckKey, type RoomEntry } from "@/lib/rooms";
-import { canLinkRoomIssue, isCafardTechnicalReport, linkableRoomIssueFindings, matchesRoomFinding, openRoomIssues, planRoomIssue } from "@/lib/roomIssueMatching";
+import { microwaveFunctionCheck as microwaveCheck, normalizeRoomDraft, roomCheckResultLabel, roomChecks, roomEntrySchema, roomFindings, roomIssue, roomProblems, type RoomCheckKey, type RoomEntry } from "@/lib/rooms";
+import { canLinkRoomIssue, inspectionFindingItem, isCafardTechnicalReport, linkableRoomIssueFindings, matchesRoomFinding, openRoomIssues, planRoomIssue } from "@/lib/roomIssueMatching";
+import type { InventoryKind } from "@/lib/inventory";
 import { problemPresetsForCheck } from "@/lib/problemPresets";
 import { preparePhotos } from "@/lib/photos";
 import { useDeviceDraft } from "@/lib/useDeviceDraft";
@@ -16,6 +17,7 @@ import { useWorkEvents } from "@/lib/useWorkEvents";
 import { QuickChoice } from "./QuickChoice";
 import { PhotoCaptureButton } from "./PhotoCaptureButton";
 import { ProblemTypeSelect } from "./ProblemTypeSelect";
+import { applianceKinds, InspectionInventory, inspectionEquipment, useInspectionInventory, type InspectionInventorySnapshot } from "./InspectionInventory";
 
 type Draft = Omit<RoomEntry, "condition" | "carpet"> & {
   condition: RoomEntry["condition"] | ""; carpet: RoomEntry["carpet"] | "";
@@ -23,6 +25,7 @@ type Draft = Omit<RoomEntry, "condition" | "carpet"> & {
   fridgePresent?: boolean;
   // A historical date is a deliberate choice for this Paris calendar day only.
   dateReviewedOn?: string;
+  inventoryChoices?: InspectionInventorySnapshot;
 };
 const sections = ["Équipements", "État et ménage", "Résumé"];
 const equipmentChecks = roomChecks.filter(check => check.key !== "room_clutter");
@@ -44,6 +47,21 @@ function newRoomDraft(room: string): Draft {
 const yesNo = [{ value: "oui", label: "Oui" }, { value: "non", label: "Non" }] as const;
 const cleanliness = [{ value: "propre", label: "Propre", color: "success" }, { value: "sale", label: "Sale", color: "warning" }] as const;
 
+function clearApplianceAnswer(value: Draft, kind: InventoryKind): Draft {
+  const key = kind === "fridge" ? "fridge" : microwaveCheck.key;
+  return {
+    ...value,
+    checks: kind === "fridge"
+      ? value.checks.map(check => check.key === key ? { ...check, result: "non_verifie" } : check)
+      : value.checks.filter(check => check.key !== key),
+    issueLinks: value.issueLinks?.filter(link => link.key !== key),
+    problemDetails: value.problemDetails?.filter(detail => detail.key !== key),
+    distinctProblemKeys: value.distinctProblemKeys?.filter(existing => existing !== key),
+    ...(kind === "fridge" ? { fridgePresent: undefined, fridgeCleaning: "non_verifie" }
+      : { microwave: "non_verifie", microwaveCleaning: "non_verifie" }),
+  };
+}
+
 export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer, recovery }: {
   room: string; nextRoom?: string; onClose: () => void; onSaved: (next: boolean, visitDate: string) => void; onDefer?: () => void;
   recovery?: { originalId: string; entry: RoomEntry; onSubmit: (entry: RoomEntry) => Promise<void> };
@@ -60,7 +78,17 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
   const draft = useDeviceDraft<Draft>(recovery ? `draft:room-recovery:${recovery.originalId}` : `draft:room:${room}`,
     () => recovery ? normalizeRoomDraft(recovery.entry) as Draft : newRoomDraft(room),
     value => normalizeRoomDraft({ ...value, cleaning: value.cleaning || null }));
-  const value = draft.value;
+  const stored = draft.value;
+  const lookup = useInspectionInventory(room, stored?.date);
+  // The chosen equipment stays with the visit through later moves, offline retries and recovery.
+  const savedChoices = stored?.inventoryChoices?.date === stored?.date ? stored?.inventoryChoices : undefined;
+  const frozen = (!!recovery && recovery.entry.date === stored?.date) || !!stored?.inspectedAt;
+  const snapshot = savedChoices ?? (stored && frozen ? {
+    room, date: stored.date,
+    items: applianceKinds.flatMap(kind => stored.inventoryEquipment?.[kind] ? [{ kind, ...stored.inventoryEquipment[kind] }] : []),
+  } : lookup?.snapshot);
+  const value: Draft | null = stored && (snapshot ? { ...stored, inventoryChoices: snapshot,
+    inventoryEquipment: inspectionEquipment(snapshot, stored.inventoryEquipment) } : stored);
   const submitted = !recovery && !!value && (history.some(entry => entry.id === value.id) || pending.some(item => item.entry.id === value.id));
   const currentDay = today();
   const needsDateReview = !recovery && !!value?.date && value.date < currentDay && value.dateReviewedOn !== currentDay;
@@ -75,6 +103,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
   const [showIssues, setShowIssues] = useState(false);
   const [repairKey, setRepairKey] = useState("");
   const [showMetadata, setShowMetadata] = useState(false);
+  const [inventoryNotice, setInventoryNotice] = useState("");
   const known = useMemo(() => openRoomIssues(issues, room).filter(issue => !isCafardTechnicalReport(issue, "historical")), [issues, room]);
   const cafardCase = useMemo(() => cafardCases(history.filter(record => record.room === room), events.filter(event => event.room === room), cafardSeedsFromIssues(issues).filter(seed => seed.room === room))[0], [history, events, issues, room]);
   const cafardReminder = cafardCase ? cafardTreatmentReminder(cafardCase, day) : null;
@@ -102,18 +131,24 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
   }
   const plan = value && planRoomIssue(candidate, { ...value, issueLinks: links }, issues);
   const resolved = links.filter(link => link.outcome === "resolved");
-  const repairChecks = roomChecks.filter(check =>
+  const inspectionChecks = value?.checks.some(check => check.key === microwaveCheck.key) ? [...roomChecks, microwaveCheck] : roomChecks;
+  const repairChecks = inspectionChecks.filter(check =>
     value?.checks.some(answer => answer.key === check.key && answer.result === "ok") && !resolved.some(link => link.key === check.key));
   const resolutionRows = [...resolved.map(link => link.key), ...(repairChecks.some(check => check.key === repairKey) ? [repairKey] : [])];
   const optionalRows = roomChecks.filter(check => value?.checks.some(answer => answer.key === check.key && answer.result === "probleme") &&
     !findings.some(finding => finding.key === check.key) && (known.length || links.some(link => link.key === check.key)));
-  const rows = [...findings, ...optionalRows, ...resolutionRows.map(key => ({ key, label: roomChecks.find(check => check.key === key)?.label || key }))];
+  const rows: Finding[] = [...findings, ...[...optionalRows, ...resolutionRows.map(key => ({ key, label: inspectionChecks.find(check => check.key === key)?.label || key }))]
+    .map(row => ({ ...row, inventoryItem: value ? inspectionFindingItem(value, row.key) : undefined }))];
   const orphanedLinks = links.filter(link => !rows.some(row => row.key === link.key));
   const needsIssueChoice = !!plan?.requiresChoice.length;
+  const knownFor = (key: RoomCheckKey) => known.filter(issue => matchesRoomFinding(issue, {
+    key, label: "", inventoryItem: value ? inspectionFindingItem(value, key) : undefined,
+  }));
   const issuePlanError = plan?.conflicts[0] || (role !== "direction" && resolved.length
     ? "Seule la direction peut confirmer une résolution. Retirez la résolution pour transmettre ce contrôle avec vos observations." : undefined);
+  const schemaVersion = value?.inventoryEquipment ? 8 : 7;
   const validation = validationAttempted && value
-    ? roomEntrySchema.safeParse({ ...value, schemaVersion: 7, issueLinks: links, inspectedAt: value.inspectedAt || undefined }) : undefined;
+    ? roomEntrySchema.safeParse({ ...value, schemaVersion, issueLinks: links, inspectedAt: value.inspectedAt || undefined }) : undefined;
   const validationProblems = validation && !validation.success ? validation.error.issues : [];
   const invalid = validationProblems.map(issue => issue.path.join("."));
   const invalidField = (field: string) => invalid.some(item => item === field || item.startsWith(field + "."));
@@ -124,8 +159,23 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
     if (!value) return;
     // A previous submission attempt may still have a receipt on another device.
     const changedAttempt = !recovery && value.inspectedAt && value.date !== date;
-    update({ date, dateReviewedOn: today(), ...(changedAttempt ? { id: createId(), inspectedAt: undefined } : {}) });
+    const dated = date !== value.date;
+    const linkedKinds = applianceKinds.filter(kind => value.inventoryEquipment?.[kind]);
+    const next = dated ? linkedKinds.reduce(clearApplianceAnswer, value) : value;
+    update({ ...next, date, dateReviewedOn: today(), ...(changedAttempt ? { id: createId(), inspectedAt: undefined } : {}),
+      ...(dated ? { inventoryChoices: undefined, inventoryEquipment: undefined } : {}) });
+    if (dated && linkedKinds.length) setInventoryNotice("Date modifiée. Vérifiez à nouveau les appareils pour cette visite.");
     setError("");
+  }
+  function chooseItem(kind: InventoryKind, item?: {id: string; number: string}) {
+    if (!value) return;
+    const previous = value.inventoryEquipment?.[kind];
+    if (previous?.id === item?.id) return;
+    const selected = { ...value.inventoryEquipment };
+    if (item) selected[kind] = { id: item.id, number: item.number };
+    else delete selected[kind];
+    update({ ...(previous ? clearApplianceAnswer(value, kind) : {}), inventoryEquipment: selected });
+    if (previous) setInventoryNotice("Numéro modifié. Vérifiez à nouveau l’appareil sélectionné.");
   }
   function changeLink(key: string, link: IssueLink | undefined) {
     if (!value) return;
@@ -188,7 +238,17 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
       return;
     }
     setError("");
-    const parsed = roomEntrySchema.safeParse({ ...value, schemaVersion: 7, issueLinks: links, inspectedAt: value.inspectedAt || new Date().toISOString() });
+    const checkedAppliance = (kind: InventoryKind) => value.checks.some(check =>
+      check.key === (kind === "fridge" ? "fridge" : microwaveCheck.key) &&
+      (check.result === "probleme" || (kind === "microwave" && check.result === "ok"))) ||
+      links.some(link => link.key === (kind === "fridge" ? "fridge" : microwaveCheck.key));
+    if (applianceKinds.some(kind => checkedAppliance(kind) && !value.inventoryEquipment?.[kind] &&
+      (!snapshot && !lookup || snapshot?.items.some(item => item.kind === kind)))) {
+      setError(!snapshot && !lookup ? "Recherche des équipements en cours. Réessayez dans un instant." : "Choisissez le numéro de l’étiquette de l’appareil contrôlé.");
+      goStep(0);
+      return;
+    }
+    const parsed = roomEntrySchema.safeParse({ ...value, schemaVersion, issueLinks: links, inspectedAt: value.inspectedAt || new Date().toISOString() });
     if (!parsed.success) {
       const fields = parsed.error.issues.map(i => i.path.join("."));
       setValidationAttempted(true);
@@ -230,7 +290,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
     catch (e) { setError((e as Error).message); }
     finally { preparingPhotos.current = false; setCompressing(false); }
   }
-  const checked = value?.checks.filter(c => c.result !== "non_verifie").length || 0;
+  const checked = value?.checks.filter(c => c.key !== microwaveCheck.key && c.result !== "non_verifie").length || 0;
   return <Dialog open fullWidth fullScreen={mobile} maxWidth="sm" onClose={busy || compressing ? undefined : onClose} aria-labelledby="inspection-title">
     <DialogTitle id="inspection-title" sx={{ pb: 1 }}>
       <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
@@ -254,6 +314,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
       </Alert>}
       {invalid.length > 0 && <Alert severity="error" sx={{ mb: 2 }}>Il reste des points à vérifier. Aucun contrôle n’a été enregistré.</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {inventoryNotice && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setInventoryNotice("")}>{inventoryNotice}</Alert>}
       {draft.error && <Alert severity="error">{draft.error}</Alert>}
       {recovery && <Alert severity="info" sx={{ mb: 2 }}>Correction d’un envoi refusé. Les réponses, photos et date du contrôle sont conservées. La demande précédente restera disponible jusqu’à l’enregistrement de cette correction.</Alert>}
       {!value ? <Typography>Chargement du brouillon…</Typography> : <Box component="fieldset" disabled={busy || compressing || submitted} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
@@ -272,8 +333,13 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
             <Typography variant="caption">« Aucun » ne clôture pas le suivi : confirmez la résolution dans « Suivi des cafards ».</Typography>
           </Alert>}
           {step === 0 && <>
+            <InspectionInventory snapshot={snapshot} selected={value.inventoryEquipment} loading={!lookup} onChoose={chooseItem}
+              microwaveCheck={value.checks.find(check => check.key === microwaveCheck.key)?.result}
+              onMicrowaveCheck={result => update({ microwave: "oui",
+                checks: [...value.checks.filter(check => check.key !== microwaveCheck.key), { key: microwaveCheck.key, result }],
+                issueLinks: value.issueLinks?.filter(link => link.key !== microwaveCheck.key) })} />
             <Typography variant="body2" color="text.secondary">Un toucher par résultat. « Absent » indique que l’équipement n’existe pas dans la chambre.</Typography>
-            <Button variant="outlined" onClick={() => update({ checks: value.checks.map(c => c.key !== "room_clutter" && c.result === "non_verifie" && !known.some(i => matchesRoomFinding(i, { key: c.key, label: "" })) ? { ...c, result: "ok" } : c) })}>J’ai vérifié : les équipements restants sont OK</Button>
+            <Button variant="outlined" onClick={() => update({ checks: value.checks.map(c => c.key !== "room_clutter" && c.key !== microwaveCheck.key && c.result === "non_verifie" && !knownFor(c.key).length ? { ...c, result: "ok" } : c) })}>J’ai vérifié : les équipements restants sont OK</Button>
             <Typography variant="caption" color="text.secondary">Les équipements déjà signalés restent à vérifier individuellement. Pour le radiateur, OK signifie « Libre ». Vérifiez l’encombrement de la chambre à l’étape suivante.</Typography>
             {equipmentChecks.map(check => {
               const result = value.checks.find(item => item.key === check.key)?.result;
@@ -292,7 +358,8 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
                 {check.key === "damage" && <Typography variant="caption" sx={{ display: "block" }}>Vérifiez les meubles et leurs fixations. Si vous constatez un défaut, précisez l’élément concerné.</Typography>}
                 {check.key === "door_closer" && <Typography variant="caption" sx={{ display: "block" }}>Ouvrez puis relâchez la porte pour vérifier sa fermeture. Si le mécanisme manque, choisissez « Absent ».</Typography>}
                 {check.key === "radiator_clear" && <Typography variant="caption" sx={{ display: "block" }}>Choisissez « Caché » si des meubles, des vêtements ou des bagages couvrent le radiateur. Ce constat est suivi dans « Problèmes techniques ».</Typography>}
-                {known.filter(i => matchesRoomFinding(i, { key: check.key, label: "" })).map(i => <Typography key={i.id} variant="caption" color="warning.main" sx={{ display: "block" }}>Déjà signalé : {i.title}</Typography>)}
+                {check.key === "fridge" && value.inventoryEquipment?.fridge && <Typography variant="caption">Nº d’inventaire {value.inventoryEquipment.fridge.number}</Typography>}
+                {knownFor(check.key).map(i => <Typography key={i.id} variant="caption" color="warning.main" sx={{ display: "block" }}>Déjà signalé : {i.title}</Typography>)}
               </>} />
               {result === "probleme" && presets.length > 0 && <Stack spacing={1.5} sx={{ pl: { xs: 0, sm: 2 } }}>
                 <ProblemTypeSelect label={`Problème constaté · ${check.label}`} value={detail?.problemType || ""}
@@ -322,7 +389,9 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
             {value.bugs === "oui" && <Alert severity="info">{cafardCase ? "Cette détection sera ajoutée au suivi existant de cette chambre, sans créer de doublon." : "Après enregistrement, cette détection apparaîtra dans « Suivi des cafards » pour noter le traitement et les vérifications."}</Alert>}
             <QuickChoice label="État de la moquette" value={value.carpet} options={[{ value: "ok", label: "OK", color: "success" }, { value: "tachee", label: "Tachée", color: "warning" }, { value: "sale", label: "Sale", color: "warning" }]} error={invalidField("carpet")} onChange={carpet => update({ carpet })} />
             {value.carpet && value.carpet !== "ok" && <TextField label="Précisez les taches ou salissures" multiline minRows={2} value={value.carpetNotes} onChange={e => update({ carpetNotes: e.target.value })} slotProps={{ htmlInput: { maxLength: 4000 } }} />}
-            <QuickChoice label="Micro-ondes présent ?" value={value.microwave} options={[...yesNo]} error={invalidField("microwave")} onChange={microwave => update({ microwave })} />
+            <QuickChoice label="Micro-ondes présent ?" value={value.microwave} options={[...yesNo]} error={invalidField("microwave")} onChange={microwave => update({ microwave,
+              ...(microwave === "non" ? { checks: value.checks.filter(check => check.key !== microwaveCheck.key),
+                issueLinks: value.issueLinks?.filter(link => link.key !== microwaveCheck.key) } : {}) })} />
             {value.microwave === "oui" && <QuickChoice label="Propreté du micro-ondes" value={value.microwaveCleaning} options={[...cleanliness]} error={invalidField("microwaveCleaning")} onChange={microwaveCleaning => update({ microwaveCleaning })} />}
             <QuickChoice label="Minibar / réfrigérateur présent ?" value={fridgePresence}
               options={[...yesNo]} error={!fridgePresence && invalidField("checks.fridge")} onChange={updateFridgePresence}
@@ -363,11 +432,11 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
               const options = [...matching, ...known.filter(issue => !matching.includes(issue) && canLinkRoomIssue(issue, finding))];
               const linked = options.find(issue => issue.id === link?.issueId);
               const unavailable = !!explicit && !linked;
-              const checkLabel = roomChecks.find(item => item.key === finding.key)?.label || finding.label;
+              const checkLabel = inspectionChecks.find(item => item.key === finding.key)?.label || finding.label;
               const openFindings = linked ? linkableRoomIssueFindings(linked, finding) : [];
               const selectedFinding = openFindings.find(item => item.key === link?.findingKey);
               return <Stack key={finding.key} spacing={1.5} sx={{ p: 1.5, bgcolor: "action.hover", borderRadius: 2 }}>
-                <Typography sx={{ fontWeight: 700 }}>{finding.label}</Typography>
+                <Typography sx={{ fontWeight: 700 }}>{finding.label}{finding.inventoryItem && ` · ${finding.inventoryItem.number}`}</Typography>
                 <Typography variant="caption" color={linked ? "warning.main" : needsChoice || unavailable ? "error.main" : "text.secondary"}>
                   {linked ? `Déjà signalé : ${linked.title} · aucun doublon` : needsChoice ? "Choix du suivi nécessaire" : unavailable ? "Vérifiez la fiche associée à ce constat." : repair ? "Choisissez la fiche à résoudre." : optional ? "Constat conservé dans le contrôle. Association facultative." : "Nouveau signalement"}
                 </Typography>

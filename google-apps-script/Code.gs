@@ -71,7 +71,7 @@ function doPost(e) {
       const file = DriveApp.getFileById(photoIds[index]);
       return json_({ ok: true, data: { base64: Utilities.base64Encode(file.getBlob().getBytes()) } });
     }
-    if (input.action === 'listInventory' || input.action === 'commitInventory') {
+    if (['listInventory', 'commitInventory', 'commitInventoryV2'].includes(input.action)) {
       lock = LockService.getScriptLock(); lock.waitLock(20000);
       const inventory = records_('inventory');
       if (input.action === 'listInventory') return json_({ ok: true, data: inventory });
@@ -117,11 +117,13 @@ function doPost(e) {
       }
       return json_({ ok: true, data: { deleted: true, id: input.id } });
     }
-    if (!['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitWorkEvent', 'commitWorkEventV2', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
+    if (!['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     const isLaundry = ['commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action);
-    const atomicRoom = input.action === 'commitRoomInspectionV5';
+    const atomicRoom = input.action === 'commitRoomInspectionV5' || input.action === 'commitRoomInspectionV6';
+    if (input.collection === 'roomInspections' && input.record && (input.record.inventoryEquipment || input.record.schemaVersion >= 8) &&
+        input.action !== 'commitRoomInspectionV6') throw requestError_('Utilisez commitRoomInspectionV6.');
     const isRoom = atomicRoom || ['commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4'].includes(input.action);
     const isCafard = ['commitCafardFollowupV2', 'commitCafardFollowupV3'].includes(input.action);
     const isWork = ['commitWorkEvent', 'commitWorkEventV2'].includes(input.action);
@@ -204,6 +206,10 @@ function doPost(e) {
     }
     let roomPlan;
     if (input.collection === 'roomInspections') {
+      if (record.inventoryEquipment) {
+        const conflict = RoomIssueMatching.validateInspectionInventory(record, records_('inventory'));
+        if (conflict) return json_({ ok: false, code: 409, error: conflict });
+      }
       try {
         roomPlan = RoomIssueMatching.prepareRoomInspection(input.issue, record, records_('issues'));
         input.issue = roomPlan.issue;
@@ -257,7 +263,9 @@ function commitInventory_(records, input) {
   const uuid = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
   if (!command || !['create', 'move'].includes(command.action) || !uuid.test(command.id) ||
       !/^[a-f0-9]{64}$/.test(input.hash) || typeof command.actor !== 'string' || !command.actor.trim() || command.actor.length > 200 ||
-      !(command.room === null || ROOM_GROUPS.some(group => group.rooms.includes(command.room)))) throw requestError_('Équipement ou emplacement invalide.');
+      !(command.room === null || command.room === InventoryLogic.receptionLocation || ROOM_GROUPS.some(group => group.rooms.includes(command.room)))) throw requestError_('Équipement ou emplacement invalide.');
+  if (command.notes !== undefined && (typeof command.notes !== 'string' || command.notes.length > InventoryLogic.inventoryNotesLimit))
+    throw requestError_('Observations invalides.');
   if (command.action === 'create' && (!['microwave', 'fridge'].includes(command.kind) ||
       typeof command.photoData !== 'string' || command.photoData.length > 500000 ||
       !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(command.photoData))) throw requestError_('Photo ou catégorie invalide.');
@@ -299,7 +307,8 @@ function recordRow_(collection, record, isEntry) {
     }
     if (collection === 'inventory') {
       const last = record.history[record.history.length - 1];
-      row = [record.id, record.version, record.number, record.room || 'Réserve', InventoryLogic.inventoryKindLabels[record.kind],
+      const location = record.room === InventoryLogic.receptionLocation ? 'Réception' : record.room || 'Réserve';
+      row = [record.id, record.version, record.number, location, InventoryLogic.inventoryKindLabels[record.kind],
         record.history[0].at, record.history.length - 1, last.actor, 'https://drive.google.com/file/d/' + record.photoId + '/view', last.at]
         .map(safe).concat(chunks.map(chunk => 'j' + chunk));
     }
@@ -614,8 +623,8 @@ exports.problemPresets = [
     { id: "drain_blocked", label: "Douche / évacuation bouchée", category: "Plomberie", checkKeys: ["damage", "taps"] },
     { id: "door_damage", label: "Porte endommagée", category: "Bâtiment", checkKeys: ["damage"] },
     { id: "smoke_detector", label: "Détecteur de fumée défectueux", category: "Sécurité incendie", checkKeys: ["smoke"] },
-    // A minibar answer remains in the inspection; it never creates an automatic issue.
     { id: "fridge_fault", label: "Réfrigérateur en panne", category: "Équipements", checkKeys: [] },
+    { id: "microwave_fault", label: "Micro-ondes en panne", category: "Équipements", checkKeys: [] },
     { id: "other", label: "Autre problème", category: "Autre", checkKeys: ["taps", "switches", "leaks", "lights", "smoke", "damage", "window", "radiator_clear", "room_clutter"] },
 ];
 function getProblemPreset(id) {
@@ -700,7 +709,7 @@ function updatedIssueFindings(current, requestedStatus, states, details) {
         const detail = details === null || details === void 0 ? void 0 : details.find(value => value.key === finding.key);
         const status = ((_a = states === null || states === void 0 ? void 0 : states.find(value => value.key === finding.key)) === null || _a === void 0 ? void 0 : _a.status) ||
             (requestedStatus !== current.status ? requestedStatus : issueFindingStatus(current, finding));
-        return { ...(detail || finding), status };
+        return { ...(detail || finding), ...(finding.inventoryItem ? { inventoryItem: finding.inventoryItem } : {}), status };
     });
     return { roomFindings, status: aggregateFindingStatus(roomFindings, requestedStatus) };
 }
@@ -715,6 +724,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.normalizeIssueText = normalizeIssueText;
 exports.issueRoom = issueRoom;
 exports.openRoomIssues = openRoomIssues;
+exports.wasInRoomOnDate = wasInRoomOnDate;
+exports.validateInspectionInventory = validateInspectionInventory;
+exports.inspectionFindingItem = inspectionFindingItem;
 exports.hasRoomClutter = hasRoomClutter;
 exports.isRoomCondition = isRoomCondition;
 exports.matchingRoomIssueFindings = matchingRoomIssueFindings;
@@ -774,6 +786,34 @@ const keywords = {
     carpet: /\bmoquette\w*\b/,
     cleaning: /\b(menage|nettoyage chambre)\b/,
 };
+const parisDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" });
+/** Intersect the actual placement interval with the visit day, including visits submitted later. */
+function wasInRoomOnDate(item, room, date) {
+    return item.history.some((entry, index) => {
+        if (entry.room !== room || parisDate.format(new Date(entry.at)) > date)
+            return false;
+        const next = item.history[index + 1];
+        return !next || (next.at > entry.at && parisDate.format(Date.parse(next.at) - 1) >= date);
+    });
+}
+function validateInspectionInventory(record, items) {
+    var _a;
+    for (const kind of ["microwave", "fridge"]) {
+        const ref = (_a = record.inventoryEquipment) === null || _a === void 0 ? void 0 : _a[kind];
+        if (!ref)
+            continue;
+        const item = items.find(row => row.id === ref.id && row.number === ref.number && row.kind === kind);
+        if (!item || !wasInRoomOnDate(item, record.room, record.date))
+            return `L’équipement ${ref.number} ne correspond pas à l’inventaire de cette chambre le jour de la visite. Vérifiez le contrôle.`;
+    }
+}
+function inspectionFindingItem(record, key) {
+    var _a, _b;
+    if (key === "fridge")
+        return (_a = record.inventoryEquipment) === null || _a === void 0 ? void 0 : _a.fridge;
+    if (key === "microwave_function")
+        return (_b = record.inventoryEquipment) === null || _b === void 0 ? void 0 : _b.microwave;
+}
 // Room clutter is a room-wide observation. A radiator or door handle covered
 // by belongings remains a different finding, even in the same room.
 function hasRoomClutter(text) {
@@ -892,6 +932,11 @@ function isRoomCondition(finding) {
 /** A structured card may contain several independent faults. Its combined title/notes cannot identify an item. */
 function matchingRoomIssueFindings(issue, finding) {
     return ((0, issueFindings_1.issueMatchingSnapshot)(issue).roomFindings || []).filter(item => {
+        var _a, _b;
+        if (((_a = item.inventoryItem) === null || _a === void 0 ? void 0 : _a.id) !== ((_b = finding.inventoryItem) === null || _b === void 0 ? void 0 : _b.id))
+            return false;
+        if (finding.inventoryItem)
+            return true;
         if (!finding.problemType && item.key === finding.key && finding.key !== "damage")
             return finding.key !== "observation" || normalizeIssueText(item.label) === normalizeIssueText(finding.label);
         if (!finding.problemType && finding.key !== "damage" && !isRoomCondition(finding))
@@ -901,17 +946,22 @@ function matchingRoomIssueFindings(issue, finding) {
     });
 }
 function matchesRoomFinding(issue, finding) {
-    var _a;
+    var _a, _b;
     if (issue.roomFindingsActive !== false && ((_a = issue.roomFindings) === null || _a === void 0 ? void 0 : _a.length))
         return matchingRoomIssueFindings(issue, finding).length > 0;
-    return matchesUnstructuredFinding((0, issueFindings_1.issueMatchingSnapshot)(issue), finding);
+    return !finding.inventoryItem && !((_b = issue.roomFindings) === null || _b === void 0 ? void 0 : _b.some(item => item.inventoryItem)) &&
+        matchesUnstructuredFinding((0, issueFindings_1.issueMatchingSnapshot)(issue), finding);
 }
 /** Keep manual equipment associations available for older, freely worded repair descriptions. */
 function canLinkRoomIssue(issue, finding) {
+    var _a;
+    if (finding.inventoryItem || ((_a = issue.roomFindings) === null || _a === void 0 ? void 0 : _a.some(item => item.inventoryItem)))
+        return linkableRoomIssueFindings(issue, finding).length > 0;
     return !isRoomCondition(finding) || matchesRoomFinding(issue, finding);
 }
 function linkableRoomIssueFindings(issue, finding) {
-    return isRoomCondition(finding) ? matchingRoomIssueFindings(issue, finding) : (0, issueFindings_1.issueMatchingSnapshot)(issue).roomFindings || [];
+    return isRoomCondition(finding) || finding.inventoryItem ? matchingRoomIssueFindings(issue, finding) :
+        ((0, issueFindings_1.issueMatchingSnapshot)(issue).roomFindings || []).filter(item => !item.inventoryItem);
 }
 const genericText = /^(?:chambre\s+\d{3}\s*)?(?:probleme(?: constate| technique)?|anomalie|a verifier|a reparer|voir (?:la )?photo|voir sur place|test)$/;
 const failureKinds = [
@@ -986,7 +1036,7 @@ function findDuplicateOpenIssue(candidate, issues) {
         return undefined;
     const currentCandidate = (0, issueFindings_1.issueMatchingSnapshot)(candidate);
     return openRoomIssues(issues, room).find(original => {
-        var _a, _b, _c, _d;
+        var _a, _b, _c, _d, _e, _f;
         const existing = (0, issueFindings_1.issueMatchingSnapshot)(original);
         if (candidate.id === existing.id)
             return false;
@@ -997,6 +1047,8 @@ function findDuplicateOpenIssue(candidate, issues) {
             return true;
         if ((_d = existing.roomFindings) === null || _d === void 0 ? void 0 : _d.some(finding => identified(finding) && matchesRoomFinding(currentCandidate, finding)))
             return true;
+        if (((_e = currentCandidate.roomFindings) === null || _e === void 0 ? void 0 : _e.some(finding => finding.inventoryItem)) && ((_f = existing.roomFindings) === null || _f === void 0 ? void 0 : _f.some(finding => finding.inventoryItem)))
+            return false;
         return sameManualProblem(currentCandidate, existing);
     });
 }
@@ -1081,7 +1133,7 @@ function exactTypedDescription(issue, finding) {
 }
 /** A preview never throws; write boundaries reject conflicts before any photos or rows are written. */
 function planRoomIssue(candidate, record, issues) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f, _g;
     const conflicts = [], requiresChoice = [];
     const associations = [];
     const related = new Set();
@@ -1099,7 +1151,7 @@ function planRoomIssue(candidate, record, issues) {
             continue;
         }
         const existing = issues.find(issue => issue.id === link.issueId);
-        const finding = findings.find(item => item.key === link.key) || { key: link.key, label: link.key };
+        const finding = findings.find(item => item.key === link.key) || { key: link.key, label: link.key, inventoryItem: inspectionFindingItem(record, link.key) };
         if (!existing || existing.status === "resolu" || issueRoom(existing) !== record.room)
             conflicts.push("Le problème associé a été résolu, déplacé ou supprimé. Actualisez puis choisissez un problème encore ouvert dans cette chambre.");
         else if (!canLinkRoomIssue(existing, finding))
@@ -1121,6 +1173,9 @@ function planRoomIssue(candidate, record, issues) {
             }
             else if ((link.findingKey || (existing.roomFindingsActive !== false && ((_d = existing.roomFindings) === null || _d === void 0 ? void 0 : _d.length))) && !target) {
                 conflicts.push(`Choisissez l’élément concerné dans la fiche « ${existing.title} ».`);
+            }
+            else if (target && ((_e = target.inventoryItem) === null || _e === void 0 ? void 0 : _e.id) !== ((_f = finding.inventoryItem) === null || _f === void 0 ? void 0 : _f.id)) {
+                conflicts.push("Sélectionnez le problème du même équipement d’inventaire.");
             }
             else if (target && (0, issueFindings_1.issueFindingStatus)(existing, target) === "resolu") {
                 conflicts.push(`L’élément « ${target.label} » est déjà résolu. Vérifiez l’association.`);
@@ -1174,7 +1229,7 @@ function planRoomIssue(candidate, record, issues) {
         }
         const matching = open.filter(issue => !isCafardTechnicalReport(issue, "historical") && matchesRoomFinding(issue, finding) &&
             !associations.some(item => item.outcome === "resolved" && item.issueId === issue.id && (!item.findingKey || item.findingKey === finding.key)));
-        if (matching.length > 1 || (matching.length === 1 && (matching[0].roomFindingsActive === false || (finding.problemType && !["room_cluttered", "radiator_obstructed"].includes(finding.problemType) && !exactTypedDescription(matching[0], finding)) ||
+        if (matching.length > 1 || (matching.length === 1 && (matching[0].roomFindingsActive === false || (!finding.inventoryItem && finding.problemType && !["room_cluttered", "radiator_obstructed"].includes(finding.problemType) && !exactTypedDescription(matching[0], finding)) ||
             (finding.key === "damage" && !finding.problemType && !meaningful(finding.description || ""))))) {
             requiresChoice.push(finding.key);
             conflicts.push(`Un problème similaire est déjà ouvert pour « ${((_b = (0, problemPresets_1.getProblemPreset)(finding.problemType)) === null || _b === void 0 ? void 0 : _b.label) || finding.label} ». Choisissez le signalement à réutiliser ou précisez un problème différent.`);
@@ -1186,7 +1241,7 @@ function planRoomIssue(candidate, record, issues) {
         }
         return true;
     });
-    if (conflicts.length || (((_e = candidate.roomFindings) === null || _e === void 0 ? void 0 : _e.length) && !remaining.length))
+    if (conflicts.length || (((_g = candidate.roomFindings) === null || _g === void 0 ? void 0 : _g.length) && !remaining.length))
         return { issue: undefined, relatedIssueIds: [...related], associations, conflicts, requiresChoice };
     const issue = { ...candidate, roomFindings: remaining,
         description: remaining.length ? [...remaining.map(finding => finding.label), ...(record.notes && !remaining.some(f => f.label === record.notes) ? [record.notes] : [])].join("\n").slice(0, 4000) : candidate.description };
@@ -1229,7 +1284,7 @@ function prepareRoomIssue(candidate, record, issues) {
     const plan = planRoomIssue(candidate, record, issues);
     if (plan.conflicts.length)
         throw new Error(plan.conflicts[0]);
-    if (record.schemaVersion === 7) {
+    if ((record.schemaVersion || 0) >= 7) {
         const unconfirmed = plan.associations.find(item => {
             var _a;
             return item.source === "existing" &&
@@ -1529,10 +1584,18 @@ var InventoryLogic = (function () {
 var exports = {};
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.inventoryKindLabels = void 0;
+exports.inventoryNotesLimit = exports.receptionLocation = exports.inventoryKindLabels = void 0;
+exports.inventoryLocationLabel = inventoryLocationLabel;
 exports.planInventory = planInventory;
 exports.publicInventoryItem = publicInventoryItem;
 exports.inventoryKindLabels = { microwave: "Micro-ondes", fridge: "Réfrigérateur" };
+exports.receptionLocation = "reception";
+exports.inventoryNotesLimit = 1000;
+function inventoryLocationLabel(room) {
+    if (room === exports.receptionLocation)
+        return "Réception";
+    return room ? `Chambre ${room}` : "Réserve";
+}
 // Called inside the same critical section as the write, by Node and Apps Script.
 function planInventory(records, command, hash, at) {
     const current = records.find(item => item.id === command.id);
@@ -1542,7 +1605,8 @@ function planInventory(records, command, hash, at) {
         return accepted.hash === hash ? { record: current, replay: true }
             : { error: "Cette demande a déjà été enregistrée avec un contenu différent.", code: 409 };
     }
-    const event = { at, room: command.room, actor: command.actor, operationId, hash };
+    const event = { at, room: command.room, actor: command.actor, operationId, hash,
+        ...(command.notes && { notes: command.notes }) };
     if (command.action === "create") {
         if (current)
             return { error: "Cet équipement existe déjà.", code: 409 };
@@ -1561,7 +1625,7 @@ function planInventory(records, command, hash, at) {
 }
 function publicInventoryItem(record) {
     return { id: record.id, number: record.number, kind: record.kind, room: record.room, version: record.version,
-        history: record.history.map(({ at, room, actor }) => ({ at, room, actor })) };
+        history: record.history.map(({ at, room, actor, notes }) => ({ at, room, actor, ...(notes && { notes }) })) };
 }
 
 return exports;

@@ -36,10 +36,12 @@ Le résumé permet de relire les associations avant l’envoi. L’historique et
 
 ### À la réception d’un micro-ondes ou d’un réfrigérateur
 
-1. Dans **Inventaire des équipements**, touchez **Ajouter un équipement**. Choisissez son type, ajoutez sa photo et indiquez votre nom. Sélectionnez **Réserve** si l’appareil attend son installation, ou son numéro de chambre s’il est déjà en place.
+1. Dans **Inventaire des équipements**, touchez **Ajouter un équipement**. Choisissez son type, ajoutez sa photo et indiquez votre nom. Sélectionnez le numéro de chambre, **Réception** pour un appareil utilisé à l’accueil, ou **Réserve** pour un appareil en stock. Enregistrez séparément le micro-ondes et le réfrigérateur de la réception pour que chacun ait sa propre étiquette.
 2. Enregistrez l’appareil puis imprimez son étiquette depuis sa fiche. Pour une livraison de plusieurs appareils, vous pouvez aussi imprimer ensemble les étiquettes des équipements affichés dans la liste. Collez chaque étiquette sur l’appareil correspondant. Le numéro imprimé permet aussi de retrouver la fiche par recherche.
 3. Pour vérifier le contenu d’une chambre, recherchez son numéro dans l’inventaire. Sur place, visez le QR avec l’appareil photo du téléphone et ouvrez le lien. Après connexion au compte du personnel, la fiche affiche la photo, le numéro d’inventaire et les emplacements successifs.
-4. Quand vous installez ou déplacez l’appareil, ouvrez sa fiche, touchez **Déplacer l’équipement** et confirmez la destination. L’équipe retrouve le nouvel emplacement avec la même étiquette.
+4. Quand vous installez ou déplacez l’appareil, ouvrez sa fiche, touchez **Déplacer l’équipement** et confirmez la destination. À l’ajout comme au déplacement, le champ facultatif **Observations** permet de laisser une précision. Elle reste dans l’historique à la date de cette opération.
+
+Dans **Chambres → Checklist**, ouvrez le contrôle du numéro de chambre concerné. Dans **Équipements**, retrouvez les numéros d’inventaire du micro-ondes et du réfrigérateur affectés à cette chambre. S’il y a plusieurs appareils du même type, vérifiez l’étiquette et choisissez l’appareil contrôlé. Si un appareil est en panne, cochez **Problème** sur son contrôle de fonctionnement. Dans **Problèmes techniques**, le numéro d’inventaire à côté du constat ouvre la fiche de l’appareil. Ce numéro reste celui de l’appareil contrôlé, même après un déménagement.
 
 ## Découvrez l'application en images
 

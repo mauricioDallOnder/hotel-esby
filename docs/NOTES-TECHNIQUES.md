@@ -235,10 +235,9 @@ produto e mantém o lembrete de verificação após sete dias. A página destaca
 observação. Se o caso já estava resolvido, uma nova detecção reabre a mesma ficha,
 preservando o histórico sem reativar o lembrete do tratamento anterior.
 
-As regras do checklist continuam respeitadas: cafards são acompanhados no menu
-próprio; cama, colchão, minibar, ferme-porte e poignée não geram problemas técnicos
-automaticamente. Mau estado afeta a rotação com o intervalo de quatro dias.
-O tipo manual **Réfrigérateur en panne** não muda essa regra do checklist.
+Os casos de cafards são acompanhados no menu próprio. Uma pane no teste de funcionamento
+de um refrigerador ou micro-ondas vinculado ao inventário abre ou atualiza o problema
+do aparelho identificado na visita. Mau estado afeta a rotação com o intervalo de quatro dias.
 
 ### Publicação desta atualização
 
@@ -733,7 +732,7 @@ O **Contrôle des chambres** cria uma anomalia automática somente quando se mar
 **État du mobilier et des équipements** ou **Fenêtre fonctionnelle**, ou **Caché** em
 **Chauffage / radiateur**. **Détectés** em cafards/nuisibles
 alimenta o menu **Suivi des cafards**, sem gerar uma anomalia.
-**Absent** não dispara uma anomalia automática. Lit, matelas, minibar, ferme-porte,
+**Absent** não dispara uma anomalia automática. Lit, matelas, minibar sem vínculo com o inventário, ferme-porte,
 poignée de porte, estado geral, ménage, moquette, limpeza dos equipamentos,
 observações e fotos ficam no controle; isoladamente não geram anomalias.
 As observações e fotos podem complementar um dos problemas elegíveis.
