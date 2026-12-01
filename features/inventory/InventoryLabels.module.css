@@ -59,8 +59,16 @@
 .codePanel svg { display: block; width: 16mm; height: 16mm; }
 
 @media print {
+  @page inventory-labels {
+    size: A4 portrait;
+    margin-top: 10mm;
+    margin-left: 10mm;
+    margin-right: 10mm;
+  }
+
   /* The dialog is portalled directly into body. Print only its label sheet. */
   :global(body):has(> .dialog) {
+    page: inventory-labels;
     overflow: visible !important;
     padding: 0 !important;
     margin: 0 !important;
