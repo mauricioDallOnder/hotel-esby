@@ -14,6 +14,9 @@ function setup() {
   if (!props.getProperty('PHOTO_FOLDER_ID')) props.setProperty('PHOTO_FOLDER_ID', DriveApp.createFolder('Hôtel Contrôle - Photos privées').getId());
   Object.keys(TABLES).forEach(table_);
   setupRooms_();
+  if (!ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === 'cleanResolvedIssuePhotos')) {
+    ScriptApp.newTrigger('cleanResolvedIssuePhotos').timeBased().everyHours(1).create();
+  }
   } finally { lock.releaseLock(); }
   // Retrieve API_TOKEN from Project Settings > Script properties, not public logs.
 }
@@ -361,6 +364,52 @@ function writeRoomBatch_(inspection, issue, updates) {
 }
 function photoIds_(record) {
   return record.photoIds && record.photoIds.length ? record.photoIds : record.photoId ? [record.photoId] : [];
+}
+
+// Run with the same lock as issue edits so a reopened issue keeps its photos.
+function cleanResolvedIssuePhotos() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const issues = records_('issues');
+    const candidates = issues.filter(issue => issue.status === 'resolu' && photoIds_(issue).length);
+    if (!candidates.length) return;
+    const protectedIds = new Set(issues.filter(issue => issue.status !== 'resolu').flatMap(photoIds_));
+    const book = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const ids = new Set(candidates.flatMap(photoIds_));
+    for (const sheet of book.getSheets()) {
+      if (sheet.getName() === TABLES.issues) continue;
+      const range = sheet.getDataRange();
+      const contents = JSON.stringify(range.getValues()) + JSON.stringify(range.getFormulas());
+      for (const id of ids) if (contents.includes(id)) protectedIds.add(id);
+    }
+    const folderId = PropertiesService.getScriptProperties().getProperty('PHOTO_FOLDER_ID');
+    let updated = 0;
+    for (const issue of candidates) {
+      const retained = [];
+      for (const id of photoIds_(issue)) {
+        if (protectedIds.has(id)) { retained.push(id); continue; }
+        try {
+          const file = DriveApp.getFileById(id);
+          const parents = file.getParents();
+          let inFolder = false;
+          while (parents.hasNext()) if (parents.next().getId() === folderId) inFolder = true;
+          if (file.getMimeType() !== 'image/jpeg' || !inFolder || !file.getName().startsWith(issue.id + '-')) {
+            retained.push(id);
+            continue;
+          }
+          if (!file.isTrashed()) file.setTrashed(true);
+        } catch (error) {
+          retained.push(id);
+          console.warn('Photo conservée pour vérification', id, String(error));
+        }
+      }
+      if (retained.length === photoIds_(issue).length) continue;
+      writeRecord_('issues', Object.assign({}, issue, { photoIds: retained, photoId: retained[0] || null,
+        version: issue.version + 1, updatedAt: new Date().toISOString() }), false, true);
+      if (++updated >= 10) break;
+    }
+  } finally { lock.releaseLock(); }
 }
 
 // Device capabilities and delivery leases are private server data. This sheet

@@ -156,3 +156,5 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 **Mise en service de l’inventaire.** En mode Google Sheets, republiez le script fourni dans ce dépôt avant de déployer l’application. Il gère l’onglet **Inventaire** et les photos des appareils. Imprimez les étiquettes depuis l’adresse définitive du site, accessible aux téléphones du personnel. Si une même installation utilise plusieurs domaines, configurez `NEXT_PUBLIC_INVENTORY_ORIGIN` avec son adresse définitive lors du build.
 
 
+**Photos des anomalies résolues.** Dans le projet Apps Script lié au classeur, enregistrez le nouveau `Code.gs` puis exécutez `setup` pour activer le nettoyage horaire. La fonction `cleanResolvedIssuePhotos` peut aussi être lancée manuellement. Elle traite jusqu’à dix anomalies par passage, place leurs photos privées dans la corbeille et retire leurs liens de la fiche. Les photos également référencées dans les contrôles de chambres ou d’autres onglets sont conservées. L’espace est récupéré après la suppression définitive des fichiers de la corbeille.
+
