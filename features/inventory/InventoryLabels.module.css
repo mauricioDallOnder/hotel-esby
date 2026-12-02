@@ -58,12 +58,12 @@
 
 .codePanel svg { display: block; width: 16mm; height: 16mm; }
 
+.group { display: contents; }
+
 @media print {
   @page inventory-labels {
     size: A4 portrait;
-    margin-top: 10mm;
-    margin-left: 10mm;
-    margin-right: 10mm;
+    margin: 0;
   }
 
   /* The dialog is portalled directly into body. Print only its label sheet. */
@@ -96,6 +96,13 @@
     box-shadow: none !important;
   }
   .sheet { display: block; }
+  .group {
+    display: block;
+    box-sizing: border-box;
+    padding: 12mm;
+    break-inside: avoid;
+  }
+  .group + .group { break-before: page; }
   .label {
     break-inside: avoid;
     vertical-align: top;
