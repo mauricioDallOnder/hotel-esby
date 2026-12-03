@@ -167,6 +167,7 @@ test("an extension push before state refresh stays visible, rearms completion an
   const closedIds = () => page.evaluate(() => (window as unknown as { laundryClosedIds: string[] }).laundryClosedIds);
   await page.clock.pauseAt(new Date(now + 1_000));
   await expect.poll(shown).toHaveLength(1);
+  await expect(page.getByRole("alert").filter({ hasText: "Machine à laver 2 · chambre 201 : il reste moins de 10 minutes." })).toBeVisible();
   const originalEnd = now + 10 * 60_000 + 1_000;
   await page.clock.pauseAt(new Date(originalEnd));
   await expect.poll(shown).toHaveLength(2);

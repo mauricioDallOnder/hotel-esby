@@ -4,6 +4,7 @@ import { createId } from "../lib/domain";
 import { collectedItemRoomLabel, collectedItems, filterCollectedItems } from "../lib/collectedItems";
 import { parseEntry, roomSchema, workEntrySchema, type WorkEntry, type WorkEvent } from "../lib/rooms";
 import { validateWorkEntry } from "../lib/work";
+import { photoSource } from "../lib/photos";
 
 function item(patch: Partial<WorkEntry> = {}): WorkEntry {
   return {
@@ -65,6 +66,32 @@ test("a return requires its own staff name and a date between collection and the
     { returnedOn: "2026-10-12", returnedBy: " " },
     { returnedOn: "2026-10-12", returnedBy: undefined },
   ]) assert.equal(workEntrySchema.safeParse(item(patch)).success, false, JSON.stringify(patch));
+});
+
+test("only collected items accept up to three compact JPEG attachments on a revision", () => {
+  const jpeg = "data:image/jpeg;base64,YQ==";
+  assert.deepEqual(workEntrySchema.parse(item({ photosData: [jpeg, jpeg, jpeg] })).photosData, [jpeg, jpeg, jpeg]);
+  for (const photosData of [[jpeg, jpeg, jpeg, jpeg], ["data:image/png;base64,YQ=="], ["data:image/jpeg;base64," + "A".repeat(500_000)]]) {
+    assert.equal(workEntrySchema.safeParse(item({ photosData })).success, false);
+  }
+  const task = { type: "createWorkEvent", id: createId(), targetId: createId(), expectedRevision: 0, kind: "dailyTask",
+    room: "", actor: "Test", notes: "Tâche", date: "2025-06-01", occurredAt: "2025-06-01T10:00:00.000Z", done: false, deleted: false };
+  assert.equal(workEntrySchema.safeParse(task).success, true);
+  assert.equal(workEntrySchema.safeParse({ ...task, photosData: [jpeg] }).success, false);
+});
+
+test("gallery keeps revision attachments through corrections and replaces pending bytes with confirmed URLs", () => {
+  const jpeg = "data:image/jpeg;base64,YQ==";
+  const first = item({ photosData: [jpeg] }), second = next(first, { photosData: [jpeg, jpeg] });
+  const returned = next(second, { photosData: undefined, returnedOn: second.date, returnedBy: "Agent" });
+  const { photosData, ...fields } = first;
+  const saved = { ...fields, photoIds: ["drive_file_a"], version: 1, updatedAt: first.occurredAt, submissionHash: "a".repeat(64) };
+  assert.deepEqual(collectedItems([first])[0].photos, photosData);
+  for (const events of [[saved, first, second, returned], [returned, second, first, saved]]) {
+    const record = collectedItems(events)[0];
+    assert.deepEqual(record.photos, [photoSource(first.id, 0, "collectedItems"), jpeg, jpeg]);
+    assert.deepEqual(record.history.map(event => event.photos.length), [0, 2, 1]);
+  }
 });
 
 test("existing work payloads retain their serialized shape and reject fields belonging to collected items", () => {

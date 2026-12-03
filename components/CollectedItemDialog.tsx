@@ -7,7 +7,11 @@ import { collectedItemRoomLabel, type CollectedItemRecord } from "@/lib/collecte
 import { deviceStore } from "@/lib/deviceStore";
 import { createId, displayDate, today } from "@/lib/domain";
 import type { PendingEntry } from "@/lib/entryQueue";
-import { workEntrySchema, type WorkEntry } from "@/lib/rooms";
+import { isCompleteEntryReceipt } from "@/lib/entryRecovery";
+import { workEntrySchema, type WorkEntry, type WorkEvent } from "@/lib/rooms";
+import { CollectedItemPhotosButton } from "./CollectedItemPhotosButton";
+import { PhotoCaptureButton } from "./PhotoCaptureButton";
+import { preparePhotos, type PhotoProgress } from "@/lib/photos";
 import { useDeviceDraft } from "@/lib/useDeviceDraft";
 import { useWorkEvents } from "@/lib/useWorkEvents";
 
@@ -28,12 +32,21 @@ const unidentifiedRoomOption = "unidentified";
 
 // Compare the editable content, ignoring the submission envelope. A retry must
 // never report that changed input was saved when this UUID is already durable.
-function sameDetails(draft: Draft, previous: WorkEntry) {
+async function sameDetails(draft: Draft, previous: WorkEntry | WorkEvent) {
+  const photos = draft.photosData || [];
+  // An accepted event has only photo references. A matching receipt can be
+  // verified from the draft even offline, without downloading those photos.
+  if ("version" in previous && (previous.photoIds?.length || photos.length)) {
+    const parsed = workEntrySchema.safeParse(draft);
+    return parsed.success && isCompleteEntryReceipt({ entry: parsed.data, protocol: 2 }, { collection: "workEvents", record: previous });
+  }
+  const previousPhotos = "photosData" in previous ? previous.photosData || [] : [];
   return draft.targetId === previous.targetId && draft.expectedRevision === previous.expectedRevision &&
     draft.room === previous.room && draft.roomUnidentified === previous.roomUnidentified && draft.itemName.trim() === previous.itemName &&
     draft.collectedOn === previous.collectedOn && draft.collectedBy.trim() === previous.collectedBy &&
     draft.notes.trim() === previous.notes && draft.returnedOn === previous.returnedOn &&
-    draft.returnedBy.trim() === previous.returnedBy;
+    draft.returnedBy.trim() === previous.returnedBy && photos.length === previousPhotos.length &&
+    photos.every((photo, index) => photo === previousPhotos[index]);
 }
 
 export function CollectedItemDialog({ action, record, onClose, onSaved }: {
@@ -60,25 +73,32 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
     initial,
     // Cleanup may fail after an accepted save. Opening “Ajouter” still starts a
     // new physical object instead of recycling the previous object's identity.
-    value => {
+    async value => {
       const previous = events.find(event => event.id === value.id);
-      return action === "create" && previous && sameDetails(value, previous) ? initial() : value;
+      return action === "create" && previous && await sameDetails(value, previous) ? initial() : value;
     });
   const value = draft.value;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [alreadySaved, setAlreadySaved] = useState(false);
   const [validationAttempted, setValidationAttempted] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [photoProgress, setPhotoProgress] = useState<PhotoProgress | null>(null);
+  const preparing = useRef(false);
+  const gallery = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
   const attemptedHere = useRef(new Set<string>());
   const content = useRef<HTMLDivElement>(null);
   const collectionFields = action === "create" || action === "edit";
   const returnFields = action === "return" || (action === "edit" && !!record?.returnedOn);
+  const photos = value?.photosData || [];
+  const locked = busy || !!photoProgress;
   function candidate(current: Draft): Draft {
     return { ...current, date: today(), occurredAt: new Date().toISOString(),
       actor: action === "create" ? current.collectedBy : action === "return" ? current.returnedBy : action === "edit" ? profile : current.actor };
   }
-  const validation = validationAttempted && value ? workEntrySchema.safeParse(candidate(value)) : undefined;
+  // Keystrokes only revalidate the editable text. Validate all photo bytes once at submission.
+  const validation = validationAttempted && value ? workEntrySchema.safeParse({ ...candidate(value), photosData: undefined }) : undefined;
   const problems = [
     ...(validation && !validation.success ? validation.error.issues.filter(problem =>
       !(returnFields && !value?.returnedOn && value?.returnedBy.trim() && problem.path[0] === "returnedBy")) : []),
@@ -88,13 +108,31 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
   const fieldError = (field: string) => problems.find(problem => problem.path[0] === field)?.message;
   const unchanged = action === "edit" && value && record && value.room === record.room && !!value.roomUnidentified === record.roomUnidentified && value.itemName.trim() === record.itemName &&
     value.collectedOn === record.collectedOn && value.collectedBy.trim() === record.collectedBy && value.notes.trim() === record.reason &&
-    value.returnedOn === record.returnedOn && value.returnedBy.trim() === record.returnedBy;
+    value.returnedOn === record.returnedOn && value.returnedBy.trim() === record.returnedBy && !photos.length;
   function update(patch: Partial<Draft>) { if (value) draft.update({ ...value, ...patch }); }
+  async function addPhotos(files: File[]) {
+    if (!value || !files.length || saving.current || preparing.current) return;
+    if (files.length + photos.length > 3) {
+      setPhotoError("Vous pouvez ajouter jusqu’à 3 photos par enregistrement. Sélectionnez moins de fichiers.");
+      return;
+    }
+    preparing.current = true;
+    setPhotoError("");
+    try {
+      const added = await preparePhotos(files, setPhotoProgress);
+      update({ photosData: [...photos, ...added] });
+    } catch (failure) {
+      setPhotoError(failure instanceof Error ? failure.message : "Impossible de préparer la photo.");
+    } finally {
+      preparing.current = false;
+      setPhotoProgress(null);
+    }
+  }
   function startAnother() {
     const next = initial();
     // The user explicitly chose another physical object. Keep their entered
     // details while allocating both a new object ID and a new event ID.
-    if (value) Object.assign(next, { room: value.room, roomUnidentified: value.roomUnidentified, itemName: value.itemName, collectedOn: value.collectedOn, collectedBy: value.collectedBy, notes: value.notes });
+    if (value) Object.assign(next, { room: value.room, roomUnidentified: value.roomUnidentified, itemName: value.itemName, collectedOn: value.collectedOn, collectedBy: value.collectedBy, notes: value.notes, photosData: value.photosData });
     draft.update(next);
     setAlreadySaved(false);
     setError("");
@@ -103,7 +141,7 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
   }
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!value || saving.current) return;
+    if (!value || saving.current || preparing.current) return;
     setError("");
     saving.current = true;
     setBusy(true);
@@ -115,17 +153,24 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
         content.current?.scrollTo({ top: 0 });
         return;
       }
-      if (previous && ((action === "create" && !attemptedHere.current.has(value.id)) || !sameDetails(value, previous) || (action === "restore" && value.actor.trim() !== previous.actor))) {
+      if (previous && ((action === "create" && !attemptedHere.current.has(value.id)) || !(await sameDetails(value, previous)) || (action === "restore" && value.actor.trim() !== previous.actor))) {
         setAlreadySaved(true);
         setError("Cette fiche a déjà été enregistrée. Fermez-la et retrouvez l’objet dans la liste pour le corriger. Votre nouvelle saisie n’a pas été envoyée." +
-          (action === "create" ? " Pour un autre objet, choisissez « Ajouter un autre objet » : les champs saisis seront conservés." : ""));
+          (action === "create" ? " Pour un autre objet, choisissez « Ajouter un autre objet ». Les champs saisis et les photos sélectionnées seront repris." : ""));
         content.current?.scrollTo({ top: 0 });
+        return;
+      }
+      if (previous && "version" in previous) {
+        try { await draft.clear(); } catch { /* The event was confirmed. */ }
+        onSaved({ room: previous.room, itemName: previous.itemName!, returned: !!previous.returnedOn });
         return;
       }
       // Keep the FULL accepted payload on retries: changing a date, timestamp or
       // normalized field would change its hash after a durable offline save.
       const parsed = workEntrySchema.safeParse(previous || candidate(value));
       if (!parsed.success || (returnFields && (!parsed.data.returnedOn || !parsed.data.returnedBy))) {
+        if (!parsed.success && parsed.error.issues.some(issue => issue.path[0] === "photosData"))
+          setPhotoError("Une photo du brouillon est illisible. Retirez-la et choisissez de nouveau le fichier.");
         setValidationAttempted(true);
         content.current?.scrollTo({ top: 0 });
         return;
@@ -143,7 +188,7 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
       setBusy(false);
     }
   }
-  return <Dialog open fullWidth fullScreen={mobile} maxWidth="sm" onClose={busy ? undefined : onClose} aria-labelledby="collected-item-title">
+  return <Dialog open fullWidth fullScreen={mobile} maxWidth="sm" onClose={locked ? undefined : onClose} aria-labelledby="collected-item-title">
     <Box component="form" noValidate onSubmit={submit} sx={{ display: "flex", flexDirection: "column", minHeight: 0, height: mobile ? "100%" : undefined }}>
       <DialogTitle id="collected-item-title">{titles[action]}</DialogTitle>
       <DialogContent ref={content} dividers>
@@ -153,12 +198,13 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
           </Alert>}
           {draft.error && <Alert severity="error">{draft.error}</Alert>}
           {!!problems.length && <Alert severity="error">Vérifiez les champs indiqués avant d’enregistrer.</Alert>}
-          {!value ? <Typography role="status">Chargement du brouillon…</Typography> : <Box component="fieldset" disabled={busy} sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}>
+          {!value ? <Typography role="status">Chargement du brouillon…</Typography> : <Box component="fieldset" disabled={locked} sx={{ border: 0, m: 0, p: 0, minWidth: 0 }}>
             <Stack spacing={2.5}>
               {!collectionFields && <Paper variant="outlined" sx={{ p: 2 }}>
                 <Chip size="small" label={collectedItemRoomLabel(value.room)} sx={{ mb: 1 }} />
                 <Typography variant="h6" sx={{ overflowWrap: "anywhere" }}>{value.itemName}</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: "anywhere" }}>Récupéré le {displayDate(value.collectedOn)} par {value.collectedBy}.</Typography>
+                {record && <CollectedItemPhotosButton photos={record.photos} itemName={record.itemName} />}
               </Paper>}
               {action === "return" && <Typography variant="body2">Confirmez seulement après avoir remis cet objet au résident.</Typography>}
               {action === "restore" && <Alert severity="info">
@@ -191,6 +237,34 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
                 </Box>
                 <TextField label="Motif (facultatif)" value={value.notes} multiline minRows={2} onChange={event => update({ notes: event.target.value })}
                   error={!!fieldError("notes")} helperText={fieldError("notes") || "Raison du retrait ou détail utile."} slotProps={{ htmlInput: { maxLength: 4000 } }} />
+                <Stack component="section" aria-label="Photos de l’objet" spacing={1}>
+                  <Typography variant="subtitle2">Photos de l’objet (facultatif)</Typography>
+                  {record && <CollectedItemPhotosButton photos={record.photos} itemName={record.itemName} />}
+                  <Typography variant="body2" color="text.secondary">
+                    {action === "edit" ? "Ajoutez jusqu’à 3 photos à cette correction." : "Ajoutez jusqu’à 3 photos pour reconnaître l’objet."}
+                  </Typography>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+                    <PhotoCaptureButton disabled={locked || photos.length >= 3} onCapture={file => { void addPhotos([file]); }} />
+                    <Button disabled={locked || photos.length >= 3} onClick={() => gallery.current?.click()} sx={{ minHeight: 44 }}>Choisir dans la galerie</Button>
+                    <input ref={gallery} hidden multiple type="file" accept="image/*" disabled={locked || photos.length >= 3}
+                      onChange={event => {
+                        const files = Array.from(event.currentTarget.files || []);
+                        event.currentTarget.value = "";
+                        void addPhotos(files);
+                      }} />
+                  </Stack>
+                  {photoProgress && <Typography role="status" variant="body2">Préparation des photos… {photoProgress.completed} / {photoProgress.total}</Typography>}
+                  {(photoError || fieldError("photosData")) && <Alert severity="error">{photoError || fieldError("photosData")}</Alert>}
+                  {photos.map((src, index) => <Box key={index}>
+                    <Box component="img" src={src} alt={`Photo sélectionnée ${index + 1}`} decoding="async"
+                      sx={{ width: "100%", height: 160, objectFit: "contain", bgcolor: "action.hover", borderRadius: 2 }} />
+                    <Button color="error" disabled={locked} onClick={() => {
+                      const remaining = photos.filter((_, position) => position !== index);
+                      update({ photosData: remaining.length ? remaining : undefined });
+                      setPhotoError("");
+                    }} sx={{ minHeight: 44 }}>Retirer la photo {index + 1}</Button>
+                  </Box>)}
+                </Stack>
               </>}
               {returnFields && <>
                 {action === "edit" && <Typography variant="subtitle2">Restitution enregistrée</Typography>}
@@ -214,8 +288,8 @@ export function CollectedItemDialog({ action, record, onClose, onSaved }: {
         </Stack>
       </DialogContent>
       <DialogActions sx={{ p: 2, gap: 1, flexWrap: "wrap" }}>
-        <Button disabled={busy} onClick={onClose} sx={{ minHeight: 48 }}>Fermer</Button>
-        <Button variant="contained" type="submit" disabled={busy || !value || !!unchanged || alreadySaved} sx={{ minHeight: 48, flex: { xs: 1, sm: "none" } }}>
+        <Button disabled={locked} onClick={onClose} sx={{ minHeight: 48 }}>Fermer</Button>
+        <Button variant="contained" type="submit" disabled={locked || !value || !!unchanged || alreadySaved} sx={{ minHeight: 48, flex: { xs: 1, sm: "none" } }}>
           {busy ? "Enregistrement…" : submitLabels[action]}
         </Button>
       </DialogActions>

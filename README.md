@@ -77,6 +77,8 @@ Saisissez tout ou partie d’un nom dans la recherche pour retrouver la chambre 
 
 **Ce que vous voyez :** les machines disponibles ou occupées, la chambre à laquelle appartient le linge et le temps restant. L'équipe peut ajouter des minutes si le programme n'est pas terminé et confirmer le retrait avant de libérer la machine. Des rappels sont possibles sur les appareils compatibles, après configuration.
 
+Si l’onglet revient au premier plan à la fin d’un cycle, le message « linge prêt » reste visible même si le rappel des dix minutes expire au même moment.
+
 ### 4. Un seul suivi des cafards par chambre
 
 [![Écran Suivi des cafards : état, application du produit et vérifications](docs/images/demo-cafards.png)](docs/images/demo-cafards.png)
@@ -88,6 +90,10 @@ Saisissez tout ou partie d’un nom dans la recherche pour retrouver la chambre 
 [![Écran Objets récupérés : liste et historique de conservation](docs/images/demo-objets.png)](docs/images/demo-objets.png)
 
 **Ce que vous voyez :** le numéro de chambre, l'objet, la personne qui l'a récupéré et son état de restitution. Même un objet sans numéro de chambre connu peut être enregistré puis identifié plus tard.
+
+Dans **Ajouter un objet** ou **Corriger la fiche**, vous pouvez prendre une photo ou choisir des images dans la galerie. Ajoutez jusqu’à **trois photos par enregistrement**. Vous pouvez retirer une image avant de valider. Si la connexion est interrompue, la fiche et ses nouvelles photos restent sur l’appareil en attendant l’envoi.
+
+Sur la fiche, **Voir les photos** ouvre la galerie. Les photos restent consultables après la restitution. Dans **Historique**, chaque modification donne accès aux photos ajoutées à cette date.
 
 ### 6. Des rapports avec les photos des constats
 
@@ -155,6 +161,9 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 
 **Mise en service de l’inventaire.** En mode Google Sheets, republiez le script fourni dans ce dépôt avant de déployer l’application. Il gère l’onglet **Inventaire** et les photos des appareils. Imprimez les étiquettes depuis l’adresse définitive du site, accessible aux téléphones du personnel. Si une même installation utilise plusieurs domaines, configurez `NEXT_PUBLIC_INVENTORY_ORIGIN` avec son adresse définitive lors du build.
 
+**Photos des objets récupérés.** En mode Google Sheets, publiez une nouvelle version du déploiement Apps Script avec le fichier `google-apps-script/Code.gs` du dépôt. Les images utilisent le dossier Drive privé déjà configuré pour les photos. La liste des objets charge les images à l’ouverture de la galerie.
+
+**PDF des chambres libres.** L’export parcourt l’historique de disponibilité une seule fois et prend en charge les contrôles anciens qui conservent une seule référence de photo.
 
 **Photos des anomalies résolues.** Dans le projet Apps Script lié au classeur, enregistrez le nouveau `Code.gs` puis exécutez `setup` pour activer le nettoyage horaire. La fonction `cleanResolvedIssuePhotos` peut aussi être lancée manuellement. Elle traite jusqu’à dix anomalies par passage, place leurs photos privées dans la corbeille et retire leurs liens de la fiche. Les photos également référencées dans les contrôles de chambres ou d’autres onglets sont conservées. L’espace est récupéré après la suppression définitive des fichiers de la corbeille.
 

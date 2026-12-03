@@ -41,8 +41,15 @@ const request = (entry: WorkEntry, index = 1) => ({
   id: digest("device-" + index), cycleId: entry.laundryCycleId!, stage: "soon" as const, expiresAt: end,
 });
 
-test("push subscriptions are private, idempotent, bounded and stored with restrictive permissions", async t => {
-  const directory = local(t), device = subscription();
+test("the private subscriptions file is owner-only on POSIX", { skip: process.platform === "win32" }, async t => {
+  const directory = local(t);
+  await saveLaundryPushSubscription(subscription());
+  assert.equal(statSync(path.join(directory, "laundry-notifications.json")).mode & 0o777, 0o600);
+});
+
+test("push subscriptions are private, idempotent and bounded", async t => {
+  local(t);
+  const device = subscription();
   const saved = await saveLaundryPushSubscription(device);
   const initial = (await listLaundryPushSubscriptions())[0];
   assert.equal(saved.id, digest(device.endpoint));
@@ -52,7 +59,6 @@ test("push subscriptions are private, idempotent, bounded and stored with restri
   assert.equal(subscriptions[0].createdAt, initial.createdAt);
   assert.notEqual(subscriptions[0].subscription.keys.auth, initial.subscription.keys.auth);
   assert.equal(JSON.stringify(await readState()).includes(device.endpoint), false);
-  assert.equal(statSync(path.join(directory, "laundry-notifications.json")).mode & 0o777, 0o600);
   for (let index = 2; index <= 50; index++) await saveLaundryPushSubscription(subscription(index));
   await assert.rejects(saveLaundryPushSubscription(subscription(51)), { code: 409 });
   await saveLaundryPushSubscription(device);

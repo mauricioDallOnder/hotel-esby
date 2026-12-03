@@ -144,6 +144,7 @@ function googleWorkbook() {
   const context = vm.createContext({
     ContentService: { MimeType: { JSON: "json" }, createTextOutput: (s: string) => ({ setMimeType: () => JSON.parse(s) }) },
     SpreadsheetApp: { openById: () => book, flush() {} },
+    ScriptApp: { getProjectTriggers: () => [{ getHandlerFunction: () => "cleanResolvedIssuePhotos" }] },
     Sheets: { Spreadsheets: { batchUpdate: (batch: { requests: unknown[] }) => {
       type Cells = { rows: { values: { userEnteredValue: { stringValue: string } }[] }[] };
       type Request = { appendCells?: Cells & { sheetId: number }; updateCells?: Cells & { start: { sheetId: number; rowIndex: number } } };

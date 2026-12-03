@@ -8,6 +8,8 @@ import { planOccupancyImport, validateWorkEntry, validateWorkPredecessor } from 
 import { commandOperation, hasCommandReceipt, isCommandReplay, stampCommandReceipt } from "./commandReceipt";
 import { isRoomCondition, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
 import { hasInspectionUpdates } from "./roomInspectionReceipt";
+import { hasCollectedItemPhotoReceipt } from "./collectedItems";
+import type { PhotoCollection } from "./photos";
 import { ReadCache } from "./readCache";
 import { inventoryReceipt, planInventory, publicInventoryItem, receptionLocation, type InventoryRecord } from "./inventory";
 import { inventoryCommandSchema } from "./inventorySchema";
@@ -62,7 +64,7 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url))
     throw new DomainError("URL Google Apps Script invalide.", 503);
     
-  const readOnly = ["list", "photo", "listInventory", "laundryPushList", "laundryPushStatus"].includes(String(payload.action));
+  const readOnly = ["list", "photo", "collectedItemPhoto", "listInventory", "laundryPushList", "laundryPushStatus"].includes(String(payload.action));
   const started = Date.now();
   
   for (let attempt = 0; ; attempt++) {
@@ -122,6 +124,8 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’inventaire.", 503);
     if (!result.ok && payload.action === "importOccupancy" && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’import des séjours.", 503);
+    if (!result.ok && ["commitCollectedItemPhotos", "collectedItemPhoto"].includes(String(payload.action)) && result.error === "Action invalide.")
+      throw new DomainError("Redéployez le fichier Google Apps Script pour activer les photos des objets récupérés.", 503);
     if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitRoomInspectionV6", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError(["commitIssueV2", "commitIssueV3", "commitIssueV4"].includes(String(payload.action))
         ? "Mettez à jour et redéployez le fichier Google Apps Script avant d’enregistrer ce problème. Votre demande est conservée sur cet appareil."
@@ -245,7 +249,7 @@ function releasePhotoToken() {
   }
 }
 
-export async function readPhoto(issueId: string, index = 0, collection: "issues" | "roomInspections" | "inventory" = "issues"): Promise<Buffer> {
+export async function readPhoto(issueId: string, index = 0, collection: PhotoCollection = "issues"): Promise<Buffer> {
   if (!/^[\da-f-]{36}$/i.test(issueId) || !Number.isInteger(index) || index < 0 || index >= MAX_ISSUE_PHOTOS)
     throw new DomainError("Photo introuvable.", 404);
     
@@ -255,7 +259,8 @@ export async function readPhoto(issueId: string, index = 0, collection: "issues"
       // Controla a concorrência antes de fazer fetch ao Google
       await acquirePhotoToken(); 
       try {
-        const result = await google<{ base64: string }>({ action: "photo", issueId, index, collection });
+        const action = collection === "collectedItems" ? "collectedItemPhoto" : "photo";
+        const result = await google<{ base64: string }>({ action, issueId, index, collection });
         return Buffer.from(result.base64, "base64");
       } finally {
         releasePhotoToken(); // Liberta espaço para o pedido de outra foto
@@ -267,6 +272,12 @@ export async function readPhoto(issueId: string, index = 0, collection: "issues"
     if (index !== 0 || !localInventory().some(item => item.id === issueId))
       throw new DomainError("Photo introuvable.", 404);
     return readFileSync(path.join(directory(), "photos", "inventory-" + issueId + ".jpg"));
+  }
+  if (collection === "collectedItems") {
+    const event = localState().workEvents?.find(event => event.id === issueId && event.kind === "collectedItem");
+    const photoId = event?.photoIds?.[index];
+    if (photoId !== `item-${issueId}-${index}`) throw new DomainError("Photo introuvable.", 404);
+    return readFileSync(path.join(directory(), "photos", photoId + ".jpg"));
   }
   const issue = ((await readState())[collection] || []).find((i) => i.id === issueId);
   const photoId = issue && issuePhotoIds(issue)[index];
@@ -341,7 +352,7 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
     throw new DomainError("L’heure de cet appareil est dans le futur. Vérifiez son réglage avant de démarrer le suivi.");
     
   const submissionHash = createHash("sha256").update(JSON.stringify(entry)).digest("hex");
-  const { photosData, ...fields } = entry.type === "createRoomInspection" ? entry : { ...entry, photosData: [] };
+  const { photosData = [], ...fields } = entry.type === "createFamilyEvent" ? { ...entry, photosData: [] } : entry;
   
   const record = { ...fields, version: 1, updatedAt: new Date().toISOString(), submissionHash,
     ...(entry.type === "createRoomInspection" ? { photoIds: [], photoId: null } : {}) };
@@ -366,12 +377,15 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
       const protectedPredecessor = change.collection === "workEvents" && change.record.expectedPreviousEventId !== undefined;
       const action = change.collection === "roomInspections" ? change.record.schemaVersion === 8 ? "commitRoomInspectionV6" : change.record.schemaVersion === 7 ? "commitRoomInspectionV5"
         : (change.record.schemaVersion || 1) >= 6 ? "commitRoomInspectionV4" : "commitRoomInspectionV3"
-        : change.collection === "workEvents" ? change.record.kind === "laundryCycle" ? protectedPredecessor ? "commitLaundryCycleV3" : "commitLaundryCycleV2"
+        : change.collection === "workEvents" ? photosData.length ? "commitCollectedItemPhotos"
+          : change.record.kind === "laundryCycle" ? protectedPredecessor ? "commitLaundryCycleV3" : "commitLaundryCycleV2"
           : change.record.kind === "cafardFollowup" ? protectedPredecessor ? "commitCafardFollowupV3" : "commitCafardFollowupV2"
             : protectedPredecessor ? "commitWorkEventV2" : "commitWorkEvent" : "commitEntry";
       const receipt = await google<EntryChange>({ action, ...change, expectedVersion: 0, photosData });
       if (receipt?.collection !== collection || receipt.record?.id !== entry.id || receipt.record?.submissionHash !== submissionHash)
         throw new DomainError("Mettez à jour le déploiement Apps Script pour enregistrer ces données.", 503);
+      if (entry.type === "createWorkEvent" && receipt.collection === "workEvents" && !hasCollectedItemPhotoReceipt(entry, receipt.record))
+        throw new DomainError("Les photos de cet objet ne sont pas toutes confirmées. Réessayez le même envoi.", 503);
       if (change.collection === "roomInspections" && (receipt.collection !== "roomInspections" || receipt.record.issueSyncVersion !== 2))
         throw new DomainError("Mettez à jour le déploiement Apps Script pour éviter les anomalies en double.", 503);
       if (change.collection === "roomInspections" && receipt.collection === "roomInspections" &&
@@ -423,14 +437,14 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
   }
   mkdirSync(directory(), { recursive: true });
   
-  if (change.collection === "roomInspections" && photosData.length) {
+  if ((change.collection === "roomInspections" || change.collection === "workEvents") && photosData.length) {
     mkdirSync(path.join(directory(), "photos"), { recursive: true });
     change.record.photoIds = photosData.map((photo, index) => {
-      const id = `room-${record.id}-${index}`;
+      const id = `${change.collection === "workEvents" ? "item" : "room"}-${record.id}-${index}`;
       writeFileSync(path.join(directory(), "photos", id + ".jpg"), Buffer.from(photo.split(",")[1], "base64"), { mode: 0o600 });
       return id;
     });
-    change.record.photoId = change.record.photoIds[0];
+    if (change.collection === "roomInspections") change.record.photoId = change.record.photoIds[0];
   }
   
   if (change.collection === "roomInspections") {

@@ -25,7 +25,7 @@ type SheetRow = (string | number)[];
 
 // Exercise the deployable Apps Script rather than duplicating its storage rules.
 // Sheet writes assert that the script lock is held, including pruning and setup.
-function googleFixture() {
+function googleFixture(existingLaundryTriggers = true) {
   let locked = false;
   const clock = { now: Date.parse(warningTime) };
   const props = new Map<string, string>([["API_TOKEN", "fictional-test-token"], ["PHOTO_FOLDER_ID", "fictional-folder"]]);
@@ -67,7 +67,8 @@ function googleFixture() {
   function trigger(handler: string, minutes: number) {
     return { handler, minutes, getHandlerFunction: () => handler };
   }
-  triggers.push(trigger("existingUnrelatedJob", 10), trigger("dispatchLaundryNotifications", 5), trigger("dispatchLaundryNotifications", 10));
+  triggers.push(trigger("existingUnrelatedJob", 10));
+  if (existingLaundryTriggers) triggers.push(trigger("dispatchLaundryNotifications", 5), trigger("dispatchLaundryNotifications", 10));
   let status = 200;
   let onFetch: (() => void) | undefined;
   const fetches: { url: string; options: Record<string, unknown> }[] = [];
@@ -102,6 +103,7 @@ function googleFixture() {
         return {
           timeBased() { return this; },
           everyMinutes(value: number) { minutes = value; return this; },
+          everyHours(value: number) { minutes = value * 60; return this; },
           create() { assert.equal(locked, true); const value = trigger(handler, minutes); triggers.push(value); return value; },
         };
       },
@@ -298,9 +300,14 @@ test("Google notification setup preserves unrelated triggers and dispatches with
 });
 
 test("the ordinary Apps Script setup never enables notification callbacks automatically", () => {
-  const google = googleFixture();
-  const before = [...google.triggers];
-  google.baseSetup();
-  assert.deepEqual(google.triggers, before);
-  assert.equal(google.props.get("LAUNDRY_PUSH_ENABLED"), undefined);
+  for (const existingLaundryTriggers of [false, true]) {
+    const google = googleFixture(existingLaundryTriggers);
+    const before = [...google.triggers];
+    google.baseSetup();
+    google.baseSetup();
+    const cleanup = google.triggers.filter(trigger => trigger.handler === "cleanResolvedIssuePhotos");
+    assert.deepEqual(cleanup.map(trigger => trigger.minutes), [60]);
+    assert.deepEqual(google.triggers.filter(trigger => trigger.handler !== "cleanResolvedIssuePhotos"), before);
+    assert.equal(google.props.get("LAUNDRY_PUSH_ENABLED"), undefined);
+  }
 });

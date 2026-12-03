@@ -4,6 +4,7 @@ import { dependsOnEntry, sameWorkTarget, type PendingEntry } from "./entryQueue"
 import { latestCafardObservationId, latestWork, validateWorkEntry, validateWorkPredecessor } from "./work";
 import { submissionHash } from "./submissionHash";
 import { hasInspectionUpdates } from "./roomInspectionReceipt";
+import { hasCollectedItemPhotoReceipt } from "./collectedItems";
 
 export type EntryRecoveryReview = {
   kind: "saved" | "partial" | "missing" | "different";
@@ -24,6 +25,8 @@ export async function isCompleteEntryReceipt(item: PendingEntry, receipt: EntryC
   const expectedCollection = item.entry.type === "createWorkEvent" ? "workEvents" : item.entry.type === "createRoomInspection" ? "roomInspections" : "familyEvents";
   if (receipt?.collection !== expectedCollection || receipt.record?.id !== item.entry.id || receipt.record?.version !== 1 ||
     !Number.isFinite(Date.parse(receipt.record.updatedAt)) || receipt.record.submissionHash !== await entrySubmissionHash(item)) return false;
+  if (receipt.collection === "workEvents" && item.entry.type === "createWorkEvent")
+    return hasCollectedItemPhotoReceipt(item.entry, receipt.record);
   return receipt.collection !== "roomInspections" || receipt.record.issueSyncVersion === 2 && typeof receipt.record.createdIssue === "boolean" &&
     (!receipt.record.createdIssue || receipt.issue?.id === receipt.record.id) &&
     item.entry.type === "createRoomInspection" && hasInspectionUpdates(receipt.record, receipt.updatedIssues, item.entry.issueLinks);
@@ -50,6 +53,8 @@ export async function inspectEntryRecovery(item: PendingEntry, state: State, pen
           } : {}),
         } : {}),
       } as EntryChange;
+      if (receipt.collection === "workEvents" && item.entry.type === "createWorkEvent" && !hasCollectedItemPhotoReceipt(item.entry, receipt.record))
+        return { ...base, kind: "partial", receipt, message: "La fiche est enregistrée, mais ses photos ne sont pas toutes confirmées. La demande et ses photos restent sur cet appareil." };
       if (collection === "roomInspections") {
         const inspection = record as RoomInspection;
         if (inspection.issueSyncVersion !== 2 || typeof inspection.createdIssue !== "boolean" ||
@@ -137,6 +142,7 @@ export function workRequestDetails(entry: WorkEntry) {
     lines.push(`${entry.itemName} · ${entry.room ? `Chambre ${entry.room}` : "Chambre non identifiée"}`);
     lines.push(`Récupéré le ${entry.collectedOn} · ${entry.collectedBy}`);
     lines.push(entry.returnedOn ? `Restitué le ${entry.returnedOn} · ${entry.returnedBy}` : "Objet en armoire");
+    if (entry.photosData?.length) lines.push(`Photos ajoutées : ${entry.photosData.length}`);
   }
   if (entry.kind === "cafardFollowup") {
     const labels = { a_verifier: "À vérifier", signale: "Signalé", traite: "Produit appliqué", resolu: "Résolu" };

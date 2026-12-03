@@ -64,7 +64,7 @@ test("missing or mismatched ownership tokens and markers cannot clear existing r
 test("a hotel-e2e name cannot authorize a symlink or a directory outside the temporary root", t => {
   const directory = outside(t), { data } = owned(t);
   const alias = path.join(realpathSync(tmpdir()), `hotel-e2e-${randomUUID()}`);
-  symlinkSync(directory, alias, "dir");
+  symlinkSync(directory, alias, process.platform === "win32" ? "junction" : "dir");
   t.after(() => unlinkSync(alias));
   assert.throws(() => resetE2ELocalData({ ...data, directory: alias }), /Refusing to reset E2E data/);
   const nested = path.join(directory, "hotel-e2e-nested");
@@ -77,7 +77,7 @@ test("a replaced photos directory is rejected before any hotel records are reset
   const directory = outside(t), { data } = owned(t);
   const hotel = path.join(data.directory, "hotel.json");
   writeFileSync(hotel, "keep current records");
-  symlinkSync(directory, path.join(data.directory, "photos"), "dir");
+  symlinkSync(directory, path.join(data.directory, "photos"), process.platform === "win32" ? "junction" : "dir");
   assert.throws(() => resetE2ELocalData(data), /unexpected storage target: photos/);
   assert.equal(readFileSync(hotel, "utf8"), "keep current records");
   assert.equal(readFileSync(path.join(directory, "hotel.json"), "utf8"), "keep external records");

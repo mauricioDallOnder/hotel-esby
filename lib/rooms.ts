@@ -59,6 +59,8 @@ export const familyEntrySchema = z.object({
   if (v.returnDate && v.returnDate < v.date) ctx.addIssue({ code: "custom", path: ["returnDate"], message: "Le retour doit suivre le début de l’absence." });
 });
 
+const compactPhotos = z.array(z.string().max(500_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/)).max(3);
+
 const roomFields = z.object({
   type: z.literal("createRoomInspection"), ...base,
   condition: z.enum(["bon", "a_revoir", "mauvais"]),
@@ -67,7 +69,7 @@ const roomFields = z.object({
   carpet: z.enum(["ok", "tachee", "sale"]),
   carpetNotes: note,
   microwave: z.enum(["oui", "non", "non_verifie"]),
-  photosData: z.array(z.string().max(500_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/)).max(3),
+  photosData: compactPhotos,
   bugs: z.enum(["non", "oui", "non_verifie"]).optional(),
 });
 
@@ -243,6 +245,7 @@ export const workEntrySchema = z.object({
   // Optional only for previously queued payloads: adding a default would change
   // their receipt hash. New edits capture the exact event they were based on.
   expectedPreviousEventId: z.string().uuid().nullable().optional(),
+  photosData: compactPhotos.optional(),
 }).superRefine((v, ctx) => {
   const invalid = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
   if (v.expectedPreviousEventId !== undefined &&
@@ -323,14 +326,14 @@ export const workEntrySchema = z.object({
     invalid("guestName", "Le séjour doit correspondre à une chambre occupée.");
   if (v.kind !== "cafardFollowup" && [v.cafardStatus, v.detectedOn, v.treatedOn, v.resolvedOn, v.product, v.cafardObservationId].some(value => value !== undefined))
     invalid("kind", "Données de suivi des cafards inattendues.");
-  if (v.kind !== "collectedItem" && [v.itemName, v.collectedOn, v.collectedBy, v.returnedOn, v.returnedBy, v.roomUnidentified].some(value => value !== undefined))
+  if (v.kind !== "collectedItem" && [v.itemName, v.collectedOn, v.collectedBy, v.returnedOn, v.returnedBy, v.roomUnidentified, v.photosData].some(value => value !== undefined))
     invalid("kind", "Données d’objet récupéré inattendues.");
   if (v.kind !== "laundryCycle" && [v.laundryCycleId, v.laundryStatus, v.laundryStartedAt, v.laundryCollectedAt, v.laundryCollectedBy, v.laundryOwner, v.laundryEndsAt, v.laundryAddedMinutes].some(value => value !== undefined))
     invalid("kind", "Données de lingerie inattendues.");
   if (v.kind === "dailyTask" && v.room) invalid("room", "Une tâche n’est pas un contrôle de chambre.");
 });
 export type WorkEntry = z.infer<typeof workEntrySchema>;
-export type WorkEvent = WorkEntry & { version: number; updatedAt: string; submissionHash: string; occupancyImportId?: string };
+export type WorkEvent = Omit<WorkEntry, "photosData"> & { version: number; updatedAt: string; submissionHash: string; occupancyImportId?: string; photoIds?: string[] };
 
 export const entrySchema = z.union([familyEntrySchema, roomEntrySchema, workEntrySchema]);
 export type FamilyEntry = z.infer<typeof familyEntrySchema>;

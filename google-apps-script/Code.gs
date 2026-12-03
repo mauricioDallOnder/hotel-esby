@@ -51,6 +51,16 @@ function records_(collection) {
   if (sheet.getLastRow() < 2) return [];
   return sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length).getValues().filter(row => row[0]).map(row => JSON.parse(row.slice(10, 22).map(chunk => String(chunk).slice(1)).join('')));
 }
+// A gallery can request several images. Read the one owning revision, not the entire work history.
+function collectedItemPhotoIds_(eventId) {
+  const sheet = table_('workEvents'), rows = sheet.getLastRow() - 1;
+  if (rows < 1 || !/^[\da-f-]{36}$/i.test(eventId || '')) return [];
+  const cell = sheet.getRange(2, 1, rows, 1).createTextFinder(eventId).matchEntireCell(true).findNext();
+  if (!cell) return [];
+  const chunks = sheet.getRange(cell.getRow(), 11, 1, 12).getValues()[0];
+  const record = JSON.parse(chunks.map(chunk => String(chunk).slice(1)).join(''));
+  return record.id === eventId && record.kind === 'collectedItem' ? record.photoIds || [] : [];
+}
 function json_(value) { return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON); }
 function requestError_(message) { const error = new Error(message); error.code = 400; return error; }
 // GET exposes only health. Private reads use POST so the API token stays out of URLs.
@@ -66,12 +76,13 @@ function doPost(e) {
     if (!token || input.token !== token) return json_({ ok: false, code: 401, error: 'Accès refusé.' });
     if (String(input.action || '').indexOf('laundryPush') === 0) return laundryPushAction_(input);
     if (input.action === 'list') return json_({ ok: true, data: { issues: records_('issues'), inspections: records_('inspections'), familyEvents: records_('familyEvents'), roomInspections: records_('roomInspections'), workEvents: records_('workEvents'), maxIssuePhotos: 3, entryVersion: 4, deletedFamilyEventIds: deletedAbsences_() } });
-    if (input.action === 'photo') {
+    if (input.action === 'photo' || input.action === 'collectedItemPhoto') {
       const collection = ['roomInspections', 'inventory'].includes(input.collection) ? input.collection : 'issues';
-      const issue = records_(collection).find(item => item.id === input.issueId);
-      const photoIds = issue ? photoIds_(issue) : [];
       const index = input.index === undefined ? 0 : input.index;
-      if (!Number.isInteger(index) || index < 0 || !photoIds[index]) return json_({ ok: false, code: 404, error: 'Photo introuvable.' });
+      if (!Number.isInteger(index) || index < 0 || index >= 3) return json_({ ok: false, code: 404, error: 'Photo introuvable.' });
+      const photoIds = input.action === 'collectedItemPhoto' ? collectedItemPhotoIds_(input.issueId)
+        : photoIds_(records_(collection).find(item => item.id === input.issueId) || {});
+      if (!photoIds[index]) return json_({ ok: false, code: 404, error: 'Photo introuvable.' });
       const file = DriveApp.getFileById(photoIds[index]);
       return json_({ ok: true, data: { base64: Utilities.base64Encode(file.getBlob().getBytes()) } });
     }
@@ -121,7 +132,7 @@ function doPost(e) {
       }
       return json_({ ok: true, data: { deleted: true, id: input.id } });
     }
-    if (!['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
+    if (!['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCollectedItemPhotos', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     const isLaundry = ['commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action);
@@ -130,7 +141,8 @@ function doPost(e) {
         input.action !== 'commitRoomInspectionV6') throw requestError_('Utilisez commitRoomInspectionV6.');
     const isRoom = atomicRoom || ['commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4'].includes(input.action);
     const isCafard = ['commitCafardFollowupV2', 'commitCafardFollowupV3'].includes(input.action);
-    const isWork = ['commitWorkEvent', 'commitWorkEventV2'].includes(input.action);
+    const isItemPhotos = input.action === 'commitCollectedItemPhotos';
+    const isWork = isItemPhotos || ['commitWorkEvent', 'commitWorkEventV2'].includes(input.action);
     const isEntry = input.action === 'commitEntry' || isRoom || isWork || isCafard || isLaundry;
     if (['commitIssueV2', 'commitIssueV3', 'commitIssueV4'].includes(input.action) && input.collection !== 'issues') throw requestError_('Collection invalide.');
     if (input.collection === 'issues' && input.record && input.record.problemType !== undefined && !['commitIssueV3', 'commitIssueV4'].includes(input.action)) throw requestError_('Utilisez commitIssueV4.');
@@ -144,7 +156,12 @@ function doPost(e) {
     if (isCafard && (input.collection !== 'workEvents' || !input.record || input.record.kind !== 'cafardFollowup')) throw requestError_('Suivi des cafards invalide.');
     if (input.collection === 'workEvents' && input.record && input.record.cafardObservationId !== undefined && !isCafard) throw requestError_('Utilisez commitCafardFollowupV2.');
     if (isWork && input.collection !== 'workEvents') throw requestError_('Collection invalide.');
-    if (input.collection === 'workEvents' && input.record && input.record.expectedPreviousEventId !== undefined && !['commitWorkEventV2', 'commitCafardFollowupV3', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Utilisez la version protégée de cette action.');
+    if (input.collection === 'workEvents' && input.record && input.record.expectedPreviousEventId !== undefined && !['commitWorkEventV2', 'commitCollectedItemPhotos', 'commitCafardFollowupV3', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Utilisez la version protégée de cette action.');
+    if (input.collection === 'workEvents' && input.record &&
+        ('photoIds' in input.record || 'photoId' in input.record || 'photosData' in input.record || input.photoData || (!isItemPhotos && input.photosData && input.photosData.length)))
+      throw requestError_('Pièces jointes de suivi invalides.');
+    if (isItemPhotos && (!input.record || input.record.kind !== 'collectedItem' || !Array.isArray(input.photosData) || !input.photosData.length))
+      throw requestError_('Photos d’objet récupéré attendues.');
     if (isLaundry && (input.collection !== 'workEvents' || !input.record || input.record.kind !== 'laundryCycle')) throw requestError_('Cycle de lingerie invalide.');
     if (input.collection === 'workEvents' && input.record && input.record.kind === 'laundryCycle' && !isLaundry) throw requestError_('Utilisez commitLaundryCycleV2.');
     // Old clients keep their original payloads, while plans and extensions must
@@ -205,7 +222,9 @@ function doPost(e) {
     }
     if (input.collection === 'workEvents') {
       const observations = record.kind === 'cafardFollowup' && record.cafardObservationId !== undefined ? records_('roomInspections') : [];
-      const conflict = WorkLogic.validateWorkPredecessor(record, records, true) || WorkLogic.validateWorkEntry(record, records, records_('familyEvents'), deletedAbsences_(), observations);
+      const needsFamily = record.kind === 'familyComment';
+      const conflict = WorkLogic.validateWorkPredecessor(record, records, true) || WorkLogic.validateWorkEntry(record, records,
+        needsFamily ? records_('familyEvents') : [], needsFamily ? deletedAbsences_() : [], observations);
       if (conflict) return json_({ ok: false, code: 409, error: conflict });
     }
     let roomPlan;
@@ -221,22 +240,22 @@ function doPost(e) {
     }
     // The trusted Next.js server validates the full business schema before commit.
     // The token must only be shared with that server.
-    if (input.collection === 'issues' || input.collection === 'roomInspections') {
+    if (input.collection === 'issues' || input.collection === 'roomInspections' || isItemPhotos) {
       record.photoIds = current ? photoIds_(current) : [];
       const photos = (input.photoData ? [input.photoData] : []).concat(input.photosData || []);
-      if (photos.length > 3 || photos.some(photo => typeof photo !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo) || photo.length > 2800000)) throw requestError_('Maximum 3 photos JPEG valides.');
+      if (photos.length > 3 || photos.some(photo => typeof photo !== 'string' || photo.length > (isItemPhotos ? 500000 : 2800000) || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))) throw requestError_('Maximum 3 photos JPEG valides.');
       if (photos.length) {
         if (current) throw requestError_('Photos déjà enregistrées.');
         const folderId = PropertiesService.getScriptProperties().getProperty('PHOTO_FOLDER_ID');
         const folder = DriveApp.getFolderById(folderId);
         // Deterministic name reuses a file left by a timed-out save.
         record.photoIds = photos.map((photo, index) => {
-          const filename = record.id + '-' + (isEntry ? record.submissionHash + '-' : input.operation ? input.operation.hash + '-' : '') + index + '.jpg';
+          const filename = (isItemPhotos ? 'item-' : '') + record.id + '-' + (isEntry ? record.submissionHash + '-' : input.operation ? input.operation.hash + '-' : '') + index + '.jpg';
           const files = folder.getFilesByName(filename);
           return files.hasNext() ? files.next().getId() : folder.createFile(Utilities.newBlob(Utilities.base64Decode(photo.split(',')[1]), 'image/jpeg', filename)).getId();
         });
       }
-      record.photoId = record.photoIds[0] || null;
+      if (!isItemPhotos) record.photoId = record.photoIds[0] || null;
     }
     if (atomicRoom) {
       const issue = roomPlan.issue;
@@ -323,7 +342,8 @@ function recordRow_(collection, record, isEntry) {
         .map(safe).concat(chunks.map(chunk => 'j' + chunk), record.commissionedOn === null ? 'Pas encore mis en service' : record.commissionedOn || '');
     }
     if (collection === 'workEvents') {
-      row = [record.id, record.version, record.date, record.room || '', record.notes, record.kind, '', record.actor, '', record.updatedAt].map(safe).concat(chunks.map(chunk => 'j' + chunk));
+      const photos = photoIds_(record).map(id => 'https://drive.google.com/file/d/' + id + '/view').join('\n');
+      row = [record.id, record.version, record.date, record.room || '', record.notes, record.kind, '', record.actor, photos, record.updatedAt].map(safe).concat(chunks.map(chunk => 'j' + chunk));
     }
     return row;
 }
