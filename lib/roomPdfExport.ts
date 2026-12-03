@@ -4,21 +4,25 @@ import { displayDate, issuePhotoIds, today } from "./domain";
 import { applianceCleaningLabels, cleaningText, conditionLabels, latestRoomRecords, rooms, roomProblems, type WorkEntry, type RoomEntry, type RoomInspection } from "./rooms";
 import { loadPhotoData, photoSource } from "./photos";
 
-import { roomAvailability } from "./work";
+import { roomAvailabilityView } from "./roomAvailabilityView";
 
 type Options = { hotelName: string; history: (RoomEntry | RoomInspection)[]; workEvents?: WorkEntry[] };
 
-export function freeRoomRecords(history: Options["history"], workEvents: WorkEntry[] = []) {
-  return [...latestRoomRecords(history).values()]
-    .filter(record => roomAvailability(record.room, workEvents, record).vacancyReason === "available")
-    .sort((a, b) => a.room.localeCompare(b.room, "fr", { numeric: true }));
+function availableRooms(history: Options["history"], workEvents: WorkEntry[]) {
+  const latest = latestRoomRecords(history);
+  const availability = roomAvailabilityView(workEvents, latest);
+  return rooms.flatMap(room => {
+    const state = availability.get(room);
+    return state?.vacancyReason === "available" ? [{ room, record: latest.get(room), source: state.source }] : [];
+  });
 }
 
-export function freeRoomRows(history: Options["history"], workEvents: WorkEntry[] = []) {
-  const latest = latestRoomRecords(history);
-  return rooms.filter(room => roomAvailability(room, workEvents, latest.get(room)).vacancyReason === "available").map(room => {
-      const record = latest.get(room);
-      const source = roomAvailability(room, workEvents, record).source;
+export function freeRoomRecords(history: Options["history"], workEvents: WorkEntry[] = []) {
+  return availableRooms(history, workEvents).flatMap(({ record }) => record ? [record] : []);
+}
+
+function reportRows(available: ReturnType<typeof availableRooms>) {
+  return available.map(({ room, record, source }) => {
       const availabilityNote = source ? [
         `Disponibilité indiquée le ${displayDate(source.date)} · ${source.actor}${"updatedAt" in source ? "" : " · En attente d’envoi"}`,
         source.notes ? `Observation de disponibilité : ${source.notes}` : "",
@@ -41,26 +45,25 @@ export function freeRoomRows(history: Options["history"], workEvents: WorkEntry[
   });
 }
 
-async function loadFirstPhoto(record: RoomEntry | RoomInspection): Promise<string | null> {
-  if ("photosData" in record && record.photosData && record.photosData.length > 0) {
-     return record.photosData[0];
-  }
-  if ("photoIds" in record && issuePhotoIds(record).length)
-    return loadPhotoData(photoSource(record.id, 0, "roomInspections"));
-  return null;
+export function freeRoomRows(history: Options["history"], workEvents: WorkEntry[] = []) {
+  return reportRows(availableRooms(history, workEvents));
 }
 
 export async function buildFreeRoomsReport({ hotelName, history, workEvents = [] }: Options) {
-  const records = freeRoomRecords(history, workEvents);
-  const rows = freeRoomRows(history, workEvents);
+  const available = availableRooms(history, workEvents);
+  const rows = reportRows(available);
   const photoMap = new Map<string, string>();
   const missingPhotos = new Set<string>();
 
-  const withPhotos = records.filter(record => "photosData" in record ? record.photosData.length > 0 : issuePhotoIds(record).length > 0);
+  const withPhotos = available.flatMap(({ record }) => {
+    if (!record) return [];
+    const pending = "photosData" in record ? record.photosData?.[0] : undefined;
+    return pending || ("updatedAt" in record && issuePhotoIds(record).length > 0) ? [{ record, pending }] : [];
+  });
   // Match the API's bounded photo concurrency, instead of waiting room by room.
   for (let start = 0; start < withPhotos.length; start += 3) {
-    await Promise.all(withPhotos.slice(start, start + 3).map(async record => {
-      const photo = await loadFirstPhoto(record);
+    await Promise.all(withPhotos.slice(start, start + 3).map(async ({ record, pending }) => {
+      const photo = pending || await loadPhotoData(photoSource(record.id, 0, "roomInspections"));
       if (photo) photoMap.set(record.room, photo);
       else missingPhotos.add(record.room);
     }));

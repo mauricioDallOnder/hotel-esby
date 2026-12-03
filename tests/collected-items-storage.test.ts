@@ -7,8 +7,9 @@ import vm from "node:vm";
 import { collectedItems } from "../lib/collectedItems";
 import { createId, today } from "../lib/domain";
 import { comparePendingEntries } from "../lib/entryQueue";
+import { inspectEntryRecovery, isCompleteEntryReceipt } from "../lib/entryRecovery";
 import type { WorkEntry, WorkEvent } from "../lib/rooms";
-import { executeEntry, readState } from "../lib/storage";
+import { executeEntry, readPhoto, readState } from "../lib/storage";
 import { roomAvailability } from "../lib/work";
 
 // Fictitious examples: no guest or operational inventory is bundled in the app.
@@ -137,16 +138,48 @@ test("future custody dates are rejected before either local persistence or a Goo
 // Execute the existing deployed transaction and WorkLogic; replace only storage.
 function googleFixture() {
   const collections = new Map<string, WorkEvent[]>();
+  const files = new Map<string, { getId: () => string; getBlob: () => { getBytes: () => Buffer } }>();
+  const names = new Map<string, string>();
+  let interruptWrite = false;
   const context = vm.createContext({
     ContentService: { MimeType: { JSON: "json" }, createTextOutput: (text: string) => ({ setMimeType: () => JSON.parse(text) }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: () => "test-token" }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, hasLock: () => true, releaseLock() {} }) },
+    Utilities: {
+      base64Decode: (encoded: string) => Buffer.from(encoded, "base64"), base64Encode: (buffer: Buffer) => buffer.toString("base64"),
+      newBlob: (bytes: Buffer, _mime: string, name: string) => ({ bytes, name }),
+    },
+    DriveApp: {
+      getFolderById: () => ({
+        getFilesByName: (name: string) => ({ hasNext: () => names.has(name), next: () => files.get(names.get(name)!) }),
+        createFile: ({ name, bytes }: { name: string; bytes: Buffer }) => {
+          const id = "drive_" + (files.size + 1);
+          const file = { getId: () => id, getBlob: () => ({ getBytes: () => bytes }) };
+          names.set(name, id); files.set(id, file); return file;
+        },
+      }),
+      getFileById: (id: string) => files.get(id),
+    },
   });
   vm.runInContext(readFileSync("google-apps-script/Code.gs", "utf8"), context);
-  context.table_ = () => ({});
+  context.table_ = (collection: string) => ({
+    getLastRow: () => 1 + (collections.get(collection)?.length || 0),
+    getRange: (row: number, col: number, count: number, width: number) => ({
+      createTextFinder: (id: string) => ({ matchEntireCell: () => ({ findNext: () => {
+        assert.deepEqual([collection, row, col, width], ["workEvents", 2, 1, 1]);
+        const index = (collections.get(collection) || []).findIndex(event => event.id === id);
+        return index < 0 ? null : { getRow: () => index + 2 };
+      } }) }),
+      getValues: () => {
+        assert.deepEqual([col, count, width], [11, 1, 12]);
+        return [["j" + JSON.stringify(collections.get(collection)![row - 2]), ...Array(11).fill("j")]];
+      },
+    }),
+  });
   context.records_ = (collection: string) => structuredClone(collections.get(collection) || []);
   context.deletedAbsences_ = () => [];
   context.writeRecord_ = (collection: string, record: WorkEvent) => {
+    if (interruptWrite) { interruptWrite = false; throw new Error("Échec temporaire de l’écriture de test"); }
     const records = collections.get(collection) || [];
     records.push(structuredClone(record));
     collections.set(collection, records);
@@ -154,6 +187,8 @@ function googleFixture() {
   return {
     call: (input: object) => context.doPost({ postData: { contents: JSON.stringify(input) } }),
     records: () => structuredClone(collections.get("workEvents") || []),
+    fileCount: () => files.size,
+    failNextWrite: () => { interruptWrite = true; },
   };
 }
 
@@ -208,4 +243,69 @@ test("the protected Apps Script preserves unidentified items, returns and identi
   assert.equal(current.returnedOn, returned.returnedOn);
   assert.deepEqual(current.history.map(event => [event.room, event.roomUnidentified]), [["102", false], ["", true], ["", true]]);
   assert.equal(records.find(record => record.id !== collected.targetId)?.roomUnidentified, true);
+});
+
+for (const driver of ["local", "sheets"] as const) {
+  test(driver + " stores private photos on the owning revision and preserves attachments on retry and return", async t => {
+    const google = googleFixture();
+    if (driver === "sheets") {
+      restoreEnvironment(t); sheets();
+      t.mock.method(globalThis, "fetch", async (_url: URL | string | Request, options?: RequestInit) =>
+        Response.json(google.call(JSON.parse(String(options?.body)))));
+    } else local(t);
+    const photo = (text: string) => "data:image/jpeg;base64," + Buffer.from(text).toString("base64");
+    const collected = item({ photosData: [photo("face"), photo("dos")] });
+    if (driver === "sheets") {
+      google.failNextWrite();
+      await assert.rejects(executeEntry(collected), { code: 503 });
+      assert.equal(google.fileCount(), 2);
+      assert.deepEqual(google.records(), []);
+    }
+    const first = await executeEntry(collected);
+    assert.ok(first.collection === "workEvents");
+    assert.equal(first.record.photoIds?.length, 2);
+    assert.equal(Object.hasOwn(first.record, "photosData"), false);
+    assert.deepEqual(await executeEntry(collected), first);
+    const correction = next(collected, { photosData: [photo("marque")] });
+    const second = await executeEntry(correction);
+    assert.deepEqual(await executeEntry(correction), second);
+    const returned = next(correction, { returnedOn: correction.date, returnedBy: "Agent" });
+    delete returned.photosData;
+    const last = await executeEntry(returned);
+    assert.ok(last.collection === "workEvents");
+    assert.equal(Object.hasOwn(last.record, "photoIds"), false);
+    const state = await readState({ fresh: true });
+    assert.deepEqual(collectedItems(state.workEvents!)[0].history.map(event => event.photos.length), [0, 1, 2]);
+    assert.doesNotMatch(JSON.stringify(state), /data:image/);
+    assert.equal((await readPhoto(collected.id, 0, "collectedItems")).toString(), "face");
+    assert.equal((await readPhoto(collected.id, 1, "collectedItems")).toString(), "dos");
+    assert.equal((await readPhoto(correction.id, 0, "collectedItems")).toString(), "marque");
+    await assert.rejects(readPhoto(correction.id, 1, "collectedItems"), { code: 404 });
+    await assert.rejects(readPhoto(collected.targetId, 0, "collectedItems"), { code: 404 });
+    await assert.rejects(readPhoto(collected.id, 0, "issues"), { code: 404 });
+    await assert.rejects(executeEntry(next(collected, { photosData: [photo("refus")] })), { code: 409 });
+    if (driver === "sheets") assert.equal(google.fileCount(), 3);
+
+    const pending = { entry: collected, protocol: 2 as const };
+    const incomplete = { ...first, record: { ...first.record, photoIds: first.record.photoIds!.slice(0, 1) } };
+    assert.equal(await isCompleteEntryReceipt(pending, first), true);
+    assert.equal(await isCompleteEntryReceipt(pending, incomplete), false);
+    assert.equal((await inspectEntryRecovery(pending, { ...state, workEvents: [incomplete.record] }, [])).kind, "partial");
+  });
+}
+
+test("an older Apps Script or incomplete photo receipt leaves the entry eligible for retry", async t => {
+  restoreEnvironment(t); sheets();
+  const entry = item({ photosData: ["data:image/jpeg;base64,YQ=="] });
+  let outdated = true;
+  t.mock.method(globalThis, "fetch", async (_url: URL | string | Request, options?: RequestInit) => {
+    const input = JSON.parse(String(options?.body));
+    assert.equal(input.action, "commitCollectedItemPhotos");
+    assert.equal(Object.hasOwn(input.record, "photosData"), false);
+    return Response.json(outdated ? { ok: false, code: 400, error: "Action invalide." }
+      : { ok: true, data: { collection: "workEvents", record: input.record } });
+  });
+  await assert.rejects(executeEntry(entry), { code: 503 });
+  outdated = false;
+  await assert.rejects(executeEntry(entry), { code: 503 });
 });

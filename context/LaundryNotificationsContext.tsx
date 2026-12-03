@@ -383,12 +383,16 @@ export function LaundryNotificationsProvider({ children }: { children: React.Rea
   }
 
   const firstAlert = alerts[0];
+  function dismissAlert() {
+    // A previous snackbar's timeout may run as a sleeping tab reaches a new stage.
+    setAlerts(current => current[0]?.id === firstAlert?.id ? current.slice(1) : current);
+  }
   return <Context.Provider value={{ ready, supported, homeScreenRequired, permission, enabled, subscribed, status, statusLoaded, busy, error, feedback, enable, disable, test }}>
     {children}
     <Snackbar open={!!firstAlert} key={firstAlert?.id} autoHideDuration={12_000} anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      onClose={(_, reason) => { if (reason !== "clickaway") setAlerts(current => current.slice(1)); }}>
+      onClose={(_, reason) => { if (reason !== "clickaway") dismissAlert(); }}>
       <Alert severity={firstAlert?.stage === "finished" ? "success" : "info"} variant="filled"
-        onClose={() => setAlerts(current => current.slice(1))}
+        onClose={dismissAlert}
         action={<Button component={Link} href="/lingerie" color="inherit" onClick={() => setAlerts([])}>Voir</Button>}
         sx={{ maxWidth: 460, alignItems: "center" }}>
         {firstAlert?.body}{alerts.length > 1 ? ` (+${alerts.length - 1} rappel${alerts.length > 2 ? "s" : ""})` : ""}

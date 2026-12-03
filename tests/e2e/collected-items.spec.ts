@@ -17,6 +17,122 @@ async function send(page: Page, entry: WorkEntry) {
   return response.json();
 }
 
+async function itemPhoto(page: Page, width: number) {
+  const png = await page.evaluate(width => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = 8;
+    return canvas.toDataURL("image/png").split(",")[1];
+  }, width);
+  return { name: `objet-${width}.png`, mimeType: "image/png", buffer: Buffer.from(png, "base64") };
+}
+
+test("a confirmed photo draft is cleared on reopening but a changed photo draft is preserved", async ({ page }) => {
+  await login(page);
+  const [original, changed] = await page.evaluate(() => [8, 24].map(width => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = 8;
+    return canvas.toDataURL("image/jpeg");
+  }));
+  const entry: WorkEntry = {
+    type: "createWorkEvent", id: crypto.randomUUID(), kind: "collectedItem", targetId: crypto.randomUUID(),
+    expectedRevision: 0, expectedPreviousEventId: null, room: "102", date: today(), occurredAt: new Date().toISOString(),
+    actor: "Agent test", notes: "", itemName: "Sac avec photo", collectedOn: today(), collectedBy: "Agent test",
+    returnedOn: null, returnedBy: "", photosData: [original],
+  };
+  await send(page, entry);
+  await page.goto("/objets-recuperes");
+  await expect(page.getByRole("article", { name: "Chambre 102 · Sac avec photo" })).toBeVisible();
+  const add = page.getByRole("dialog", { name: "Ajouter un objet", exact: true });
+  const itemName = add.getByRole("textbox", { name: /^Objet\b/ });
+  async function reopenWith(photo: string) {
+    await page.evaluate(draft => new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("hotel-work", 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction("records", "readwrite");
+        tx.objectStore("records").put(draft, "draft:collected-item:new:create");
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onabort = () => { db.close(); reject(tx.error); };
+      };
+    }), { ...entry, photosData: [photo] });
+    await page.getByRole("button", { name: "Ajouter un objet", exact: true }).click();
+  }
+  await reopenWith(original);
+  await expect(itemName).toHaveValue("");
+  await expect(add.getByRole("button", { name: "Retirer la photo 1" })).toHaveCount(0);
+  await add.getByRole("button", { name: "Fermer", exact: true }).click();
+  await reopenWith(changed);
+  await expect(itemName).toHaveValue("Sac avec photo");
+  await expect(add.getByRole("img", { name: "Photo sélectionnée 1" })).toHaveAttribute("src", changed);
+  await add.getByRole("button", { name: "Enregistrer l’objet", exact: true }).click();
+  await expect(add.getByRole("alert")).toContainText("Cette fiche a déjà été enregistrée.");
+  expect((await savedItems(page, "102")).map(event => event.id)).toEqual([entry.id]);
+});
+
+test("item photos survive a draft, a photo-only correction and a return; the list loads images on demand", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await login(page);
+  await page.goto("/objets-recuperes");
+  const addButton = page.getByRole("button", { name: "Ajouter un objet", exact: true });
+  await addButton.click();
+  const add = page.getByRole("dialog", { name: "Ajouter un objet", exact: true });
+  await add.getByLabel(/^Chambre/).selectOption("101");
+  await add.getByRole("textbox", { name: /^Objet\b/ }).fill("Sac de voyage");
+  await add.getByLabel(/^Récupéré par/).fill("Agent test");
+  await add.locator('input[type="file"][multiple]').setInputFiles(await itemPhoto(page, 16));
+  await expect(add.getByRole("button", { name: "Retirer la photo 1", exact: true })).toBeVisible();
+  await add.getByRole("button", { name: "Fermer", exact: true }).click();
+  await addButton.click();
+  await expect(add.getByRole("button", { name: "Retirer la photo 1", exact: true })).toBeVisible();
+  await add.getByRole("button", { name: "Enregistrer l’objet", exact: true }).click();
+  await expect(add).toHaveCount(0);
+  await expect.poll(async () => (await savedItems(page, "101")).length).toBe(1);
+
+  const card = page.getByRole("article", { name: "Chambre 101 · Sac de voyage", exact: true });
+  await card.getByRole("button", { name: "Corriger la fiche", exact: true }).click();
+  const correction = page.getByRole("dialog", { name: "Corriger la fiche", exact: true });
+  const saveCorrection = correction.getByRole("button", { name: "Enregistrer la correction", exact: true });
+  await expect(saveCorrection).toBeDisabled();
+  await correction.locator('input[capture="environment"]').setInputFiles(await itemPhoto(page, 24));
+  await expect(saveCorrection).toBeEnabled();
+  await saveCorrection.click();
+  await expect(correction).toHaveCount(0);
+  await expect.poll(async () => (await savedItems(page, "101")).length).toBe(2);
+  await card.getByRole("button", { name: "Restituer", exact: true }).click();
+  const giveBack = page.getByRole("dialog", { name: "Restituer l’objet", exact: true });
+  await giveBack.getByLabel(/^Restitué par/).fill("Agent restitution");
+  await giveBack.getByRole("button", { name: "Confirmer la restitution", exact: true }).click();
+  await expect(giveBack).toHaveCount(0);
+  await expect.poll(async () => (await savedItems(page, "101")).length).toBe(3);
+  const revisions = await savedItems(page, "101");
+  expect(revisions.map(event => event.photoIds?.length || 0)).toEqual([1, 1, 0]);
+  expect(JSON.stringify(revisions)).not.toContain("data:image/");
+
+  const imageRequests: URL[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/photos/")) imageRequests.push(url);
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /^Restitués :/ }).click();
+  const openGallery = card.getByRole("button", { name: "Voir les photos (2)", exact: true });
+  await expect(openGallery).toBeVisible();
+  expect(imageRequests).toHaveLength(0);
+  await openGallery.click();
+  const gallery = page.getByRole("dialog", { name: "Photos de l’objet", exact: true });
+  await expect(gallery.getByRole("img", { name: "Sac de voyage · photo 1", exact: true })).toHaveJSProperty("naturalWidth", 16);
+  await gallery.getByRole("button", { name: "Photo suivante", exact: true }).click();
+  await expect(gallery.getByRole("img", { name: "Sac de voyage · photo 2", exact: true })).toHaveJSProperty("naturalWidth", 24);
+  await expect(gallery.getByRole("button", { name: "Photo suivante", exact: true })).toBeDisabled();
+  expect(new Set(imageRequests.map(url => url.searchParams.get("collection")))).toEqual(new Set(["collectedItems"]));
+  expect(new Set(imageRequests.map(url => url.pathname))).toEqual(new Set(revisions.slice(0, 2).map(event => `/api/photos/${event.id}`)));
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+});
+
 test("an object without a room label can be returned and identified later without losing its history", async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -202,11 +318,18 @@ test("offline custody and return survive reload and a lost receipt without dupli
   await add.getByRole("button", { name: "Appareil > 100 W", exact: true }).click();
   await add.getByRole("textbox", { name: /^Objet\b/ }).fill("Appareil test hors connexion");
   await add.getByLabel(/^Récupéré par/).fill("Agent collecte hors ligne");
+  await add.locator('input[type="file"][multiple]').setInputFiles(await itemPhoto(page, 12));
+  await expect(add.getByRole("button", { name: "Retirer la photo 1", exact: true })).toBeVisible();
   await context.setOffline(true);
   await add.getByRole("button", { name: "Enregistrer l’objet", exact: true }).click();
   await expect(add).toHaveCount(0);
   const card = page.getByRole("article", { name: "Chambre 202 · Appareil test hors connexion", exact: true });
   await expect(card.getByText("En attente d’envoi", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: /Voir (la|les) photo/ }).click();
+  const gallery = page.getByRole("dialog", { name: "Photos de l’objet", exact: true });
+  await expect(gallery.getByRole("img", { name: "Appareil test hors connexion · photo 1", exact: true })).toHaveJSProperty("naturalWidth", 12);
+  await page.keyboard.press("Escape");
+  await expect(gallery).toHaveCount(0);
   await card.getByRole("button", { name: "Restituer", exact: true }).click();
   const giveBack = page.getByRole("dialog", { name: "Restituer l’objet", exact: true });
   await giveBack.getByLabel(/^Restitué par/).fill("Agent restitution hors ligne");
@@ -252,6 +375,8 @@ test("offline custody and return survive reload and a lost receipt without dupli
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(card).toContainText(displayDate(today()));
   await expect(card).toContainText("Agent restitution hors ligne");
+  await card.getByRole("button", { name: /Voir (la|les) photo/ }).click();
+  await expect(gallery.getByRole("img", { name: "Appareil test hors connexion · photo 1", exact: true })).toHaveJSProperty("naturalWidth", 12);
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
@@ -268,6 +393,8 @@ test("a concurrent item return is refused with useful details and never replaces
   await page.goto("/objets-recuperes");
   await page.getByLabel("Rechercher un objet", { exact: true }).fill("303");
   const card = page.getByRole("article", { name: "Chambre 303 · Multiprise de conflit", exact: true });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("button", { name: /Voir les photos/ })).toHaveCount(0);
   await card.getByRole("button", { name: "Restituer", exact: true }).click();
   const giveBack = page.getByRole("dialog", { name: "Restituer l’objet", exact: true });
   await giveBack.getByLabel(/^Restitué par/).fill("Agent restitution en retard");

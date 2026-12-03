@@ -1,7 +1,8 @@
 export type PhotoProgress = { completed: number; total: number };
 
 /** A new URL avoids reusing images saved by the former public, immutable cache policy. */
-export function photoSource(id: string, index = 0, collection: "issues" | "roomInspections" | "inventory" = "issues") {
+export type PhotoCollection = "issues" | "roomInspections" | "inventory" | "collectedItems";
+export function photoSource(id: string, index = 0, collection: PhotoCollection = "issues") {
   return `/api/photos/${encodeURIComponent(id)}?index=${index}&collection=${collection}&v=2`;
 }
 

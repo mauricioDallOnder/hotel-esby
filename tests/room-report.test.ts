@@ -58,6 +58,21 @@ test("a corrupt room photo is labelled without preventing the other rooms from p
   assert.match(text, /CHAMBRE_SUIVANTE/);
 });
 
+test("the available-room PDF requests the photo of a legacy single-photo inspection", async t => {
+  const inspection = saved({ photoId: "legacy-photo" });
+  const legacy = Object.fromEntries(Object.entries(inspection).filter(([key]) => key !== "photoIds" && key !== "photosData")) as RoomInspection;
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (source: string) => {
+    requests.push(source);
+    return new Response(null, { status: 404 });
+  });
+  await buildFreeRoomsReport({ hotelName: "Test", history: [legacy] });
+  assert.equal(requests.length, 1);
+  const url = new URL(requests[0], "http://localhost");
+  assert.equal(url.pathname, "/api/photos/" + inspection.id);
+  assert.equal(url.searchParams.get("collection"), "roomInspections");
+});
+
 test("v2 pending payloads keep their original hash and cleaning answers", () => {
   const v2 = { type: "createRoomInspection", id: createId(), room: "114", date: today(), actor: "Marie", notes: "", condition: "bon", cleaning: "faite", checks: entry().checks.filter(c => !["door_closer", "radiator_clear", "room_clutter"].includes(c.key)), carpet: "ok", carpetNotes: "", microwave: "oui", photosData: [], occupied: true, schemaVersion: 2 };
   assert.deepEqual(parseEntry(v2), v2);

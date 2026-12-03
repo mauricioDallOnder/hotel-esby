@@ -11,7 +11,7 @@ export async function flushDeviceDrafts() {
   await draftWrites.flush();
 }
 
-export function useDeviceDraft<T>(key: string, initial: () => T, normalize: (value: T) => T = value => value, legacyKeys: string[] = []) {
+export function useDeviceDraft<T>(key: string, initial: () => T, normalize: (value: T) => T | Promise<T> = value => value, legacyKeys: string[] = []) {
   const [value, setValue] = useState<T | null>(null);
   const [error, setError] = useState("");
   const subscribe = useCallback((listener: () => void) => draftWrites.subscribe(key, listener), [key]);
@@ -37,8 +37,10 @@ export function useDeviceDraft<T>(key: string, initial: () => T, normalize: (val
       }
       return undefined;
     };
-    void read().then(draft => {
-      if (active) setValue(normalizeRef.current(draft || initialRef.current()));
+    void read().then(async draft => {
+      if (!active) return;
+      const restored = await normalizeRef.current(draft || initialRef.current());
+      if (active) setValue(restored);
     }).catch(e => { if (active) { setError(e.message); setValue(initialRef.current()); } });
     return () => { active = false; };
   }, [key]);

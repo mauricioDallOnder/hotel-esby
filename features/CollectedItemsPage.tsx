@@ -6,6 +6,7 @@ import Add from "@mui/icons-material/Add";
 import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
 import Search from "@mui/icons-material/Search";
 import { CollectedItemDialog, type CollectedItemAction } from "@/components/CollectedItemDialog";
+import { CollectedItemPhotosButton } from "@/components/CollectedItemPhotosButton";
 import { ConnectionBar, PageTitle } from "@/components/HotelUI";
 import { useEntries } from "@/context/EntriesContext";
 import { collectedItems, collectedItemRoomLabel, filterCollectedItems, type CollectedItemHistoryEvent, type CollectedItemRecord } from "@/lib/collectedItems";
@@ -47,6 +48,7 @@ function ItemCard({ record, pending, ready, onAction }: {
         <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Par <Box component="span" sx={{ fontWeight: 700 }}>{record.collectedBy}</Box></Typography>
       </Box>
       {record.reason && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><Box component="span" sx={{ fontWeight: 600 }}>Motif : </Box>{record.reason}</Typography>}
+      <CollectedItemPhotosButton photos={record.photos} itemName={record.itemName} />
       {record.returnedOn && <Box sx={{ p: 1.5, bgcolor: "action.hover", borderRadius: 1.5 }}>
         <Typography variant="body2" sx={{ fontWeight: 700 }}>Restitué le {displayDate(record.returnedOn)}</Typography>
         <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Par {record.returnedBy}</Typography>
@@ -72,6 +74,7 @@ function ItemCard({ record, pending, ready, onAction }: {
               <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Récupéré le {displayDate(event.collectedOn)} par {event.collectedBy}.</Typography>
               {event.returnedOn ? <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Restitué le {displayDate(event.returnedOn)} par {event.returnedBy}.</Typography> : <Typography variant="body2">En armoire</Typography>}
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{event.reason ? "Motif : " + event.reason : "Motif non renseigné."}</Typography>
+              <CollectedItemPhotosButton photos={event.photos} itemName={event.itemName} />
             </Box>;
           })}
         </Stack>
@@ -89,9 +92,10 @@ export default function CollectedItemsPage() {
   const [limit, setLimit] = useState(30);
   const [dialog, setDialog] = useState<{ action: CollectedItemAction; record?: CollectedItemRecord } | null>(null);
   const [saved, setSaved] = useState<{ message: string; returned: boolean } | null>(null);
-  const scoped = filterCollectedItems(records, search);
-  const counts = { all: scoped.length, stored: scoped.filter(record => !record.returnedOn).length, returned: scoped.filter(record => !!record.returnedOn).length };
-  const visible = scoped.filter(record => filter === "all" || (filter === "returned" ? !!record.returnedOn : !record.returnedOn));
+  const scoped = useMemo(() => filterCollectedItems(records, search), [records, search]);
+  const returnedCount = useMemo(() => scoped.reduce((sum, record) => sum + Number(!!record.returnedOn), 0), [scoped]);
+  const counts = { all: scoped.length, stored: scoped.length - returnedCount, returned: returnedCount };
+  const visible = useMemo(() => filter === "all" ? scoped : scoped.filter(record => !!record.returnedOn === (filter === "returned")), [scoped, filter]);
   const emptyTitle = search.trim() ? "Aucun objet trouvé" : !records.length ? "Aucun objet enregistré" : filter === "stored" ? "Aucun objet en armoire" : "Aucun objet restitué";
   const emptyDetail = search.trim() ? "Essayez un numéro de chambre, un nom ou un autre mot." : !records.length ?
     "Ajoutez un objet dès qu’il est rangé dans l’armoire." : filter === "stored" ?

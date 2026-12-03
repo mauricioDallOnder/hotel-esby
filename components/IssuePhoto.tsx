@@ -31,13 +31,25 @@ function PhotoFrame({ issueId, collection, source, index, alt, width, lazy, phot
 }) {
   const [ready, setReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [selected, setSelected] = useState(index);
+  const altAt = (selected: number) => selected === index ? alt : /\bphoto\s+\d+/i.test(alt)
+    ? alt.replace(/(\bphoto\s+)\d+/i, (_, prefix: string) => `${prefix}${selected + 1}`) : `${alt} · photo ${selected + 1}`;
+  return <Box sx={{ minWidth: 0, width, flexShrink: 0 }}>
+    <PhotoImage source={source} index={index} alt={alt} lazy={lazy} onReady={setReady} />
+    <Button size="small" disabled={!ready} onClick={() => setExpanded(true)} aria-label={`Agrandir : ${alt}`} sx={{ minHeight: 44 }}>Agrandir la photo {index + 1}</Button>
+    {expanded && <PhotoGalleryDialog count={Math.max(index + 1, photoCount)} initialIndex={index}
+      sourceAt={selected => photoSource(issueId, selected, collection)} altAt={altAt} onClose={() => setExpanded(false)} />}
+  </Box>;
+}
+
+export function PhotoGalleryDialog({ count, initialIndex = 0, sourceAt, altAt, title, onClose }: {
+  count: number; initialIndex?: number; sourceAt: (index: number) => string; altAt: (index: number) => string;
+  title?: string; onClose: () => void;
+}) {
+  const [selected, setSelected] = useState(initialIndex);
   const navigation = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const count = Math.max(index + 1, photoCount), gallery = photoCount > 1;
-  const expandedSource = photoSource(issueId, selected, collection);
-  const expandedAlt = selected === index ? alt : /\bphoto\s+\d+/i.test(alt)
-    ? alt.replace(/(\bphoto\s+)\d+/i, (_, prefix: string) => `${prefix}${selected + 1}`) : `${alt} · photo ${selected + 1}`;
+  const expandedSource = sourceAt(selected), expandedAlt = altAt(selected);
+  const gallery = count > 1;
   const move = (direction: number) => {
     // A boundary disables the clicked button; changing photos can also remove a
     // focused retry button. Keep keyboard events in this stable dialog control.
@@ -45,19 +57,16 @@ function PhotoFrame({ issueId, collection, source, index, alt, width, lazy, phot
     setSelected(current => Math.max(0, Math.min(count - 1, current + direction)));
   };
 
-  return <Box sx={{ minWidth: 0, width, flexShrink: 0 }}>
-    <PhotoImage source={source} index={index} alt={alt} lazy={lazy} onReady={setReady} />
-    <Button size="small" disabled={!ready} onClick={() => { setSelected(index); setExpanded(true); }} aria-label={`Agrandir : ${alt}`} sx={{ minHeight: 44 }}>Agrandir la photo {index + 1}</Button>
-    <Dialog open={expanded} onClose={() => setExpanded(false)} fullWidth maxWidth="xl" aria-labelledby={titleId}
+  return <Dialog open onClose={onClose} fullWidth maxWidth="xl" aria-labelledby={titleId}
       onKeyDown={event => {
         if (!gallery || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
         move(event.key === "ArrowLeft" ? -1 : 1);
       }}>
-      <DialogTitle id={titleId}>{expandedAlt}</DialogTitle>
+      <DialogTitle id={titleId}>{title || expandedAlt}</DialogTitle>
       <DialogContent dividers sx={{ p: 1, textAlign: "center" }}>
-        <PhotoImage key={expandedSource} source={expandedSource} index={selected} alt={expandedAlt} lazy={false} expanded />
+        <PhotoImage key={selected} source={expandedSource} index={selected} alt={expandedAlt} lazy={false} expanded />
       </DialogContent>
       <DialogActions sx={{ flexWrap: "wrap", gap: 1, p: 2 }}>
         {gallery && <Stack ref={navigation} role="group" aria-label="Navigation des photos" tabIndex={-1} direction="row" sx={{ alignItems: "center", justifyContent: "space-between", width: "100%", gap: 1 }}>
@@ -65,11 +74,10 @@ function PhotoFrame({ issueId, collection, source, index, alt, width, lazy, phot
           <Typography variant="body2" role="status" aria-live="polite">Photo {selected + 1} sur {count}</Typography>
           <Button onClick={() => move(1)} disabled={selected === count - 1} aria-label="Photo suivante" sx={{ minHeight: 44 }}>Suivante</Button>
         </Stack>}
-        <Button component="a" href={expandedSource} target="_blank" rel="noopener noreferrer" sx={{ minHeight: 44 }}>Ouvrir en taille originale</Button>
-        <Button onClick={() => setExpanded(false)} sx={{ minHeight: 44 }}>Fermer</Button>
+        {!expandedSource.startsWith("data:") && <Button component="a" href={expandedSource} target="_blank" rel="noopener noreferrer" sx={{ minHeight: 44 }}>Ouvrir en taille originale</Button>}
+        <Button onClick={onClose} sx={{ minHeight: 44 }}>Fermer</Button>
       </DialogActions>
-    </Dialog>
-  </Box>;
+    </Dialog>;
 }
 
 function PhotoImage({ source, index, alt, lazy, expanded = false, onReady }: {
@@ -120,7 +128,7 @@ function PhotoImage({ source, index, alt, lazy, expanded = false, onReady }: {
           key={attempt}
           component="img"
           className="photo-preview"
-          src={`${source}${attempt ? `&retry=${attempt}` : ""}`}
+          src={attempt && !source.startsWith("data:") ? `${source}&retry=${attempt}` : source}
           alt={alt}
           loading={lazy ? "lazy" : "eager"}
           decoding="async"
