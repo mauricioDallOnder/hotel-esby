@@ -400,6 +400,36 @@ export function roomIssue(record: RoomInspection): Issue | undefined {
   };
 }
 
+// Labels written by the checklist before it persisted issueAssociations.
+// In particular, "damage" was renamed after those receipts were introduced.
+const legacyFindingLabels: Readonly<Record<string, string>> = {
+  taps: "Robinets fonctionnels : Problème", switches: "Interrupteurs fonctionnels : Problème",
+  leaks: "Aucune fuite d’eau : Problème", lights: "Éclairage fonctionnel : Problème",
+  smoke: "Détecteur de fumée fonctionnel : Problème", damage: "Rien de cassé : Problème",
+  window: "Fenêtre fonctionnelle : Problème", radiator_clear: "Chauffage / radiateur : Caché",
+};
+
+/** Rebuild the version-one issue using the labels and subset accepted at creation. */
+export function originalRoomIssue(record: RoomInspection): Issue | undefined {
+  const candidate = roomIssue(record), keys = record.newIssueFindingKeys;
+  if (!candidate?.roomFindings || !keys?.length) return;
+  const findings = candidate.roomFindings.filter(item => keys.includes(item.key));
+  if (findings.length !== keys.length) return;
+  const original: NonNullable<Issue["roomFindings"]> = [];
+  for (const finding of findings) {
+    const saved = record.issueAssociations?.find(item => item.source === "created" && item.key === finding.key);
+    if (saved?.label) { original.push({ ...finding, label: saved.label }); continue; }
+    // Older checklists did not persist preset labels. A post-rename or
+    // classified finding without its original wording cannot be reconstructed.
+    const label = legacyFindingLabels[finding.key];
+    const ambiguousDamageLabel = finding.key === "damage" && Date.parse(record.updatedAt) >= Date.parse("2026-11-20T00:00:00+01:00");
+    if (record.issueAssociations || !label || finding.problemType || ambiguousDamageLabel) return;
+    original.push({ key: finding.key, label });
+  }
+  const notes = record.notes && !original.some(finding => finding.label === record.notes) ? [record.notes] : [];
+  return { ...candidate, roomFindings: original, description: [...original.map(finding => finding.label), ...notes].join("\n").slice(0, 4000) };
+}
+
 export function latestRoomRecords(history: (RoomEntry | RoomInspection)[]) {
   const latest = new Map<string, RoomEntry | RoomInspection>();
   [...history].sort((a, b) => b.date.localeCompare(a.date) || roomRecordTime(b).localeCompare(roomRecordTime(a))).forEach(record => {

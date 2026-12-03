@@ -1,4 +1,4 @@
-import type { State } from "./domain";
+import type { Issue, State } from "./domain";
 import { visibleWorkEvents } from "./work";
 
 function mergeRecords<R extends { id: string; version?: number }>(old: R[] = [], fresh: R[] = []): R[] {
@@ -37,4 +37,23 @@ export function mergeHotel<T extends State & { mode: string }>(current: T, incom
     roomInspections: mergeRecords(current.roomInspections, incoming.roomInspections),
   };
   return Object.keys(merged).every(key => merged[key as keyof T] === current[key as keyof T]) ? current : merged;
+}
+
+/** Reconcile a verified absence by UUID. A receipt or removal after this read
+ * started takes precedence over the earlier snapshot. */
+export function mergeHotelRead<T extends State & { mode: string }>(
+  current: T, incoming: T, issuesAtStart: Issue[], verifiedId?: string, writtenId?: string,
+): T {
+  if (current.mode !== incoming.mode) return incoming;
+  if (issuesAtStart !== current.issues) {
+    const present = new Set(current.issues.map(issue => issue.id));
+    const removed = new Set(issuesAtStart.filter(issue => !present.has(issue.id)).map(issue => issue.id));
+    if (removed.size) incoming = { ...incoming, issues: incoming.issues.filter(issue => issue.id === writtenId || !removed.has(issue.id)) };
+  }
+  if (verifiedId && !incoming.issues.some(issue => issue.id === verifiedId)) {
+    const previous = issuesAtStart.find(issue => issue.id === verifiedId);
+    if (previous && current.issues.includes(previous))
+      current = { ...current, issues: current.issues.filter(issue => issue.id !== verifiedId) };
+  }
+  return mergeHotel(current, incoming);
 }

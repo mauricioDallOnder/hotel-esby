@@ -253,7 +253,7 @@ export type Change =
 export class DomainError extends Error {
   code: number;
 
-  constructor(message: string, code = 400) {
+  constructor(message: string, code = 400, readonly reason?: "issue_not_found") {
     super(message);
     this.code = code;
   }
@@ -431,7 +431,7 @@ export function applyCommand(
     if (!current) {
       throw new DomainError(
         "Anomalie introuvable.",
-        404
+        404, "issue_not_found"
       );
     }
 

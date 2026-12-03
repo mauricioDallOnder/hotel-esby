@@ -71,10 +71,10 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
   const [filters, setFilters] = useState<IssueFilters>(initialFilters);
   const [advanced, setAdvanced] = useState(false);
   const [limit, setLimit] = useState(24);
-  const [dialog, setDialog] = useState<Issue | "new" | null>(null);
+  const [dialog, setDialog] = useState<{ issue?: Issue; draft?: ActiveIssueDraft } | null>(null);
   const [message, setMessage] = useState("");
   const [activeDraft, setActiveDraft] = useState<ActiveIssueDraft | null>(null);
-  const [restoredDraftKey, setRestoredDraftKey] = useState<string | undefined>();
+  const [unlistedDrafts, setUnlistedDrafts] = useState<(ActiveIssueDraft & { label: string })[]>([]);
   useEffect(() => {
     let active = true;
     const read = async () => {
@@ -82,25 +82,38 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
         const pointer = await deviceStore<ActiveIssueDraft | undefined>("get", "active-issue-draft");
         const draft = pointer && await deviceStore<IssueDraft | undefined>("get", pointer.key);
         if (active) setActiveDraft(pointer && draft ? pointer : null);
+        if (role === "direction" && active) {
+          // A newer draft can take over the active pointer. Find orphaned interventions by key
+          // while avoiding reads of the photos from every saved issue form.
+          const prefix = "draft:issue:";
+          const keys = await deviceStore<string[]>("keys", prefix);
+          const currentIds = new Set(issues.map(issue => issue.id));
+          const missing = keys.filter(key => key !== pointer?.key && !key.startsWith(prefix + "new") && !currentIds.has(key.slice(prefix.length)));
+          const drafts = await Promise.all(missing.map(async key => {
+            const value = await deviceStore<IssueDraft | undefined>("get", key);
+            return value?.expectedVersion && key === prefix + value.id
+              ? [{ key, issueId: value.id, label: value.fields.location + " · " + value.fields.title }] : [];
+          }));
+          if (active) setUnlistedDrafts(drafts.flat());
+        }
       } catch { /* Opening the form still reports any local storage problem. */ }
     };
     void read();
     window.addEventListener("issue-draft-change", read);
     return () => { active = false; window.removeEventListener("issue-draft-change", read); };
-  }, [dialog]);
-  function openDialog(value: Issue | "new") { setRestoredDraftKey(undefined); setDialog(value); }
-  function resumeDraft() {
-    if (!activeDraft) return;
-    const record = activeDraft.issueId ? issues.find(issue => issue.id === activeDraft.issueId) : undefined;
-    if (activeDraft.issueId && !record) { setMessage("La fiche de ce brouillon n’est pas chargée. Actualisez les données pour reprendre son suivi."); return; }
-    setRestoredDraftKey(activeDraft.key); setDialog(record || "new");
+  }, [dialog, issues, role]);
+  function openDialog(value: Issue | "new") { setDialog(value === "new" ? {} : { issue: value }); }
+  function resumeDraft(draft: ActiveIssueDraft) {
+    const record = draft.issueId ? issues.find(issue => issue.id === draft.issueId) : undefined;
+    setDialog({ issue: record, draft });
   }
   function change(patch: Partial<IssueFilters>) { setFilters(current => ({ ...current, ...patch })); setLimit(24); }
   function reset() { setFilters(initialFilters); setLimit(24); }
   const cafards = filters.kind === "cafards";
   const { filtered, shortcuts } = useMemo(() => cafards ? { filtered: [], shortcuts: [] } : issueView(issues, filters), [cafards, issues, filters]);
   const showDraft = activeDraft && (!activeDraft.issueId || role === "direction") &&
-    (!roomCondition || filtered.some(issue => issue.id === activeDraft.issueId));
+    (!roomCondition || filtered.some(issue => issue.id === activeDraft.issueId) ||
+      (activeDraft.issueId && !issues.some(issue => issue.id === activeDraft.issueId)));
   const statusChoices = { pending: "Non résolues", ouvert: statuses.ouvert, en_cours: statuses.en_cours, resolu: statuses.resolu, all: "Toutes" };
   const extraCount = Number(filters.category !== "all") + Number(filters.unassigned);
   const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to);
@@ -114,8 +127,12 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
     <Stack spacing={2.5}>
       {message && <Alert severity="success" onClose={() => setMessage("")}>{message}</Alert>}
       {showDraft && <Alert severity="info">Un brouillon de signalement est conservé sur cet appareil, avec son texte et ses photos.
-        <Button color="inherit" onClick={resumeDraft}>Reprendre le brouillon</Button>
+        <Button color="inherit" onClick={() => resumeDraft(activeDraft)}>Reprendre le brouillon</Button>
       </Alert>}
+      {role === "direction" && unlistedDrafts.map(draft => <Alert key={draft.key} severity="info">
+        Intervention conservée sur cet appareil · {draft.label}
+        <Button color="inherit" onClick={() => resumeDraft(draft)}>Reprendre le brouillon</Button>
+      </Alert>)}
       {!roomCondition && <Stack direction="row" useFlexGap role="group" aria-label="Filtrer par type de problème" sx={{ flexWrap: "wrap", gap: 1 }}>
         {(["technical", "cafards"] as const).map(kind =>
           <Chip key={kind} label={issueKindLabels[kind]} onClick={() => change({ kind })}
@@ -167,6 +184,8 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
       {filtered.length > limit && <Button variant="outlined" onClick={() => setLimit(n => n + 24)}>Afficher plus · {filtered.length - limit} restante(s)</Button>}
       </>}
     </Stack>
-    {dialog && <IssueDialog key={(dialog === "new" ? "new" : dialog.id) + (restoredDraftKey || "")} draftKey={restoredDraftKey} issue={dialog === "new" ? undefined : dialog} onOpenExisting={openDialog} onClose={() => setDialog(null)} onSaved={saved => setMessage(dialog === "new" ? "Anomalie enregistrée." : `Suivi enregistré · ${statuses[saved.status]}.${saved.status === "resolu" && filters.status === "pending" ? " Retrouvez-la avec le filtre Résolu." : ""}`)} />}
+    {dialog && <IssueDialog key={dialog.draft?.key || dialog.issue?.id || "new"} draftKey={dialog.draft?.key} draftIssueId={dialog.draft?.issueId}
+      issue={dialog.issue} onOpenExisting={openDialog} onClose={() => setDialog(null)} onSaved={saved => setMessage(dialog.issue || dialog.draft?.issueId
+        ? `Suivi enregistré · ${statuses[saved.status]}.${saved.status === "resolu" && filters.status === "pending" ? " Retrouvez-la avec le filtre Résolu." : ""}` : "Anomalie enregistrée.")} />}
   </>;
 }

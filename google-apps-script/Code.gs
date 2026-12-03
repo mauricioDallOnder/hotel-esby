@@ -132,7 +132,9 @@ function doPost(e) {
       }
       return json_({ ok: true, data: { deleted: true, id: input.id } });
     }
-    if (!['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCollectedItemPhotos', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
+    const recoveringIssue = input.action === 'recoverRoomIssueV1';
+    const issueCommit = input.action === 'commitIssueV4' || recoveringIssue;
+    if (!recoveringIssue && !['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCollectedItemPhotos', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     const isLaundry = ['commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action);
@@ -144,9 +146,9 @@ function doPost(e) {
     const isItemPhotos = input.action === 'commitCollectedItemPhotos';
     const isWork = isItemPhotos || ['commitWorkEvent', 'commitWorkEventV2'].includes(input.action);
     const isEntry = input.action === 'commitEntry' || isRoom || isWork || isCafard || isLaundry;
-    if (['commitIssueV2', 'commitIssueV3', 'commitIssueV4'].includes(input.action) && input.collection !== 'issues') throw requestError_('Collection invalide.');
-    if (input.collection === 'issues' && input.record && input.record.problemType !== undefined && !['commitIssueV3', 'commitIssueV4'].includes(input.action)) throw requestError_('Utilisez commitIssueV4.');
-    if (input.collection === 'issues' && input.record && (input.operation || input.record.distinctFromIssueIds !== undefined || input.record.roomFindingsActive !== undefined || (input.record.roomFindings || []).some(item => item.status !== undefined)) && input.action !== 'commitIssueV4') throw requestError_('Utilisez commitIssueV4.');
+    if ((issueCommit || ['commitIssueV2', 'commitIssueV3'].includes(input.action)) && input.collection !== 'issues') throw requestError_('Collection invalide.');
+    if (input.collection === 'issues' && input.record && input.record.problemType !== undefined && !issueCommit && input.action !== 'commitIssueV3') throw requestError_('Utilisez commitIssueV4.');
+    if (input.collection === 'issues' && input.record && (input.operation || input.record.distinctFromIssueIds !== undefined || input.record.roomFindingsActive !== undefined || (input.record.roomFindings || []).some(item => item.status !== undefined)) && !issueCommit) throw requestError_('Utilisez commitIssueV4.');
     if (input.operation && (!input.record || !/^[\da-f-]{36}$/i.test(input.operation.id || '') || !/^[a-f0-9]{64}$/.test(input.operation.hash || '') || !Array.isArray(input.record.history) || !input.record.history.some(event => event.commandId === input.operation.id && event.commandHash === input.operation.hash))) throw requestError_('Confirmation de commande invalide.');
     if (input.collection === 'roomInspections' && input.record && !atomicRoom) {
       if (input.record.schemaVersion >= 7 || (input.record.issueLinks || []).some(link => link.outcome)) throw requestError_('Utilisez commitRoomInspectionV5.');
@@ -176,7 +178,11 @@ function doPost(e) {
     if (!record || !/^[\da-f-]{36}$/i.test(record.id) || !Number.isInteger(input.expectedVersion) || record.version !== input.expectedVersion + 1) throw requestError_('Enregistrement invalide.');
     const records = records_(input.collection);
     const current = records.find(item => item.id === record.id);
-    if (input.action === 'commitIssueV4' && input.operation && current) {
+    if (recoveringIssue && (!input.operation || input.expectedVersion !== 1 || record.status !== 'resolu' ||
+        !input.recoveryInspection || input.recoveryInspection.id !== record.id || record.history.length !== 2 ||
+        record.history[1].commandId !== input.operation.id || input.photoData || (input.photosData || []).length))
+      throw requestError_('Résolution depuis le contrôle invalide.');
+    if (issueCommit && input.operation && current) {
       const accepted = (current.history || []).find(event => event.commandId === input.operation.id);
       if (accepted) {
         if (accepted.commandHash !== input.operation.hash) return json_({ ok: false, code: 409, error: 'Cette demande existe avec un contenu différent. Actualisez la fiche.' });
@@ -208,7 +214,14 @@ function doPost(e) {
       }
       return json_({ ok: true, data: { collection: input.collection, record: current, issue: syncRoomIssue_(input, current) } });
     }
-    if ((current ? current.version : 0) !== input.expectedVersion) return json_({ ok: false, code: 409, error: 'Modifié par un autre utilisateur. Actualisez avant de réessayer.' });
+    let recoverySource;
+    if (recoveringIssue && !current) {
+      recoverySource = RoomIssueMatching.originalIssueInspection(records_('roomInspections'), record.id);
+      if (!recoverySource || JSON.stringify(recoverySource) !== JSON.stringify(input.recoveryInspection))
+        return json_({ ok: false, code: 404, reason: 'issue_not_found', error: 'Anomalie introuvable.' });
+    }
+    if ((recoveringIssue && current) || (current ? current.version : recoverySource ? 1 : 0) !== input.expectedVersion)
+      return json_({ ok: false, code: 409, error: 'Modifié par un autre utilisateur. Actualisez avant de réessayer.' });
     if (input.collection === 'inspections' && current && current.completed) throw requestError_('Ronde déjà terminée.');
     if (input.collection === 'issues') {
       const distinctionError = RoomIssueMatching.validateIssueDistinction(record, records, current);
@@ -241,7 +254,7 @@ function doPost(e) {
     // The trusted Next.js server validates the full business schema before commit.
     // The token must only be shared with that server.
     if (input.collection === 'issues' || input.collection === 'roomInspections' || isItemPhotos) {
-      record.photoIds = current ? photoIds_(current) : [];
+      record.photoIds = current ? photoIds_(current) : recoverySource ? photoIds_(recoverySource) : [];
       const photos = (input.photoData ? [input.photoData] : []).concat(input.photosData || []);
       if (photos.length > 3 || photos.some(photo => typeof photo !== 'string' || photo.length > (isItemPhotos ? 500000 : 2800000) || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))) throw requestError_('Maximum 3 photos JPEG valides.');
       if (photos.length) {
@@ -266,7 +279,7 @@ function doPost(e) {
     }
     writeRecord_(input.collection, record, isEntry, current);
     const issue = syncRoomIssue_(input, record);
-    return json_({ ok: true, data: isEntry ? { collection: input.collection, record: record, issue: issue } : input.action === 'commitIssueV4' ? { collection: 'issues', record: record } : { id: record.id, version: record.version } });
+    return json_({ ok: true, data: isEntry ? { collection: input.collection, record: record, issue: issue } : issueCommit ? { collection: 'issues', record: record } : { id: record.id, version: record.version } });
   } catch (error) { return json_({ ok: false, code: error.code === 400 ? 400 : 503, error: String(error.message || error) }); }
   finally { if (lock && lock.hasLock()) lock.releaseLock(); }
 }
@@ -817,6 +830,7 @@ exports.cafardTechnicalReportMessage = cafardTechnicalReportMessage;
 exports.shouldCheckIssueDuplicate = shouldCheckIssueDuplicate;
 exports.planRoomIssue = planRoomIssue;
 exports.validateRoomIssuePlan = validateRoomIssuePlan;
+exports.originalIssueInspection = originalIssueInspection;
 exports.prepareRoomIssue = prepareRoomIssue;
 exports.prepareRoomInspection = prepareRoomInspection;
 const problemPresets_1 = require("./problemPresets");
@@ -1337,6 +1351,37 @@ function targetFinding(issue, link) {
 }
 function validateRoomIssuePlan(candidate, record, issues) {
     return planRoomIssue(candidate, record, issues).conflicts[0];
+}
+// A checklist can prove the initial issue only if it recorded its creation.
+function originalIssueInspection(inspections, id) {
+    var _a, _b, _c;
+    const matches = inspections.filter(record => record.id === id);
+    if (matches.length !== 1)
+        return;
+    const record = matches[0], keys = record.newIssueFindingKeys;
+    if (record.version !== 1 || record.issueSyncVersion !== 2 || record.createdIssue !== true ||
+        !/^[a-f0-9]{64}$/.test(record.submissionHash) || !Array.isArray(keys) || !keys.length ||
+        record.type !== "createRoomInspection" || !/^\d{3}$/.test(record.room) ||
+        !((_a = record.actor) === null || _a === void 0 ? void 0 : _a.trim()) || !/^\d{4}-\d{2}-\d{2}$/.test(record.date) || !Number.isFinite(Date.parse(record.updatedAt)) ||
+        typeof record.notes !== "string" || !Array.isArray(record.checks) || record.checks.some(check => !(check === null || check === void 0 ? void 0 : check.key)) ||
+        new Set(record.checks.map(check => check.key)).size !== record.checks.length ||
+        keys.some(key => typeof key !== "string" || !key) || new Set(keys).size !== keys.length)
+        return;
+    if (((_b = record.relatedIssueIds) === null || _b === void 0 ? void 0 : _b.includes(id)) || ((_c = record.issueLinks) === null || _c === void 0 ? void 0 : _c.some(link => link.issueId === id)))
+        return;
+    if (record.issueAssociations) {
+        const created = record.issueAssociations.filter(item => item.source === "created");
+        if (created.length !== keys.length || keys.some(key => !created.some(item => item.key === key && item.issueId === id && item.findingKey === key && item.outcome === "present" && item.status === "ouvert")))
+            return;
+    }
+    // Another checklist may have changed the issue or witnessed a newer version.
+    if (inspections.some(other => {
+        var _a, _b;
+        return other.id !== id && (((_a = other.issueLinks) === null || _a === void 0 ? void 0 : _a.some(link => { var _a; return link.issueId === id && (link.outcome || ((_a = link.expectedVersion) !== null && _a !== void 0 ? _a : 1) > 1); })) ||
+            ((_b = other.issueAssociations) === null || _b === void 0 ? void 0 : _b.some(item => item.issueId === id && item.status !== "ouvert")));
+    }))
+        return;
+    return record;
 }
 // Persist the decision before either write. Replays keep that decision even if
 // a linked issue was resolved after the inspection or a write was interrupted.

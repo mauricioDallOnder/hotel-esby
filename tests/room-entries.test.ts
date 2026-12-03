@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -8,9 +8,9 @@ import vm from "node:vm";
 import { mergeHotel } from "../lib/mergeHotel";
 import { wasInRoomOnDate, findDuplicateOpenIssue } from "../lib/roomIssueMatching";
 import { updatedIssueFindings } from "../lib/issueFindings";
-import { entrySchema, roomChecks, roomGroups, rooms, parseEntry, roomEntrySchema, roomIssue, normalizeRoomDraft, countRoomsOnDate, cleaningText, type RoomEntry, type FamilyEntry } from "../lib/rooms";
-import { createId, today } from "../lib/domain";
-import { deleteAbsence, executeEntry, executeInventory, listInventory, readPhoto, readState } from "../lib/storage";
+import { entrySchema, roomChecks, roomGroups, rooms, parseEntry, roomEntrySchema, roomIssue, normalizeRoomDraft, countRoomsOnDate, cleaningText, type RoomEntry, type RoomInspection, type FamilyEntry } from "../lib/rooms";
+import { createId, today, type Issue, type State } from "../lib/domain";
+import { deleteAbsence, execute, executeEntry, executeInventory, listInventory, readPhoto, readState } from "../lib/storage";
 
 const roomEntry = (): RoomEntry => ({ type: "createRoomInspection", id: createId(), room: "114", date: today(), actor: "Marie", bugs: "non", condition: "bon", occupied: true, cleaning: "faite", carpet: "ok", carpetNotes: "", microwave: "oui", microwaveCleaning: "propre", fridgeCleaning: "propre", notes: "", photosData: [], checks: roomChecks.map(c => ({ key: c.key, result: "ok" })) });
 const familyEntry = (): FamilyEntry => ({ type: "createFamilyEvent", id: createId(), room: "332", date: today(), actor: "Marie", family: "Famille test", notes: "", kind: "absence", returnDate: "" });
@@ -175,6 +175,118 @@ function googleWorkbook() {
 }
 
 for (const driver of ["local", "sheets"]) {
+  test(`recover a missing original room 325 issue from a v5 checklist (${driver})`, async t => {
+    const settings = ["STORAGE_DRIVER", "LOCAL_DATA_DIR", "GOOGLE_SCRIPT_URL", "GOOGLE_API_TOKEN"].map(key => [key, process.env[key]] as const);
+    t.after(() => settings.forEach(([key, value]) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; }));
+    process.env.STORAGE_DRIVER = driver;
+    const book = driver === "sheets" ? googleWorkbook() : undefined;
+    const directory = mkdtempSync(path.join(tmpdir(), "hotel-missing-issue-"));
+    let beforeRecovery: (() => void) | undefined;
+    let rejectOldAction = false;
+    if (book) {
+      process.env.GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/room-recovery-test/exec";
+      process.env.GOOGLE_API_TOKEN = "test-token";
+      t.mock.method(globalThis, "fetch", async (_url: unknown, options: RequestInit) => {
+        const request = JSON.parse(String(options.body));
+        if (request.action === "recoverRoomIssueV1") {
+          if (rejectOldAction) return Response.json({ ok: false, code: 400, error: "Action invalide." });
+          beforeRecovery?.();
+        }
+        return Response.json(book.call(request));
+      });
+    } else process.env.LOCAL_DATA_DIR = directory;
+
+    const entry: RoomEntry = { ...roomEntry(), room: "325", date: "2026-11-11", schemaVersion: 5,
+      notes: "Pied de chaise cassé", photosData: ["data:image/jpeg;base64,YQ=="] };
+    entry.checks = entry.checks.filter(check => check.key !== "room_clutter");
+    entry.checks.find(check => check.key === "damage")!.result = "probleme";
+    const { photosData, ...checklist } = entry;
+    const source: RoomInspection = { ...checklist, version: 1, updatedAt: "2026-11-11T09:00:00.000Z",
+      submissionHash: createHash("sha256").update(JSON.stringify({ ...checklist, photosData })).digest("hex"),
+      photoIds: ["photo-originale"], photoId: "photo-originale", issueSyncVersion: 2, createdIssue: true, newIssueFindingKeys: ["damage"] };
+    const original = { ...roomIssue(source)!, description: "Rien de cassé : Problème\nPied de chaise cassé",
+      roomFindings: [{ key: "damage", label: "Rien de cassé : Problème" }] };
+    const other: Issue = { ...original, id: createId(), title: "Encombrement", description: "Chambre encombrée",
+      roomFindings: [{ key: "room_clutter", label: "Chambre encombrée" }] };
+    function seed(roomInspections: RoomInspection[], issues = [other]) {
+      if (book) {
+        book.tables.get("Contrôles chambres")!.splice(1);
+        book.tables.get("Anomalies")!.splice(1);
+        for (const record of roomInspections) book.context.writeRecord_("roomInspections", record, true, null);
+        for (const record of issues) book.context.writeRecord_("issues", record, false, null);
+      } else {
+        writeFileSync(path.join(directory, "hotel.json"), JSON.stringify({ issues, inspections: [], roomInspections }));
+      }
+    }
+    const { title, location, category, priority, description, assignee } = original;
+    const command = { type: "updateIssue" as const, id: source.id, commandId: createId(), version: 1, actor: "Léa",
+      note: "Pied réparé", status: "resolu" as const, fields: { title, location, category, priority, description, assignee } };
+    const missing = { code: 404, reason: "issue_not_found" };
+    for (const inspections of [
+      [], [{ ...source, createdIssue: false }], [{ ...source, issueSyncVersion: undefined }], [{ ...source, submissionHash: "" }],
+      [{ ...source, newIssueFindingKeys: ["damage", "taps"] }], [{ ...source, issueAssociations: [] }], [source, source],
+      [{ ...source, updatedAt: "2026-11-21T09:00:00.000Z" }],
+      [source, { ...source, id: createId(), issueLinks: [{ key: "damage" as const, issueId: source.id, expectedVersion: 1, outcome: "present" as const }] }],
+    ]) {
+      seed(inspections);
+      await assert.rejects(execute(command), missing);
+      assert.deepEqual((await readState({ fresh: true })).issues, [other]);
+    }
+    const currentControl: RoomInspection = { ...source, updatedAt: "2026-11-29T09:00:00.000Z",
+      issueAssociations: [{ key: "damage", issueId: source.id, findingKey: "damage", label: "Libellé conservé dans le contrôle",
+        source: "created", status: "ouvert", outcome: "present" }] };
+    seed([currentControl]);
+    const currentDescription = "Libellé conservé dans le contrôle\nPied de chaise cassé";
+    const fromReceipt = await execute({ ...command, fields: { ...command.fields, description: currentDescription } });
+    const updated = fromReceipt.issues.find(issue => issue.id === source.id)!;
+    assert.equal(updated.roomFindings?.[0].label, currentControl.issueAssociations![0].label);
+    assert.notEqual(updated.roomFindingsActive, false);
+    seed([source]);
+    await assert.rejects(execute({ ...command, version: 2 }), missing);
+    await assert.rejects(execute({ ...command, id: createId() }), missing);
+    await assert.rejects(execute({ ...command, commandId: undefined }), missing);
+    await assert.rejects(execute({ ...command, status: "ouvert" }), missing);
+    if (book) {
+      rejectOldAction = true;
+      await assert.rejects(execute(command), { code: 503 });
+      rejectOldAction = false;
+      beforeRecovery = () => seed([{ ...source, notes: "Le contrôle a changé." }]);
+      await assert.rejects(execute(command), missing);
+      assert.deepEqual((await readState({ fresh: true })).issues, [other]);
+      seed([source]);
+      beforeRecovery = () => seed([source], [other, { ...original, title: "Fiche déjà rétablie" }]);
+      await assert.rejects(execute(command), { code: 409 });
+      assert.equal((await readState({ fresh: true })).issues.find(issue => issue.id === source.id)?.title, "Fiche déjà rétablie");
+      beforeRecovery = undefined;
+      seed([source]);
+    }
+    const conflict = { ...command, commandId: createId(), note: "Autre intervention" };
+    const attempts = await Promise.allSettled([execute(command), execute(conflict)]);
+    const winner = attempts.findIndex(result => result.status === "fulfilled");
+    assert.ok(winner >= 0);
+    const loser = attempts[1 - winner];
+    assert.ok(loser.status === "rejected" && loser.reason.code === 409);
+    const accepted = winner === 0 ? command : conflict;
+    const state: State = await execute(accepted); // Receipt replay after a lost response.
+    const repaired = state.issues.find(issue => issue.id === source.id)!;
+    assert.equal(state.issues.length, 2);
+    assert.deepEqual(state.issues.find(issue => issue.id === other.id), other);
+    assert.deepEqual(state.roomInspections, [source]);
+    assert.deepEqual(repaired.history[0], original.history[0]);
+    assert.equal(repaired.history.length, 2);
+    assert.equal(repaired.history[1].commandId, accepted.commandId);
+    assert.equal(repaired.history[1].note, accepted.note);
+    assert.equal(repaired.version, 2);
+    assert.equal(repaired.status, "resolu");
+    assert.deepEqual(repaired.roomFindings, [{ key: "damage", label: "Rien de cassé : Problème", status: "resolu" }]);
+    assert.equal(repaired.description, original.description);
+    assert.notEqual(repaired.roomFindingsActive, false);
+    assert.deepEqual(repaired.photoIds, source.photoIds);
+    assert.equal(repaired.photoId, source.photoId);
+    await assert.rejects(execute({ ...accepted, note: "Modifié" }), { code: 409 });
+    assert.deepEqual((await readState({ fresh: true })).issues, state.issues);
+  });
+
   test(`inventory (${driver}) keeps numbered items, private photos and guarded placement history`, async t => {
     const settings = ["STORAGE_DRIVER", "LOCAL_DATA_DIR", "GOOGLE_SCRIPT_URL", "GOOGLE_API_TOKEN"].map(key => [key, process.env[key]] as const);
     t.after(() => settings.forEach(([key, value]) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; }));

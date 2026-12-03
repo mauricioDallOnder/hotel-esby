@@ -24,7 +24,15 @@ export type IssueDraft = {
   distinctFromIssueIds: string[];
   distinctReason: string;
   attempt?: Command;
+  /** A live read confirmed that the target of this intervention is absent. */
+  missingIssue?: boolean;
 };
+
+export function isMissingIssueError(error: unknown) {
+  const failure = error as { status?: number; reason?: string; message?: string } | null;
+  return failure?.status === 404 && (failure.reason === "issue_not_found" ||
+    (failure.reason === undefined && failure.message === "Anomalie introuvable."));
+}
 
 export function issueDraftKey(issue?: Issue, defaults?: IssueDefaults) {
   return issue ? "draft:issue:" + issue.id : "draft:issue:new" +

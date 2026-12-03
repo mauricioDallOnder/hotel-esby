@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { applyCommand, createId, type Issue, type IssueFields } from "../lib/domain";
 import { findDuplicateOpenIssue, linkableRoomIssueFindings, matchesRoomFinding, planRoomIssue, prepareRoomInspection, validateIssueDistinction } from "../lib/roomIssueMatching";
 import { issueFindingProgress, issueFindingStates } from "../lib/issueFindings";
-import { freshIssueDraft, issueDraftCommand, issueDraftIsStale } from "../lib/issueDraft";
+import { freshIssueDraft, isMissingIssueError, issueDraftCommand, issueDraftIsStale } from "../lib/issueDraft";
 import { roomChecks, roomIssue, type RoomInspection } from "../lib/rooms";
 
 const now = "2026-11-12T12:00:00.000Z", date = "2026-11-12";
@@ -211,6 +211,15 @@ test("a minibar never creates an automatic issue and can follow an explicitly li
   assert.equal(next.updatedIssues[0].status, "resolu");
   assert.equal(record.issueAssociations?.[0].status, "ouvert");
   assert.equal(repaired.issueAssociations?.[0].status, "resolu");
+});
+
+test("only a definitive missing-issue response can release an intervention from exact retry", () => {
+  assert.equal(isMissingIssueError({ status: 404, reason: "issue_not_found" }), true);
+  assert.equal(isMissingIssueError({ status: 404, message: "Anomalie introuvable." }), true);
+  for (const error of [null, new Error("Anomalie introuvable."), { status: 503, reason: "issue_not_found" },
+    { status: 404, message: "Not Found" }, { status: 404, reason: "other", message: "Anomalie introuvable." }]) {
+    assert.equal(isMissingIssueError(error), false);
+  }
 });
 
 test("drafts retain the original version, identifiers, notes, photos and exact uncertain request", () => {

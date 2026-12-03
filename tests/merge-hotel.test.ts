@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Issue, type State } from "../lib/domain";
-import { mergeHotel } from "../lib/mergeHotel";
+import { mergeHotel, mergeHotelRead } from "../lib/mergeHotel";
 
 const issue = (patch: Partial<Issue> = {}): Issue => ({
   id: "11111111-1111-4111-8111-111111111111", version: 1,
@@ -48,4 +48,25 @@ test("an unchanged background refresh reuses the state and collections", () => {
 test("changing storage source replaces rather than combines datasets", () => {
   const incoming = { ...state(), mode: "local" };
   assert.equal(mergeHotel(state([issue()]), incoming), incoming);
+});
+
+test("a verified absence removes only the requested UUID even for identically titled issues", () => {
+  const missing = issue(), other = issue({ id: "22222222-2222-4222-8222-222222222222" });
+  const current = state([missing, other]);
+  const verified = mergeHotelRead(current, state(), current.issues, missing.id);
+  assert.deepEqual(verified.issues, [other]);
+  assert.equal(verified.issues[0], other);
+});
+
+test("a verified absence cannot undo a receipt that arrived during the read", () => {
+  const original = issue(), saved = issue({ version: 2, status: "resolu" });
+  const current = state([saved]);
+  assert.equal(mergeHotelRead(current, state(), [original], saved.id), current);
+});
+
+test("an earlier full read cannot bring back a removed UUID but a confirmed save may restore it", () => {
+  const original = issue(), saved = issue({ version: 2, status: "resolu" });
+  const current = state();
+  assert.equal(mergeHotelRead(current, state([original]), [original]), current);
+  assert.equal(mergeHotelRead(current, state([saved]), [original], undefined, saved.id).issues[0], saved);
 });

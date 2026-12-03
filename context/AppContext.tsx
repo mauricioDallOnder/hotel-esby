@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -20,8 +21,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import type { Command, State } from "@/lib/domain";
-import { mergeHotel } from "@/lib/mergeHotel";
+import type { Command, Issue, State } from "@/lib/domain";
+import { mergeHotel, mergeHotelRead } from "@/lib/mergeHotel";
 import { deviceStore } from "@/lib/deviceStore";
 import { EntriesProvider } from "./EntriesContext";
 import { LaundryNotificationsProvider } from "./LaundryNotificationsContext";
@@ -43,6 +44,7 @@ type Context = Data & {
   request: (url: string, options?: RequestInit) => Promise<unknown>;
   refresh: (fresh?: boolean) => Promise<void>;
   readRecoveryState: () => Promise<State>;
+  verifyIssue: (id: string) => Promise<Issue | undefined>;
   importOccupancy: (batch: OccupancyImport) => Promise<void>;
   mutate: (command: Command) => Promise<Data>;
   logout: () => Promise<void>;
@@ -80,6 +82,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loginRole, setLoginRole] = useState<Role>("employe");
   const inFlight = useRef(false);
   const saving = useRef(false);
+  const visibleIssues = useRef(data.issues);
+  useLayoutEffect(() => { visibleIssues.current = data.issues; }, [data.issues]);
 
   const request = useCallback(async (url: string, options?: RequestInit) => {
     let response: Response;
@@ -96,7 +100,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       throw new Error("Le serveur n’a pas pu répondre. Réessayez dans quelques instants.");
     }
-    if (!response.ok) throw Object.assign(new Error(result.error || "Erreur de connexion."), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(result.error || "Erreur de connexion."), { status: response.status, reason: result.reason });
     return result;
   }, []);
 
@@ -123,8 +127,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch { /* A cache failure must not prevent a live read. */ }
       }
       
+      const before = visibleIssues.current;
       const result: Data = await request(fresh ? "/api/hotel?fresh=1" : "/api/hotel");
-      setData(current => mergeHotel(current, result));
+      setData(current => mergeHotelRead(current, result, before));
       setLoaded(true);
       hasLoaded.current = true;
       setCachedAt("");
@@ -213,12 +218,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBusy(true);
     setSaveError("");
     try {
+      const before = visibleIssues.current;
       const result: Data = await request("/api/hotel", {
         method: command.type === "updateIssue" ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(command),
       });
-      setData(current => mergeHotel(current, result));
+      setData(current => mergeHotelRead(current, result, before, undefined, command.type === "saveInspection" ? undefined : command.id));
       return result;
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : "Enregistrement non confirmé.");
@@ -251,18 +257,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Recovery needs a successful live read, never the last cached snapshot or a
   // refresh that swallowed its error. Merge it for the machine cards as well.
-  const readRecoveryState = useCallback(async (): Promise<State> => {
+  const readRecoveryState = useCallback(async (verifiedId?: string): Promise<State> => {
+    const before = visibleIssues.current;
     const result: Data = await request("/api/hotel?fresh=1");
-    if (!Array.isArray(result.issues) || !Array.isArray(result.inspections) ||
+    if (!result || (result.mode !== "sheets" && result.mode !== "local") ||
+      !Array.isArray(result.issues) || !Array.isArray(result.inspections) ||
       result.workEvents !== undefined && !Array.isArray(result.workEvents) ||
       result.roomInspections !== undefined && !Array.isArray(result.roomInspections) ||
       result.familyEvents !== undefined && !Array.isArray(result.familyEvents))
       throw new Error("L’état actuel n’a pas pu être vérifié. La demande est conservée.");
-    setData(current => mergeHotel(current, result));
+    setData(current => mergeHotelRead(current, result, before, verifiedId));
     setCachedAt("");
     setError("");
     return result;
   }, [request]);
+
+  const verifyIssue = useCallback(async (id: string) => {
+    const previous = visibleIssues.current.find(issue => issue.id === id);
+    const live = await readRecoveryState(id);
+    const current = visibleIssues.current.find(issue => issue.id === id);
+    const found = live.issues.find(issue => issue.id === id);
+    setSaveError(message => message === "Anomalie introuvable." ? "" : message);
+    if (current !== previous && (!current || !found || current.version >= found.version)) return current;
+    return found;
+  }, [readRecoveryState]);
 
   const deleteAbsence = useCallback(async (id: string) => {
     const receipt = await request("/api/entries", {
@@ -383,6 +401,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         request,
         refresh,
         readRecoveryState,
+        verifyIssue,
         importOccupancy,
         mutate,
         logout,
