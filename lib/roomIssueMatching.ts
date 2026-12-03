@@ -466,6 +466,32 @@ export function validateRoomIssuePlan(candidate: Issue | undefined, record: Room
   return planRoomIssue(candidate, record, issues).conflicts[0];
 }
 
+// A checklist can prove the initial issue only if it recorded its creation.
+export function originalIssueInspection(inspections: readonly RoomInspection[], id: string) {
+  const matches = inspections.filter(record => record.id === id);
+  if (matches.length !== 1) return;
+  const record = matches[0], keys = record.newIssueFindingKeys;
+  if (record.version !== 1 || record.issueSyncVersion !== 2 || record.createdIssue !== true ||
+      !/^[a-f0-9]{64}$/.test(record.submissionHash) || !Array.isArray(keys) || !keys.length ||
+      record.type !== "createRoomInspection" || !/^\d{3}$/.test(record.room) ||
+      !record.actor?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(record.date) || !Number.isFinite(Date.parse(record.updatedAt)) ||
+      typeof record.notes !== "string" || !Array.isArray(record.checks) || record.checks.some(check => !check?.key) ||
+      new Set(record.checks.map(check => check.key)).size !== record.checks.length ||
+      keys.some(key => typeof key !== "string" || !key) || new Set(keys).size !== keys.length) return;
+  if (record.relatedIssueIds?.includes(id) || record.issueLinks?.some(link => link.issueId === id)) return;
+  if (record.issueAssociations) {
+    const created = record.issueAssociations.filter(item => item.source === "created");
+    if (created.length !== keys.length || keys.some(key => !created.some(item =>
+      item.key === key && item.issueId === id && item.findingKey === key && item.outcome === "present" && item.status === "ouvert"))) return;
+  }
+  // Another checklist may have changed the issue or witnessed a newer version.
+  if (inspections.some(other => other.id !== id && (
+    other.issueLinks?.some(link => link.issueId === id && (link.outcome || (link.expectedVersion ?? 1) > 1)) ||
+    other.issueAssociations?.some(item => item.issueId === id && item.status !== "ouvert")
+  ))) return;
+  return record;
+}
+
 // Persist the decision before either write. Replays keep that decision even if
 // a linked issue was resolved after the inspection or a write was interrupted.
 export function prepareRoomIssue(candidate: Issue | undefined, record: RoomInspection, issues: Issue[]) {

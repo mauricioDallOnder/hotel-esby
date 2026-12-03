@@ -7,7 +7,7 @@ export function errorResponse(error: unknown) {
       { status: 400 }
     );
   if (error instanceof DomainError)
-    return Response.json({ error: error.message }, { status: error.code });
+    return Response.json({ error: error.message, reason: error.reason }, { status: error.code });
   console.error("[hotel]", error);
   return Response.json(
     { error: "Une erreur est survenue. Actualisez avant de réessayer." },

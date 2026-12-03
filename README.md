@@ -28,6 +28,8 @@ Si vous reprenez un brouillon d’un autre jour, choisissez la date de la visite
 
 **Toujours présent** conserve le suivi ouvert. Avec l’accès **Direction**, **Résolu** consigne la réparation et le résultat OK de cet équipement. Par exemple, si la chasse d’eau fonctionne de nouveau mais que le radiateur reste caché, indiquez les deux résultats dans la même visite. La chambre reste prioritaire pour le radiateur.
 
+Si une intervention affiche **L’envoi reste à confirmer**, choisissez **Réessayer le même envoi** sur l’appareil qui conserve le brouillon. Si la fiche est introuvable, l’application vérifie son identifiant. Vous pouvez retrouver la note dans **Anomalies → Reprendre le brouillon**, puis choisir **Vérifier la fiche** après sa restauration. Une autre anomalie de la même chambre garde son propre suivi.
+
 Le résumé permet de relire les associations avant l’envoi. L’historique et la fiche imprimée conservent l’état constaté lors de cette visite. En cas de coupure, le contrôle et ses photos restent en attente sur l’appareil. Si une fiche a changé entre-temps, ouvrez l’envoi à vérifier, relisez la fiche et confirmez votre choix pour reprendre la saisie.
 
 **3. Au fil de la journée :** retrouvez les interventions, le suivi des cafards, les machines de la lingerie, les objets conservés et les mouvements des familles dans leurs espaces dédiés.
@@ -162,6 +164,8 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 **Mise en service de l’inventaire.** En mode Google Sheets, republiez le script fourni dans ce dépôt avant de déployer l’application. Il gère l’onglet **Inventaire** et les photos des appareils. Imprimez les étiquettes depuis l’adresse définitive du site, accessible aux téléphones du personnel. Si une même installation utilise plusieurs domaines, configurez `NEXT_PUBLIC_INVENTORY_ORIGIN` avec son adresse définitive lors du build.
 
 **Photos des objets récupérés.** En mode Google Sheets, publiez une nouvelle version du déploiement Apps Script avec le fichier `google-apps-script/Code.gs` du dépôt. Les images utilisent le dossier Drive privé déjà configuré pour les photos. La liste des objets charge les images à l’ouverture de la galerie.
+
+**Récupération des anomalies issues d’un contrôle.** Publiez la nouvelle version du même déploiement Apps Script avant de mettre à jour l’application. Lors du renvoi d’une intervention, l’action `recoverRoomIssueV1` peut reconstituer la fiche initiale et consigner l’intervention sous le même identifiant si le contrôle d’origine en atteste la création et la version.
 
 **PDF des chambres libres.** L’export parcourt l’historique de disponibilité une seule fois et prend en charge les contrôles anciens qui conservent une seule référence de photo.
 

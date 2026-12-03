@@ -21,7 +21,7 @@ import { QuickChoice } from "./QuickChoice";
 import { ProblemTypeSelect } from "./ProblemTypeSelect";
 import { flushDeviceDrafts, useDeviceDraft } from "@/lib/useDeviceDraft";
 import { deviceStore } from "@/lib/deviceStore";
-import { freshIssueDraft, issueDraftCommand, issueDraftIsStale, issueDraftKey, type ActiveIssueDraft, type IssueDefaults, type IssueDraft } from "@/lib/issueDraft";
+import { freshIssueDraft, isMissingIssueError, issueDraftCommand, issueDraftIsStale, issueDraftKey, type ActiveIssueDraft, type IssueDefaults, type IssueDraft } from "@/lib/issueDraft";
 import { aggregateFindingStatus, findingDetailsText, issueFindingStates, type FindingDetail, type FindingState } from "@/lib/issueFindings";
 
 const problemOptions = [...problemPresets.filter(preset => preset.id !== "other"),
@@ -31,12 +31,16 @@ type IssueDialogProps = {
   issue?: Issue;
   defaults?: IssueDefaults;
   draftKey?: string;
+  draftIssueId?: string;
   onClose: () => void; onSaved?: (issue: Issue) => void;
   onOpenExisting?: (issue: Issue) => void;
 };
 
 export function IssueDialog(props: IssueDialogProps) {
-  const { role } = useAppContext();
+  const { role, mutate, verifyIssue } = useAppContext();
+  const [verifiedIssue, setVerifiedIssue] = useState<Issue>();
+  const issue = verifiedIssue || props.issue;
+  const targetId = props.issue?.id || props.draftIssueId;
   const key = props.draftKey || issueDraftKey(props.issue, props.defaults);
   const draft = useDeviceDraft<IssueDraft>(key, () => freshIssueDraft(props.issue, props.defaults));
   const activeWritten = useRef(false);
@@ -44,7 +48,7 @@ export function IssueDialog(props: IssueDialogProps) {
     draft.update(value);
     await flushDeviceDrafts();
     if (!activeWritten.current) {
-      await deviceStore<ActiveIssueDraft>("put", "active-issue-draft", { key, ...(props.issue ? { issueId: props.issue.id } : {}) });
+      await deviceStore<ActiveIssueDraft>("put", "active-issue-draft", { key, ...(targetId ? { issueId: targetId } : {}) });
       activeWritten.current = true;
       window.dispatchEvent(new Event("issue-draft-change"));
     }
@@ -56,13 +60,90 @@ export function IssueDialog(props: IssueDialogProps) {
     window.dispatchEvent(new Event("issue-draft-change"));
   }
   if (!draft.value) return <Dialog open fullWidth maxWidth="sm"><DialogTitle>Chargement du brouillon…</DialogTitle><DialogContent>{draft.error && <Alert severity="error">{draft.error}</Alert>}</DialogContent></Dialog>;
-  return <IssueDialogForm {...props} storedDraft={props.issue && role !== "direction" ? freshIssueDraft(props.issue) : draft.value} persistDraft={persist} clearDraft={clear} draftError={draft.error} draftSaving={draft.saving} />;
+  const value = draft.value;
+  if (targetId && (value.id !== targetId || (!issue && role !== "direction"))) {
+    return <Dialog open onClose={props.onClose}><DialogTitle>Suivi de l’anomalie</DialogTitle>
+      <DialogContent>{draft.error || "Ce brouillon de suivi est indisponible."}</DialogContent>
+      <DialogActions><Button onClick={props.onClose}>Fermer</Button></DialogActions></Dialog>;
+  }
+  if (targetId && role === "direction" && (value.missingIssue || !issue)) {
+    const attempted = value.attempt;
+    async function checkTarget(rejected: boolean) {
+      const found = await verifyIssue(value.id);
+      if (!found) { await persist({ ...value, missingIssue: true }); return; }
+      // Another request may already have recorded this command while the reply was lost.
+      const resumeExact = !rejected || found.history.some(event => event.commandId === value.commandId);
+      await persist({ ...value, missingIssue: undefined, ...(!resumeExact && { attempt: undefined, commandId: createId() }) });
+      setVerifiedIssue(found);
+    }
+    return <UnavailableIssueDraft draft={value} storageError={draft.error} onClose={props.onClose}
+      onDiscard={async () => { await clear(); props.onClose(); }}
+      onCheck={() => checkTarget(!!value.missingIssue)}
+      onRetry={!value.missingIssue && attempted?.type === "updateIssue" && attempted.id === targetId ? async () => {
+        try {
+          const result = await mutate(attempted);
+          const saved = result.issues.find(item => item.id === targetId);
+          if (!saved) throw new Error("Confirmation d’enregistrement absente. Le brouillon est conservé.");
+          await clear();
+          props.onSaved?.(saved); props.onClose();
+        } catch (error) {
+          if (!isMissingIssueError(error)) throw error;
+          await checkTarget(true);
+        }
+      } : undefined} />;
+  }
+  return <IssueDialogForm {...props} issue={issue} storedDraft={issue && role !== "direction" ? freshIssueDraft(issue) : value} persistDraft={persist} clearDraft={clear} draftError={draft.error} draftSaving={draft.saving} />;
+}
+
+function UnavailableIssueDraft({ draft, storageError, onClose, onCheck, onRetry, onDiscard }: {
+  draft: IssueDraft; storageError: string; onClose: () => void; onCheck: () => Promise<void>; onRetry?: () => Promise<void>; onDiscard: () => Promise<void>;
+}) {
+  const [checking, setChecking] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  async function run(action: () => Promise<void>) {
+    setChecking(true); setError(""); setMessage("");
+    try { await action(); } catch (e) { setError((e as Error).message); }
+    finally { setChecking(false); }
+  }
+  const note = draft.note || (draft.attempt?.type === "updateIssue" ? draft.attempt.note : "");
+  return <Dialog open fullWidth maxWidth="sm" onClose={checking ? undefined : onClose} aria-labelledby="unavailable-issue-title">
+    <DialogTitle id="unavailable-issue-title">Suivi de l’anomalie</DialogTitle>
+    <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
+      <Typography>{draft.fields.location} · {draft.fields.title}</Typography>
+      <Alert severity="warning">{draft.missingIssue ? "Cette anomalie est absente des données actuelles. Votre intervention reste dans le brouillon de cet appareil."
+        : "La fiche de cette intervention doit être vérifiée. Votre brouillon est conservé sur cet appareil."}</Alert>
+      <Typography variant="body2">{statuses[draft.status]}{draft.actor ? ` · ${draft.actor}` : ""}</Typography>
+      <TextField label="Note d’intervention conservée" multiline value={note} slotProps={{ input: { readOnly: true } }} />
+      {note && <Button onClick={() => void run(async () => {
+        try { await navigator.clipboard.writeText(note); setMessage("Note copiée."); }
+        catch { throw new Error("Sélectionnez le texte de la note pour le copier."); }
+      })} disabled={checking}>Copier la note</Button>}
+      {draft.photos.map((src, index) => <Box component="img" key={index} src={src} alt={`Photo du brouillon ${index + 1}`}
+        sx={{ maxHeight: 180, maxWidth: "100%", objectFit: "contain" }} />)}
+      {message && <Typography role="status">{message}</Typography>}
+      {(error || storageError) && <Alert severity="error">{error || storageError}</Alert>}
+      {confirmDiscard && <Alert severity="warning">Supprimer définitivement la note et les photos de ce brouillon sur cet appareil ?</Alert>}
+    </Stack></DialogContent>
+    <DialogActions sx={{ flexWrap: "wrap" }}>
+      <Button disabled={checking} onClick={onClose}>Fermer</Button>
+      {confirmDiscard ? <>
+        <Button disabled={checking} onClick={() => setConfirmDiscard(false)}>Conserver le brouillon</Button>
+        <Button disabled={checking} color="error" onClick={() => void run(onDiscard)}>Confirmer la suppression</Button>
+      </> : <>
+        {draft.missingIssue && <Button disabled={checking} color="error" onClick={() => setConfirmDiscard(true)}>Supprimer le brouillon</Button>}
+        {onRetry && <Button disabled={checking} onClick={() => void run(onRetry)}>Réessayer le même envoi</Button>}
+        <Button disabled={checking} variant="contained" onClick={() => void run(onCheck)}>Vérifier la fiche</Button>
+      </>}
+    </DialogActions>
+  </Dialog>;
 }
 
 function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft, persistDraft, clearDraft, draftError, draftSaving }: IssueDialogProps & {
   storedDraft: IssueDraft; persistDraft: (value: IssueDraft) => Promise<void>; clearDraft: () => Promise<void>; draftError: string; draftSaving: boolean;
 }) {
-  const { mutate, busy, role, issues, refresh } = useAppContext();
+  const { mutate, busy, role, issues, refresh, verifyIssue } = useAppContext();
   const { history: roomHistory } = useRoomObservations();
   const { events: workEvents } = useWorkEvents();
   const readOnly = !!issue && role !== "direction";
@@ -238,6 +319,25 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
       try { await clearDraft(); } catch { /* A confirmed request can safely be replayed if local cleanup fails. */ }
       onSaved?.(saved); onClose();
     } catch (e) {
+      const command = parsed.data;
+      if (command.type === "updateIssue" && command.id === issue?.id && isMissingIssueError(e)) {
+        setProcessing(true);
+        try {
+          const current = await verifyIssue(command.id);
+          if (!current) {
+            await persistDraft({ ...snapshot, attempt: command, missingIssue: true });
+          } else if (current.history.some(event => command.commandId && event.commandId === command.commandId)) {
+            showError("La fiche a été retrouvée. Réessayez le même envoi pour vérifier si votre intervention est déjà enregistrée.");
+          } else {
+            const nextCommandId = createId();
+            setAttempt(undefined); setCommandId(nextCommandId);
+            await persistDraft({ ...snapshot, commandId: nextCommandId, attempt: undefined });
+            showError("La fiche a été retrouvée. Vérifiez son état et votre intervention avant de confirmer l’enregistrement.");
+          }
+        } catch (verificationError) { showError((verificationError as Error).message); }
+        finally { setProcessing(false); }
+        return;
+      }
       const responseStatus = (e as Error & { status?: number }).status;
       if ([400, 403, 409, 422].includes(responseStatus || 0)) {
         const nextCommandId = createId();

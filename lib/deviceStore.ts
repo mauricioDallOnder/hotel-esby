@@ -8,13 +8,14 @@ async function openDeviceStore(): Promise<IDBDatabase> {
 }
 
 // IndexedDB keeps compressed photos off the synchronous localStorage path.
-export async function deviceStore<T>(action: "get" | "put" | "delete" | "all", key = "", value?: T): Promise<T> {
+export async function deviceStore<T>(action: "get" | "put" | "delete" | "all" | "keys", key = "", value?: T): Promise<T> {
   const db = await openDeviceStore();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction("records", action === "get" || action === "all" ? "readonly" : "readwrite");
+      const tx = db.transaction("records", action === "get" || action === "all" || action === "keys" ? "readonly" : "readwrite");
       const store = tx.objectStore("records");
-      const request = action === "get" ? store.get(key) : action === "all" ? store.getAll(IDBKeyRange.bound("queue:", "queue:\uffff")) : action === "delete" ? store.delete(key) : store.put(value, key);
+      const request = action === "get" ? store.get(key) : action === "keys" ? store.getAllKeys(IDBKeyRange.bound(key, key + "\uffff")) :
+        action === "all" ? store.getAll(IDBKeyRange.bound("queue:", "queue:\uffff")) : action === "delete" ? store.delete(key) : store.put(value, key);
       tx.oncomplete = () => resolve(request.result as T);
       tx.onerror = () => reject(new Error("Impossible de sauvegarder sur cet appareil. Libérez de l’espace puis réessayez."));
       tx.onabort = () => reject(new Error("Sauvegarde locale interrompue. Réessayez."));

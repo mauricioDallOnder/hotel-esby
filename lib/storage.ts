@@ -1,12 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { absenceDeleteSchema, parseEntry, roomIssue, type Entry, type EntryChange, type WorkEvent } from "./rooms";
+import { absenceDeleteSchema, originalRoomIssue, parseEntry, roomIssue, type Entry, type EntryChange, type WorkEvent } from "./rooms";
 import { occupancyImportSchema } from "./occupancyImport";
 import { today } from "./domain";
 import { planOccupancyImport, validateWorkEntry, validateWorkPredecessor } from "./work";
 import { commandOperation, hasCommandReceipt, isCommandReplay, stampCommandReceipt } from "./commandReceipt";
-import { isRoomCondition, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
+import { isRoomCondition, originalIssueInspection, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
 import { hasInspectionUpdates } from "./roomInspectionReceipt";
 import { hasCollectedItemPhotoReceipt } from "./collectedItems";
 import type { PhotoCollection } from "./photos";
@@ -69,7 +69,7 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
   
   for (let attempt = 0; ; attempt++) {
     let response: Response;
-    let result: { ok: boolean; data: T; error?: string; code?: number };
+    let result: { ok: boolean; data: T; error?: string; code?: number; reason?: string };
     try {
       response = await fetch(url, {
         method: "POST",
@@ -130,11 +130,14 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       throw new DomainError(["commitIssueV2", "commitIssueV3", "commitIssueV4"].includes(String(payload.action))
         ? "Mettez à jour et redéployez le fichier Google Apps Script avant d’enregistrer ce problème. Votre demande est conservée sur cet appareil."
         : "Mettez à jour et redéployez le fichier Google Apps Script avant de synchroniser ces modifications. Elles restent conservées sur cet appareil.", 503);
+    if (!result.ok && payload.action === "recoverRoomIssueV1" && result.error === "Action invalide.")
+      throw new DomainError("Redéployez le fichier Google Apps Script pour rétablir la fiche depuis son contrôle. Votre intervention est conservée.", 503);
     if (!result.ok)
       // A Google token failure is a server configuration error, not an expired hotel session.
       throw new DomainError(result.code === 401
         ? "L’accès du serveur à Google est refusé. Vérifiez la configuration de la connexion."
-        : result.error || "Erreur Google Sheets.", result.code === 401 ? 503 : result.code || 502);
+        : result.error || "Erreur Google Sheets.", result.code === 401 ? 503 : result.code || 502,
+        result.code === 404 && result.reason === "issue_not_found" ? "issue_not_found" : undefined);
         
     return result.data;
   }
@@ -147,12 +150,27 @@ export async function readState({ fresh = false } = {}): Promise<State> {
     : localState();
 }
 
+function prepareCommand(state: State, command: Command) {
+  if (command.type === "updateIssue" && command.status === "resolu" && command.commandId && command.version === 1 &&
+      !state.issues.some(issue => issue.id === command.id)) {
+    const source = originalIssueInspection(state.roomInspections || [], command.id);
+    if (source) {
+      const original = originalRoomIssue(source);
+      if (original) {
+        const change = applyCommand({ ...state, issues: [...state.issues, original] }, command);
+        return { change, source };
+      }
+    }
+  }
+  return { change: applyCommand(state, command), source: undefined };
+}
+
 export async function execute(command: Command): Promise<State> {
   const operation = commandOperation(command);
   if (storageMode() === "sheets") {
     const state = await google<State & { maxIssuePhotos?: number }>({ action: "list" });
     if (isCommandReplay(state, command, operation)) return state;
-    const change = applyCommand(state, command);
+    const { change, source } = prepareCommand(state, command);
     stampCommandReceipt(change, operation);
     stateCache.clear();
     try {
@@ -161,7 +179,8 @@ export async function execute(command: Command): Promise<State> {
         if ((photosData?.length || 0) > 1 && state.maxIssuePhotos !== MAX_ISSUE_PHOTOS)
           throw new DomainError("La connexion Google doit être mise à jour par la direction pour enregistrer plusieurs photos.", 503);
         const receipt = await google<{ collection: "issues"; record: Issue }>({
-          action: "commitIssueV4",
+          action: source ? "recoverRoomIssueV1" : "commitIssueV4",
+          ...(source ? { recoveryInspection: source } : {}),
           ...recordChange,
           ...(operation ? { operation } : {}),
           ...(photosData?.length === 1 ? { photoData: photosData[0] } : { photosData }),
@@ -189,7 +208,7 @@ export async function execute(command: Command): Promise<State> {
   // Google uses optimistic versions plus a script lock for multiple instances.
   const state = localState();
   if (isCommandReplay(state, command, operation)) return state;
-  const change = applyCommand(state, command);
+  const { change } = prepareCommand(state, command);
   stampCommandReceipt(change, operation);
   mkdirSync(directory(), { recursive: true });
   
