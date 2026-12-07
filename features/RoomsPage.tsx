@@ -10,7 +10,7 @@ import { RoomChecklistPrintDialog } from "@/components/RoomChecklistPrintDialog"
 import { displayDate, today } from "@/lib/domain";
 import { cleaningText, roomGroups, rooms, type RoomEntry } from "@/lib/rooms";
 import { roomObservations } from "@/lib/roomObservations";
-import { completeRoomInspection, daysSince, roomRotation } from "@/lib/roomRotation";
+import { completeRoomInspection, dailyRoomGoal, daysSince, nextPlannedRoom, roomRotation } from "@/lib/roomRotation";
 import { issueRoom } from "@/lib/roomIssueMatching";
 import { defaultIssueFilters, selectIssues } from "@/lib/issueView";
 import { RoomAvailabilityCheckbox } from "@/components/RoomAvailabilityCheckbox";
@@ -18,7 +18,7 @@ import { useWorkEvents } from "@/lib/useWorkEvents";
 import { roomAvailabilityView } from "@/lib/roomAvailabilityView";
 import { useDeviceDraft } from "@/lib/useDeviceDraft";
 
-type Preferences = { dailyGoal: number; intervalDays: number; deferredDay: string; deferred: string[]; extendedDay?: string; extendedGoal?: number };
+type Preferences = { version?: 2; dailyGoal: number; intervalDays: number; deferredDay: string; deferred: string[]; extendedDay?: string; extendedGoal?: number };
 const filters = { all: "Toutes", occupied: "Occupées", unknown: "Non renseignées", uncovered: "Contrôle complet à prévoir", partial: "Visites partielles du jour", target: "Tournée du jour", due: "À contrôler", never: "Sans contrôle complet", problems: "Problèmes techniques" };
 const occupancyFilters = ["all", "occupied", "unknown"] as const;
 const workflowFilters = ["target", "due", "uncovered", "partial", "never", "problems"] as const;
@@ -39,9 +39,11 @@ export default function RoomsPage() {
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState("");
   const [exportError, setExportError] = useState("");
-  const preferences = useDeviceDraft<Preferences>("room-rotation-preferences", () => ({ dailyGoal: 15, intervalDays: 7, deferredDay: day, deferred: [] }));
+  const preferences = useDeviceDraft<Preferences>("room-rotation-preferences",
+    () => ({ version: 2, dailyGoal: dailyRoomGoal, intervalDays: 7, deferredDay: day, deferred: [] }),
+    saved => saved.version === 2 ? saved : { ...saved, version: 2, dailyGoal: saved.dailyGoal === 15 ? dailyRoomGoal : saved.dailyGoal });
   const config = preferences.value;
-  const usualGoal = Math.max(1, Math.floor(config?.dailyGoal || 15));
+  const usualGoal = Math.max(1, Math.floor(config?.dailyGoal || dailyRoomGoal));
   const dailyTarget = config?.extendedDay === day ? Math.max(usualGoal, config.extendedGoal || usualGoal) : usualGoal;
   const deferred = useMemo(() => config?.deferredDay === day ? config.deferred : [], [config, day]);
   useEffect(() => {
@@ -89,7 +91,7 @@ export default function RoomsPage() {
   const hasWorks = rooms.some(n => availabilityStates.get(n)?.vacancyReason === "works");
   const emptyRotationMessage = hasWorks ? "Les chambres sont libres ou en travaux. Aucune tournée à prévoir." : "Toutes les chambres sont marquées libres. Aucune tournée à prévoir.";
   const hasPendingControls = currentHistory.some(record => record.date === day && eligible.has(record.room) && pendingIds.has(record.id) && completeRoomInspection(record));
-  const nextRoom = room && eligible.has(room) ? rotation.plan.find(n => n !== room) : undefined;
+  const nextRoom = room && eligible.has(room) ? nextPlannedRoom(rotation.plan, rotation.partialToday, room) : undefined;
   const uncovered = new Set([...rotation.neverRooms, ...rotation.overdueRooms]);
   const extraCount = Math.min(5, rotation.candidates.length);
   const cycleWorkDays = rotation.total ? Math.ceil(rotation.total / Math.min(rotation.total, usualGoal)) : 0;
@@ -112,9 +114,11 @@ export default function RoomsPage() {
   }
   function deferRoom() {
     if (!room || !config) return;
-    changePreference({ deferredDay: day, deferred: [...new Set([...deferred, room])] });
+    const updatedDeferred = [...new Set([...deferred, room])];
+    changePreference({ deferredDay: day, deferred: updatedDeferred });
     setMessage(`Chambre ${room} reportée à demain. Son brouillon est conservé ; elle n’est pas comptée comme contrôlée.`);
-    openControl(rotation.done.length < rotation.goal ? rotation.candidates.find(n => n !== room) || null : null);
+    const updatedTour = roomRotation(currentHistory, day, dailyTarget, config.intervalDays, updatedDeferred, eligibleRooms);
+    openControl(updatedTour.plan.length ? updatedTour.next : null);
   }
   async function exportFreeRooms() {
     setExporting(true); setExportError("");
@@ -154,13 +158,13 @@ export default function RoomsPage() {
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, borderColor: "primary.main", bgcolor: "action.hover" }}>
         <Stack spacing={2}>
           <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-            <Box><Typography variant="overline" color="primary">{displayDate(day)} · Rotation</Typography><Typography variant="h5" sx={{ fontWeight: 800 }}>Votre tournée du jour</Typography></Box>
+            <Box><Typography variant="overline" color="primary">{displayDate(day)} · Rotation</Typography><Typography variant="h5" component="h2" sx={{ fontWeight: 800 }}>Votre tournée du jour</Typography></Box>
             <Button onClick={() => setSettings(!settings)} aria-expanded={settings}>Régler</Button>
           </Stack>
           <Typography><strong>{rotation.done.length} / {rotation.goal}</strong> contrôles complets aujourd’hui{hasPendingControls ? " · dont des envois en attente" : ""}</Typography>
           {dailyTarget > usualGoal && <Typography variant="caption" color="text.secondary">Tournée prolongée pour aujourd’hui · objectif habituel : {Math.min(rotation.total, usualGoal)} chambres.</Typography>}
           <LinearProgress aria-label="Objectif du jour" variant="determinate" value={rotation.goal ? Math.min(100, rotation.done.length / rotation.goal * 100) : 0} sx={{ height: 8, borderRadius: 4 }} />
-          <Typography variant="body2" color="text.secondary">La tournée présente d’abord les chambres sans contrôle complet, puis les échéances les plus anciennes. Une visite partielle du jour laisse la place aux chambres restant à visiter.</Typography>
+          <Typography variant="body2" color="text.secondary">La tournée regroupe les chambres par étage. Les chambres sans contrôle complet et les échéances les plus anciennes sont prioritaires. Une chambre visitée partiellement aujourd’hui est proposée après les autres.</Typography>
           <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }}>
             <Chip label={`${rotation.due.length} à contrôler`} onClick={() => showRooms("due")} color={rotation.due.length ? "primary" : "default"} variant="outlined" />
             <Chip label={`${rotation.neverRooms.length} sans contrôle complet`} onClick={() => showRooms("never")} variant="outlined" />
@@ -168,7 +172,7 @@ export default function RoomsPage() {
           </Stack>
           {settings && <Stack spacing={2}>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-              <TextField label="Objectif quotidien" type="number" value={config?.dailyGoal || 15} onChange={e => changePreference({ dailyGoal: Math.max(1, Math.min(rooms.length, Math.floor(Number(e.target.value)) || 1)), extendedDay: undefined, extendedGoal: undefined })} slotProps={{ htmlInput: { min: 1, max: rooms.length, step: 1 } }} helperText="Votre objectif habituel, limité au nombre de chambres à suivre." />
+              <TextField label="Objectif quotidien" type="number" value={usualGoal} onChange={e => changePreference({ dailyGoal: Math.max(1, Math.min(rooms.length, Math.floor(Number(e.target.value)) || 1)), extendedDay: undefined, extendedGoal: undefined })} slotProps={{ htmlInput: { min: 1, max: rooms.length, step: 1 } }} helperText="Votre objectif habituel, limité au nombre de chambres à suivre." />
               <TextField label="Intervalle cible (jours)" type="number" value={config?.intervalDays || 7} onChange={e => changePreference({ intervalDays: Math.max(1, Math.min(60, Math.floor(Number(e.target.value)) || 1)) })} slotProps={{ htmlInput: { min: 1, max: 60, step: 1 } }} />
             </Stack>
             <Typography variant="caption">Un tour sans visites supplémentaires demande environ {cycleWorkDays} jours de travail à votre rythme habituel. Les délais comptent les jours calendaires, y compris les week-ends. Réglages et reports sont mémorisés sur cet appareil.</Typography>
@@ -178,22 +182,29 @@ export default function RoomsPage() {
             </Alert>}
           </Stack>}
           {rotation.plan.length ? <>
-            <Button variant="contained" size="large" onClick={() => openControl(rotation.plan[0])} disabled={!config}>Continuer la tournée · chambre {rotation.plan[0]}</Button>
-            <Box role="group" aria-label="Chambres de la tournée" sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(3, minmax(0, 1fr))", sm: "repeat(5, minmax(0, 1fr))" }, gridAutoRows: "1fr", gap: 1 }}>
-              {rotation.plan.map((n, index) => {
-                const priority = rotation.priorityRooms.includes(n);
-                const detail = rotation.byRoom.get(n)!;
-                return <Button key={n} variant="outlined" color={priority ? "warning" : "primary"} onClick={() => openControl(n)}
-                  aria-label={`Ouvrir la chambre ${n} dans la tournée`} aria-describedby={`rotation-status-${n}`}
-                  sx={{ minWidth: 0, minHeight: 96, height: "100%", width: "100%", px: 0.5, py: 1 }}>
-                  <Stack spacing={0.25} sx={{ alignItems: "center", width: "100%", minWidth: 0 }}>
-                    <Typography component="strong" sx={{ fontWeight: 800, fontSize: 20, lineHeight: 1.3 }}>{n}</Typography>
-                    <Typography variant="caption">{index === 0 ? "Suivante" : detail.lastComplete ? `${daysSince(detail.lastComplete, day)} j` : "Complet manquant"}</Typography>
-                    <Typography id={`rotation-status-${n}`} variant="caption" sx={{ fontWeight: priority ? 700 : 400, lineHeight: 1.3 }}>{blockedToday.has(n) ? "Envoi à vérifier" : rotationReasons[detail.reason]}</Typography>
-                  </Stack>
-                </Button>;
-              })}
-            </Box>
+            <Button variant="contained" size="large" onClick={() => openControl(rotation.next)} disabled={!config}>Continuer la tournée · chambre {rotation.next}</Button>
+            <Stack role="group" aria-label="Chambres de la tournée" spacing={2}>
+              {rotation.planByFloor.map(floor => <Box key={floor.label} role="group" aria-label={floor.label}>
+                <Typography variant="subtitle1" component="h3" sx={{ mb: 1, fontWeight: 700 }}>
+                  {floor.label} · {floor.rooms.length} chambre{floor.rooms.length > 1 ? "s" : ""}
+                </Typography>
+                <Box sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(3, minmax(0, 1fr))", sm: "repeat(5, minmax(0, 1fr))" }, gridAutoRows: "1fr", gap: 1 }}>
+                  {floor.rooms.map(n => {
+                    const priority = rotation.priorityRooms.includes(n);
+                    const detail = rotation.byRoom.get(n)!;
+                    return <Button key={n} variant="outlined" color={priority ? "warning" : "primary"} onClick={() => openControl(n)}
+                      aria-label={`Ouvrir la chambre ${n} dans la tournée`} aria-describedby={`rotation-status-${n}`}
+                      sx={{ minWidth: 0, minHeight: 96, height: "100%", width: "100%", px: 0.5, py: 1 }}>
+                      <Stack spacing={0.25} sx={{ alignItems: "center", width: "100%", minWidth: 0 }}>
+                        <Typography component="strong" sx={{ fontWeight: 800, fontSize: 20, lineHeight: 1.3 }}>{n}</Typography>
+                        <Typography variant="caption">{n === rotation.next ? "Suivante" : detail.lastComplete ? `${daysSince(detail.lastComplete, day)} j` : "Complet manquant"}</Typography>
+                        <Typography id={`rotation-status-${n}`} variant="caption" sx={{ fontWeight: priority ? 700 : 400, lineHeight: 1.3 }}>{blockedToday.has(n) ? "Envoi à vérifier" : rotationReasons[detail.reason]}</Typography>
+                      </Stack>
+                    </Button>;
+                  })}
+                </Box>
+              </Box>)}
+            </Stack>
           </> : <Alert severity={rotation.total && !hasPendingControls ? "success" : "info"}>{!rotation.total ? emptyRotationMessage : hasPendingControls ? "Des contrôles de la tournée attendent la confirmation du serveur." : rotation.candidates.length && rotation.done.length >= rotation.goal ? "Objectif du jour atteint. Vous pouvez poursuivre si vous avez encore du temps." : rotation.due.length ? "Les chambres restantes ont été reportées. Vous pouvez les reprendre ci-dessous." : "Tous les contrôles prévus sont à jour. Les prochains suivis restent programmés."}</Alert>}
           {rotation.done.length >= rotation.goal && extraCount > 0 && <Button variant="contained" disabled={!config} onClick={extendTour} sx={{ minHeight: 48 }}>Ajouter {extraCount} chambre{extraCount > 1 ? "s" : ""} à la tournée</Button>}
           {rotation.candidates.length > rotation.plan.length && <Typography variant="body2" color="text.secondary">{rotation.candidates.length - rotation.plan.length} chambre(s) à contrôler restent après cette tournée. Elles gardent leur place dans la file.</Typography>}

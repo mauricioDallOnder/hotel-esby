@@ -55,9 +55,11 @@ Dans **Chambres → Checklist**, ouvrez le contrôle du numéro de chambre conce
 
 [![Écran du checklist : chambres proposées, contrôles en retard et filtres](docs/images/demo-checklist.png)](docs/images/demo-checklist.png)
 
-Pour chaque étage, la checklist indique combien de chambres de la tournée ont reçu un contrôle complet dans l’intervalle choisi. Sélectionnez un étage pour retrouver celles qui restent à couvrir. La tournée commence par les chambres sans contrôle complet, puis suit les échéances les plus anciennes. Une visite partielle reste à terminer et laisse passer les autres chambres à visiter ce jour-là.
+Dans **Chambres → Checklist**, la tournée prévoit **20 chambres par jour** par défaut. Les contrôles complets déjà effectués aujourd’hui comptent dans cet objectif. S’il reste moins de chambres à contrôler, la tournée affiche uniquement celles qui sont à visiter. Vous pouvez ajuster l’objectif sur cet appareil avec **Régler**.
 
-Dans **Imprimer le checklist (PDF)**, la **Feuille de tournée du jour** reprend les chambres restantes dans l’ordre proposé, avec une ligne pour noter chaque passage. Les chambres libres ou en travaux sont accessibles pour une visite ponctuelle. Une nouvelle fiche **Séjours** ou une correction manuelle de l’occupation met à jour la liste des chambres de la tournée.
+La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. **Couverture par étage** permet de retrouver les chambres qui attendent un contrôle complet dans l’intervalle choisi.
+
+Dans **Imprimer le checklist (PDF)**, la **Feuille de tournée du jour** reprend les chambres restantes dans le même ordre, avec leur étage et une ligne pour noter chaque passage. Les chambres libres ou en travaux sont accessibles pour une visite ponctuelle. Une nouvelle fiche **Séjours** ou une correction manuelle de l’occupation met à jour la liste des chambres de la tournée.
 
 Dans le formulaire **Équipements**, **État du mobilier et des équipements** permet de consigner un défaut et de préciser quel élément demande une réparation.
 

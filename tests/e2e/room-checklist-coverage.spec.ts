@@ -35,7 +35,7 @@ test("completed rooms count towards coverage and the floor shortcut opens just t
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   await page.getByRole("button", {name: "Imprimer le checklist (PDF)"}).click();
   const print = page.getByRole("dialog", {name: "Imprimer le checklist des chambres"});
-  await print.getByRole("radio", {name: "Feuille de tournée du jour (14)"}).check();
+  await print.getByRole("radio", {name: "Feuille de tournée du jour (19)"}).check();
   const download = page.waitForEvent("download");
   await print.getByRole("button", {name: "Télécharger le PDF"}).click();
   expect((await download).suggestedFilename()).toBe(`tournee-chambres-${inspection.date}.pdf`);

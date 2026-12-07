@@ -59,6 +59,20 @@ async function plannedRooms(page: Page) {
     .evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label")!.match(/\d+/)![0]));
 }
 
+test("the former default becomes twenty and an explicit choice of fifteen survives reload", async ({ page }) => {
+  await fixture(page, 15);
+  await expect.poll(() => plannedRooms(page)).toHaveLength(3);
+  const settings = page.getByRole("button", { name: "Régler", exact: true });
+  const goal = page.getByLabel("Objectif quotidien", { exact: true });
+  await settings.click();
+  await expect(goal).toHaveValue("20");
+  await goal.fill("15");
+  await expect(goal).toHaveValue("15");
+  await page.reload();
+  await settings.click();
+  await expect(goal).toHaveValue("15");
+});
+
 test("mobile rotation exposes waiting dates and the full due queue, then allows extra rooms after the goal", async ({ page }) => {
   const data = await fixture(page, 2);
   await expect.poll(() => plannedRooms(page)).toEqual(["101", "102"]);
