@@ -869,9 +869,10 @@ Le champ **État du mobilier et des équipements** utilise toujours la clé `dam
 - **Ferme-porte:** verificar presença e fechamento automático. Defeito ou ausência
   ficam registrados no controle, sem gerar anomalia automática. Quartos antigos mostram
   este campo como não informado; rascunhos antigos o recebem como não verificado.
-- **Rotação contínua:** meta inicial de 15 quartos/dia, intervalo alvo de 7 dias,
-  ambos ajustáveis em **Régler**. Primeiro vêm os quartos sem controle completo;
-  os demais seguem a data de vencimento mais antiga. Mau estado gera retorno após
+- **Rotação contínua** com meta inicial de 20 quartos por dia e intervalo alvo de 7 dias,
+  ambos ajustáveis em **Régler**. A seleção prioriza quartos sem controle completo
+  e depois as datas de vencimento mais antigas. A tela e a folha de visita agrupam
+  os quartos selecionados por andar. Mau estado gera retorno após
   quatro dias, sem monopolizar a fila à frente de controles mais atrasados. Os
   empates respeitam o retorno por mau estado, a data do controle completo e o número
   do quarto.

@@ -29,8 +29,8 @@ function pageText(doc: ReturnType<typeof buildRoomChecklist>) {
   });
 }
 
-test("the route sheet keeps the proposed visit order and fits a normal day on one page", () => {
-  const tour = ["331", "217", "102", "231", "218", "302", "120", "121", "232", "304", "116", "105", "101", "210", "211"]
+test("the route sheet fits 20 visits on one page and prints their floors in checklist order", () => {
+  const tour = ["102", "120", "121", "116", "105", "101", "217", "231", "218", "232", "210", "211", "214", "331", "302", "304", "308", "310", "317", "319"]
     .map((room, i) => ({room, reason: i ? "overdue" as const : "never" as const, lastComplete: i ? "2026-10-12" : undefined, dueOn: i ? "2026-10-19" : undefined}));
   const doc = buildRoomChecklist({ hotelName: "Hôtel test", date, mode: "tour", tour });
   const pages = pageText(doc);
@@ -40,6 +40,9 @@ test("the route sheet keeps the proposed visit order and fits a normal day on on
   assert.ok(pages[0].includes("19/10/2026"));
   const printedRooms = pages[0].match(/\b\d{3}\b/g);
   assert.deepEqual(printedRooms, tour.map(item => item.room));
+  assert.match(pages[0], /1er étage 102/);
+  assert.match(pages[0], /2e étage 217/);
+  assert.match(pages[0], /3e étage 331/);
   assert.throws(() => buildRoomChecklist({hotelName: "Hôtel test", mode: "tour", tour: []}), /Aucune chambre/);
 });
 

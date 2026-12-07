@@ -1,7 +1,10 @@
-import { latestRoomRecords, roomChecks, rooms, type RoomEntry, type RoomInspection } from "./rooms";
+import { latestRoomRecords, roomChecks, roomGroups, rooms, type RoomEntry, type RoomInspection } from "./rooms";
 
 type Record = RoomEntry | RoomInspection;
+export const dailyRoomGoal = 20;
 export const poorConditionFollowUpDays = 4;
+export const roomFloor: ReadonlyMap<string, string> = new Map(roomGroups.flatMap(floor =>
+  floor.rooms.map(room => [room, floor.label] as const)));
 export type RoomRotationDetail = {
   room: string;
   /** Date of the last complete inspection; partial observations never reset it. */
@@ -32,10 +35,14 @@ export function completeRoomInspection(record: Record) {
     record.microwave !== "non_verifie" && (version < 4 || (typeof record.occupied === "boolean" && !!record.bugs && record.bugs !== "non_verifie"));
 }
 
-export function roomRotation(history: Record[], day: string, dailyGoal = 15, intervalDays = 7, deferred: string[] = [], eligibleRooms: readonly string[] = rooms) {
+export function nextPlannedRoom(plan: string[], partialToday: string[], currentRoom?: string) {
+  return plan.find(room => room !== currentRoom && !partialToday.includes(room)) ?? plan.find(room => room !== currentRoom);
+}
+
+export function roomRotation(history: Record[], day: string, dailyGoal = dailyRoomGoal, intervalDays = 7, deferred: string[] = [], eligibleRooms: readonly string[] = rooms) {
   const selected = new Set(eligibleRooms);
   const eligible = rooms.filter(room => selected.has(room));
-  const goal = Math.min(eligible.length, Math.max(1, Math.floor(dailyGoal) || 15));
+  const goal = Math.min(eligible.length, Math.max(1, Math.floor(dailyGoal) || dailyRoomGoal));
   const interval = Math.max(1, Math.min(60, Math.floor(intervalDays) || 7));
   const current = history.filter(r => r.date <= day);
   const complete = current.filter(completeRoomInspection);
@@ -77,11 +84,14 @@ export function roomRotation(history: Record[], day: string, dailyGoal = 15, int
     });
   const deferredRooms = new Set(deferred);
   const candidates = due.filter(room => !deferredRooms.has(room));
-  const plan = candidates.slice(0, Math.max(0, goal - done.length));
+  const selectedToday = candidates.slice(0, Math.max(0, goal - done.length));
+  const planByFloor = roomGroups.map(({ label }) => ({ label, rooms: selectedToday.filter(room => roomFloor.get(room) === label) }))
+    .filter(floor => floor.rooms.length);
+  const plan = planByFloor.flatMap(floor => floor.rooms);
   const covered = eligible.filter(room => latestComplete.has(room) && daysSince(latestComplete.get(room)!.date, day) < interval).length;
   const poorCount = eligible.filter(room => latest.get(room)?.condition === "mauvais").length;
   const suggestedGoal = Math.max(0, Math.ceil(poorCount / Math.min(interval, poorConditionFollowUpDays) + (eligible.length - poorCount) / interval - 1e-9));
   return { total: eligible.length, goal, interval, done, partialToday, due, covered, priorityRooms,
     candidates, latestComplete, byRoom, waitingPoorRooms, neverRooms, overdueRooms, suggestedGoal,
-    plan, next: candidates[0], cycleWorkDays: goal ? Math.ceil(eligible.length / goal) : 0 };
+    planByFloor, plan, next: nextPlannedRoom(plan, partialToday) ?? candidates[0], cycleWorkDays: goal ? Math.ceil(eligible.length / goal) : 0 };
 }

@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { RoomRotationDetail } from "./roomRotation";
+import { roomFloor, type RoomRotationDetail } from "./roomRotation";
 import { displayDate, statuses, today } from "./domain";
 import { inspectionFindingItem } from "./roomIssueMatching";
 import {
@@ -60,15 +60,15 @@ export function buildRoomChecklist(options: Options) {
     doc.setProperties({ title: "Tournée des chambres", author: options.hotelName });
     autoTable(doc, {
       margin: { top: 31, bottom: 18, left: margin, right: margin },
-      head: [["Ordre", "Chambre", "Dernier contrôle complet", "Échéance", "Passage / observations"]],
+      head: [["Ordre", "Étage", "Chambre", "Dernier contrôle complet", "Échéance", "Passage / observations"]],
       body: options.tour.map((item, i) => [
-        i + 1, item.room, item.lastComplete ? displayDate(item.lastComplete) : "Premier contrôle",
+        i + 1, roomFloor.get(item.room)!, item.room, item.lastComplete ? displayDate(item.lastComplete) : "Premier contrôle",
         item.dueOn ? displayDate(item.dueOn) : "À effectuer", "",
       ]),
       theme: "grid",
       styles: { fontSize: 10, cellPadding: 2, minCellHeight: 10, valign: "middle" },
       headStyles: { fillColor: [21, 63, 55] },
-      columnStyles: { 4: { cellWidth: 58 } },
+      columnStyles: { 5: { cellWidth: 58 } },
       willDrawPage: () => {
         doc.setFont("helvetica", "bold").setFontSize(16).text("Tournée des chambres", margin, 15);
         doc.setFont("helvetica", "normal").setFontSize(10).text(`${options.hotelName} · ${displayDate(date)}`, margin, 23);

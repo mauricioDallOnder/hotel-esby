@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "./fixtures";
 import { today, type Issue, type State } from "../../lib/domain";
 import { cafardCases } from "../../lib/cafards";
-import { roomChecks, rooms, type RoomInspection, type WorkEntry } from "../../lib/rooms";
+import { roomChecks, roomGroups, rooms, type RoomInspection, type WorkEntry } from "../../lib/rooms";
 import { roomReceipt, workReceipt } from "./helpers/receipts";
 
 async function login(page: Page) {
@@ -170,25 +170,36 @@ test("room rotation cards keep equal dimensions on mobile and desktop and known 
     cafardStatus: "traite", detectedOn: date, treatedOn: date, resolvedOn: null, product: "Gel test",
   });
   const recent = today(new Date(Date.now() - 86_400_000));
-  // Twelve incomplete rooms and three mature poor-condition follow-ups produce
-  // mixed card labels under the new fair ordering, instead of fifteen identical
-  // never-completed cards masking a layout regression.
-  const records = [prior("101"), prior("102"), prior("103"), ...rooms.slice(15).map(room => prior(room, recent, "bon"))];
+  // Seventeen unvisited rooms and four due follow-ups compete for twenty places.
+  const unvisited = new Set<string>([
+    ...roomGroups[0].rooms.slice(1, 10), ...roomGroups[1].rooms.slice(1, 6), ...roomGroups[2].rooms.slice(1, 4),
+  ]);
+  const followUps = ["101", "201", "302", "332"];
+  const records = rooms.filter(room => !unvisited.has(room))
+    .map(room => followUps.includes(room) ? prior(room) : prior(room, recent, "bon"));
   await page.route("**/api/hotel*", async route => {
     if (route.request().method() !== "GET") return route.continue();
     await route.fulfill({ json: { mode: "local", issues: [known], inspections: [], roomInspections: records, workEvents: [treatment] } });
   });
   await page.goto("/checklist");
+  const tour = page.getByRole("group", { name: "Chambres de la tournée", exact: true });
+  for (const [index, count] of [10, 6, 4].entries()) {
+    const floor = tour.getByRole("group").nth(index);
+    await expect(floor).toHaveAccessibleName(roomGroups[index].label);
+    const roomOnFloor = new RegExp(`^Ouvrir la chambre ${index + 1}\\d{2} dans la tournée$`);
+    await expect(floor.getByRole("button", { name: roomOnFloor })).toHaveCount(count);
+  }
+  await expect(tour.getByRole("button", { name: "Ouvrir la chambre 332 dans la tournée", exact: true })).toHaveCount(0);
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 390) await page.getByRole("button", { name: "Activer le mode sombre", exact: true }).click();
-    const cards = page.getByRole("group", { name: "Chambres de la tournée", exact: true }).getByRole("button");
-    await expect(cards).toHaveCount(15);
+    const cards = tour.getByRole("button");
+    await expect(cards).toHaveCount(20);
     const dimensions = await cards.evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })));
     expect(Math.max(...dimensions.map(size => size.width)) - Math.min(...dimensions.map(size => size.width))).toBeLessThan(1);
     expect(Math.max(...dimensions.map(size => size.height)) - Math.min(...dimensions.map(size => size.height))).toBeLessThan(1);
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
-    await page.getByRole("group", { name: "Chambres de la tournée", exact: true }).scrollIntoViewIfNeeded();
+    await tour.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath(`checklist-uniform-${width}.png`), animations: "disabled" });
   }
   await page.setViewportSize({ width: 390, height: 844 });

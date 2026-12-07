@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createId } from "../lib/domain";
-import { completeRoomInspection, roomRotation } from "../lib/roomRotation";
+import { completeRoomInspection, nextPlannedRoom, roomRotation } from "../lib/roomRotation";
 import { roomChecks, rooms, type RoomEntry } from "../lib/rooms";
 
 function addDays(date: string, days: number) {
@@ -17,6 +17,45 @@ function inspection(room: string, date: string, condition: RoomEntry["condition"
     checks: roomChecks.map((check, index) => ({ key: check.key, result: partial && index === 0 ? "non_verifie" : "ok" })),
   };
 }
+
+test("the default daily tour has twenty slots and counts each completed room once", () => {
+  const day = "2026-11-11";
+  const initial = roomRotation([], day);
+  assert.equal(initial.goal, 20);
+  assert.equal(initial.plan.length, 20);
+  const completed = initial.plan.map(room => inspection(room, day));
+  const after = roomRotation([completed[0], completed[0]], day);
+  assert.deepEqual(after.plan, initial.plan.slice(1));
+  assert.deepEqual(roomRotation(completed, day).plan, []);
+  const tomorrow = roomRotation(completed, addDays(day, 1));
+  assert.equal(tomorrow.plan.length, 20);
+  assert.ok(tomorrow.plan.every(room => !initial.plan.includes(room)));
+});
+
+test("deadlines select the daily rooms before the route groups them by floor", () => {
+  const day = "2026-11-11";
+  const history = [inspection("302", "2026-10-01"), inspection("201", "2026-10-02"),
+    inspection("103", "2026-10-03"), inspection("101", "2026-10-04"), inspection("102", "2026-10-05")];
+  const eligible = history.map(record => record.room);
+  const rotation = roomRotation(history, day, 4, 7, [], eligible);
+  assert.deepEqual(rotation.candidates, ["302", "201", "103", "101", "102"]);
+  assert.deepEqual(rotation.planByFloor, [
+    { label: "1er étage", rooms: ["103", "101"] }, { label: "2e étage", rooms: ["201"] }, { label: "3e étage", rooms: ["302"] },
+  ]);
+  assert.deepEqual(rotation.plan, ["103", "101", "201", "302"]);
+  assert.equal(rotation.next, "103");
+});
+
+test("continue the route on unattempted floors before retrying a partial visit", () => {
+  const day = "2026-11-11";
+  const history = [inspection("101", day, "bon", true)];
+  const rotation = roomRotation(history, day, 3, 7, [], ["101", "201", "302"]);
+  assert.deepEqual(rotation.plan, ["101", "201", "302"]);
+  assert.equal(rotation.next, "201");
+  assert.equal(nextPlannedRoom(rotation.plan, rotation.partialToday, "201"), "302");
+  const last = roomRotation([...history, inspection("201", day), inspection("302", day)], day, 3, 7, [], ["101", "201", "302"]);
+  assert.equal(last.next, "101");
+});
 
 test("continuous poor-condition follow-ups cannot consume every tour and starve the other rooms", () => {
   const eligible = rooms.slice(0, 30), bad = new Set(eligible.slice(0, 20)), start = "2026-10-01";
@@ -44,9 +83,9 @@ test("every never-completed room receives a first full control before early repe
   const goal = 15, rounds = Math.ceil(rooms.length / goal);
   for (let elapsed = 0; elapsed < rounds; elapsed++) {
     const day = addDays(start, elapsed), rotation = roomRotation(history, day, goal, 7);
-    const unseenBefore = rooms.filter(room => !seen.has(room));
-    for (const room of rotation.plan.slice(0, Math.min(goal, unseenBefore.length))) {
-      assert.equal(seen.has(room), false, `Room ${room} repeated before the first coverage was complete`);
+    const unseenCount = rooms.length - seen.size;
+    assert.equal(rotation.plan.filter(room => !seen.has(room)).length, Math.min(goal, unseenCount));
+    for (const room of rotation.plan) {
       seen.add(room);
       history.push(inspection(room, day, "mauvais"));
     }
