@@ -6,16 +6,18 @@ import type { RoomEntry, RoomInspection } from "@/lib/rooms";
 import { useAppContext } from "@/context/AppContext";
 import { useEntries } from "@/context/EntriesContext";
 import type { RoomAvailabilityState } from "@/lib/roomAvailabilityView";
+import { currentStay } from "@/lib/roomSearch";
 import { RoomVacancyDialog } from "./RoomVacancyDialog";
 
 type Props = {
   room: string;
+  day: string;
   availability: RoomAvailabilityState;
   inspection?: RoomEntry | RoomInspection;
   inspectionPending?: boolean;
 };
 
-export function RoomAvailabilityCheckbox({ room, availability, inspection, inspectionPending = false }: Props) {
+export function RoomAvailabilityCheckbox({ room, day, availability, inspection, inspectionPending = false }: Props) {
   const { role } = useAppContext();
   const { pending, enqueue, ready, reviewPending } = useEntries();
   const actor = role === "direction" ? "Direction" : "Employé";
@@ -34,6 +36,7 @@ export function RoomAvailabilityCheckbox({ room, availability, inspection, inspe
   const status = unknown ? "Occupation non renseignée" : availability.free ? works ? "En travaux" : "Libre" : "Occupée";
   const statusColor = unknown ? "text.secondary" : availability.free ? works ? "warning.main" : "success.main" : "info.main";
   const notes = availability.free ? availability.source?.notes : undefined;
+  const guestName = currentStay(availability, day)?.guestName;
   const stayChanged = !!stay && (stay.previous !== (availability.source?.id || null) || stay.revision !== availability.revision || availability.free !== false);
   const details = busy ? "Enregistrement…" : [
     sourcePending ? "En attente d’envoi" : sourceDate ? "Enregistré" : "",
@@ -59,7 +62,8 @@ export function RoomAvailabilityCheckbox({ room, availability, inspection, inspe
       {details && <Typography variant="caption" color={sourcePending && !busy ? "warning.main" : "text.secondary"}>{details}</Typography>}
     </Stack>
     {availability.free === false && <>
-      {availability.source?.guestName && <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{availability.source.guestName}</Typography>}
+      {guestName && <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{guestName}</Typography>}
+      {!guestName && availability.source?.guestName && <Typography variant="caption" color="warning.main">Séjour à vérifier</Typography>}
       {availability.source?.stayUntil && <Typography variant="body2">Séjour jusqu’au {displayDate(availability.source.stayUntil)}</Typography>}
       <Button size="small" variant="outlined" disabled={busy || !ready || !!blocked} sx={{ alignSelf: "flex-start" }} onClick={() => {
         setError(""); setStay({guestName: availability.source?.guestName || "", stayUntil: availability.source?.stayUntil || "",

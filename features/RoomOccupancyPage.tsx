@@ -8,13 +8,13 @@ import { roomGroups, rooms } from "@/lib/rooms";
 import { useRoomObservations } from "@/lib/useRoomObservations";
 import { useWorkEvents } from "@/lib/useWorkEvents";
 import { roomAvailabilityCounts, roomAvailabilityView } from "@/lib/roomAvailabilityView";
+import { searchRooms } from "@/lib/roomSearch";
 
 const filters = { all: "Toutes", occupied: "Occupées", free: "Libres", works: "En travaux", unknown: "Non renseignées" };
 const filterColors = { all: "primary", occupied: "info", free: "success", works: "warning", unknown: "inherit" } as const;
-const searchText = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr").trim();
 
 export default function RoomOccupancyPage() {
-  const { latest, pendingIds } = useRoomObservations();
+  const { latest, pendingIds, day } = useRoomObservations();
   const { events } = useWorkEvents();
   const [search, setSearch] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -23,13 +23,7 @@ export default function RoomOccupancyPage() {
   const [filter, setFilter] = useState<keyof typeof filters>("all");
   const availabilityStates = useMemo(() => roomAvailabilityView(events, latest), [events, latest]);
   const availability = useMemo(() => new Map([...availabilityStates].map(([room, state]) => [room, state.free])), [availabilityStates]);
-  const terms = searchText(search).split(/\s+/);
-  const scopedGroups = roomGroups.filter(g => group === "all" || group === g.label)
-    .map(g => ({ ...g, rooms: g.rooms.filter(room => {
-      const state = availabilityStates.get(room);
-      const text = searchText(room + " " + (state?.free === false ? state.source?.guestName || "" : ""));
-      return terms.every(term => text.includes(term));
-    }) }));
+  const { groups: scopedGroups, exact, related } = searchRooms(availabilityStates, day, search, group);
   const scopedRooms = scopedGroups.flatMap(g => g.rooms);
   const counts = roomAvailabilityCounts(availabilityStates, scopedRooms);
   const visibleGroups = scopedGroups.map(g => ({ ...g, rooms: g.rooms.filter(room => {
@@ -75,7 +69,8 @@ export default function RoomOccupancyPage() {
             const borderColor = availability.get(room) === false ? "info.main" : availability.get(room) === true ? availabilityStates.get(room)?.vacancyReason === "works" ? "warning.main" : "success.main" : "grey.400";
             return <Paper component="article" key={room} aria-label={`Chambre ${room}`} variant="outlined" sx={{ p: 1.5, minWidth: 0, borderColor: "divider", borderTop: "4px solid", borderTopColor: borderColor }}>
               <Typography variant="h4" component="h3" sx={{ mb: 1, fontSize: 36, lineHeight: 1.2, fontWeight: 800 }}>{room}</Typography>
-              <RoomAvailabilityCheckbox room={room} availability={availabilityStates.get(room)!} inspection={inspection} inspectionPending={!!inspection && pendingIds.has(inspection.id)} />
+              {related.has(room) && <Chip label={"Liée à la " + exact} color="info" size="small" variant="outlined" />}
+              <RoomAvailabilityCheckbox room={room} day={day} availability={availabilityStates.get(room)!} inspection={inspection} inspectionPending={!!inspection && pendingIds.has(inspection.id)} />
             </Paper>;
           })}
         </Box>

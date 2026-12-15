@@ -106,8 +106,9 @@ test("mobile navigation separates technical problems and clutter, including afte
   await expect(cards).toHaveCount(1);
   await expect(cards).toHaveAccessibleName(`${repaired.location} · ${repaired.title}`);
   await page.getByRole("button", { name: "Ouvrir le menu" }).click();
-  await page.getByRole("link", { name: "État général de chambre", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "État général de chambre", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Chambres encombrées", exact: true }).click();
+  await expect(page).toHaveURL(/\/etat-general-de-chambre$/);
+  await expect(page.getByRole("heading", { name: "Chambres encombrées", exact: true })).toBeVisible();
   await expect(cards).toHaveCount(1);
   await expect(cards).toHaveAccessibleName(`${clutter.location} · ${clutter.title}`);
   await page.getByRole("group", { name: "Filtrer par état" }).getByRole("button", { name: "Résolu", exact: true }).click();

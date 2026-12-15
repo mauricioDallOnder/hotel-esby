@@ -55,7 +55,9 @@ test("chambre 323 · a repaired toilet and an obstructed radiator are confirmed 
   expect(response.status(), await response.text()).toBe(200);
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("article", { name: "Chambre 323", exact: true })).toContainText("1 problème technique");
-  await expect(page.getByRole("alert", { name: "Priorités incendie" })).toHaveCount(0);
+  const priorities = page.getByRole("alert", { name: "Priorités à contrôler" });
+  await expect(priorities).toContainText("Chauffage encombré");
+  await expect(priorities.getByRole("button", { name: "Chambre 323" })).toBeVisible();
   const after = await state(page);
   expect(after.issues).toHaveLength(2);
   expect(after.roomInspections).toHaveLength(1);
