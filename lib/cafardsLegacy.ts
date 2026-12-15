@@ -66,6 +66,8 @@ type Observation = {
 export function cafardSeedsFromIssues(issues: readonly Issue[]): CafardSeed[] {
   const grouped = new Map<string, { ids: Set<string>; observations: Observation[] }>();
   for (const issue of issues) {
+    // Modern visit notes are shared by all repairs. Only the inspection's bugs answer is a detection.
+    if (issue.history?.[0]?.inspectionId && !issue.roomFindings?.some(finding => finding.key === "bugs")) continue;
     const room = issueRoom(issue);
     if (!room || !rooms.includes(room)) continue;
     const description = clauses(issue.description), title = clauses(issue.title);

@@ -33,6 +33,10 @@ export const problemPresets = [
 export type ProblemType = typeof problemPresets[number]["id"];
 export type ProblemPreset = typeof problemPresets[number];
 
+// Room-wide conditions and identified appliances have their own checklist controls.
+export const extraProblemPresets = problemPresets.filter(preset =>
+  !["room_cluttered", "radiator_obstructed", "fridge_fault", "microwave_fault"].includes(preset.id));
+
 export function getProblemPreset(id?: string): ProblemPreset | undefined {
   return problemPresets.find(preset => preset.id === id);
 }

@@ -305,9 +305,7 @@ test("the ordinary Apps Script setup never enables notification callbacks automa
     const before = [...google.triggers];
     google.baseSetup();
     google.baseSetup();
-    const cleanup = google.triggers.filter(trigger => trigger.handler === "cleanResolvedIssuePhotos");
-    assert.deepEqual(cleanup.map(trigger => trigger.minutes), [60]);
-    assert.deepEqual(google.triggers.filter(trigger => trigger.handler !== "cleanResolvedIssuePhotos"), before);
+    assert.deepEqual(google.triggers, before, "Setup must neither schedule photo deletion nor alter existing triggers");
     assert.equal(google.props.get("LAUNDRY_PUSH_ENABLED"), undefined);
   }
 });

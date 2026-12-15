@@ -3,7 +3,8 @@ import { parseEntry, workEntrySchema, type Entry, type EntryChange, type RoomIns
 import { dependsOnEntry, sameWorkTarget, type PendingEntry } from "./entryQueue";
 import { latestCafardObservationId, latestWork, validateWorkEntry, validateWorkPredecessor } from "./work";
 import { submissionHash } from "./submissionHash";
-import { hasInspectionUpdates } from "./roomInspectionReceipt";
+import { hasInspectionCreations, hasInspectionUpdates } from "./roomInspectionReceipt";
+import { createdInspectionIssues } from "./roomIssueMatching";
 import { hasCollectedItemPhotoReceipt } from "./collectedItems";
 
 export type EntryRecoveryReview = {
@@ -28,8 +29,8 @@ export async function isCompleteEntryReceipt(item: PendingEntry, receipt: EntryC
   if (receipt.collection === "workEvents" && item.entry.type === "createWorkEvent")
     return hasCollectedItemPhotoReceipt(item.entry, receipt.record);
   return receipt.collection !== "roomInspections" || receipt.record.issueSyncVersion === 2 && typeof receipt.record.createdIssue === "boolean" &&
-    (!receipt.record.createdIssue || receipt.issue?.id === receipt.record.id) &&
-    item.entry.type === "createRoomInspection" && hasInspectionUpdates(receipt.record, receipt.updatedIssues, item.entry.issueLinks);
+    item.entry.type === "createRoomInspection" && hasInspectionCreations(receipt.record, receipt.issue, receipt.createdIssues, item.entry) &&
+    hasInspectionUpdates(receipt.record, receipt.updatedIssues, item.entry.issueLinks);
 }
 
 /** A successful live read is necessary, but an ID alone is not a receipt. */
@@ -47,7 +48,9 @@ export async function inspectEntryRecovery(item: PendingEntry, state: State, pen
       const record = sameId[0];
       const receipt = { collection, record,
         ...(item.entry.type === "createRoomInspection" ? {
-          issue: state.issues.find(issue => issue.id === record.id),
+          ...((record as RoomInspection).schemaVersion === 9
+            ? { createdIssues: createdInspectionIssues(record as RoomInspection, state.issues) }
+            : { issue: state.issues.find(issue => issue.id === record.id) }),
           ...(item.entry.issueLinks?.some(link => link.outcome) ? {
             updatedIssues: state.issues.filter(issue => (record as RoomInspection).relatedIssueIds?.includes(issue.id)),
           } : {}),
@@ -59,7 +62,7 @@ export async function inspectEntryRecovery(item: PendingEntry, state: State, pen
         const inspection = record as RoomInspection;
         if (inspection.issueSyncVersion !== 2 || typeof inspection.createdIssue !== "boolean" ||
           item.entry.type !== "createRoomInspection" || !hasInspectionUpdates(inspection, state.issues, item.entry.issueLinks) ||
-          inspection.createdIssue && !state.issues.some(issue => issue.id === inspection.id))
+          receipt.collection !== "roomInspections" || !hasInspectionCreations(inspection, receipt.issue, receipt.createdIssues, item.entry))
           return { ...base, kind: "partial", receipt, message: "Le contrôle est présent, mais la confirmation de son suivi technique est incomplète. Réessayez cet envoi d’origine pour terminer la synchronisation sans créer un autre contrôle." };
       }
       return { ...base, kind: "saved", receipt, message: "Cet envoi est déjà enregistré. Sa confirmation retire la copie en attente et conserve tout l’historique." };

@@ -73,8 +73,13 @@ export function cafardReportRows(state: State, start: string, end: string, scope
     const status: Status = resolved ? "resolu" : record.status === "signale" ? "ouvert" : "en_cours";
     // A report row never creates a maintenance issue. Photo references retain
     // their original authenticated collection, record ID and attachment index.
+    // Anchor the report to an event, never to the room number. A new detection
+    // after a resolution starts a new episode without discarding earlier history.
+    const events = record.history.filter(item => item.kind !== "initial");
+    const previousClosure = events.findIndex((item, index) => index > 0 && item.status === "resolu");
+    const first = events[previousClosure < 0 ? events.length - 1 : previousClosure - 1];
     const issue: Issue = {
-      id: "cafards:" + record.room, title, description, room: record.room, location: "Chambre " + record.room,
+      id: "cafards:" + (first?.id || record.lastEventId), title, description, room: record.room, location: "Chambre " + record.room,
       date: record.detectedOn || "", status, category: "Autre", priority: "normale", assignee: "", reportedBy: "",
       version: record.revision, createdAt: "", updatedAt: latest?.at || "", photoId: null, history: [],
     };

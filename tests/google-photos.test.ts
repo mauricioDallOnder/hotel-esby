@@ -8,6 +8,7 @@ import { createId, today } from "../lib/domain";
 test("Apps Script stores all photo links, serves each photo and preserves legacy records", () => {
   let saved: Record<string, unknown> | undefined;
   let savedLinks = "";
+  let stored: string[] = [];
   const files = new Map<string, { getId: () => string; getBlob: () => { getBytes: () => Buffer } }>();
   const context = vm.createContext({
     ContentService: { MimeType: { JSON: "json" }, createTextOutput: (text: string) => ({ setMimeType: () => JSON.parse(text) }) },
@@ -30,15 +31,28 @@ test("Apps Script stores all photo links, serves each photo and preserves legacy
       getFileById: (id: string) => files.get(id),
     },
     SpreadsheetApp: { flush() {} },
+    Sheets: { Spreadsheets: { batchUpdate({ requests }: { requests: { updateCells: {
+      start: { columnIndex: number }; rows: { values: { userEnteredValue: { stringValue: string } }[] }[];
+    } }[] }) {
+      for (const { updateCells } of requests) {
+        const values = updateCells.rows[0].values.map(cell => cell.userEnteredValue.stringValue);
+        stored.splice(updateCells.start.columnIndex, values.length, ...values);
+      }
+      saved = JSON.parse(stored.slice(10).map(chunk => chunk.slice(1)).join(""));
+      return { replies: requests.map(() => ({})) };
+    } } },
   });
   vm.runInContext(readFileSync("google-apps-script/Code.gs", "utf8"), context);
   context.records_ = () => saved ? [saved] : [];
   context.deletedAbsences_ = () => [];
   context.table_ = () => ({
+    getSheetId: () => 1,
     getLastRow: () => saved ? 2 : 1,
     getRange: () => ({
-      getValues: () => [[saved?.id]],
+      getValues: () => [[saved?.id, saved?.version]],
+      getFormulas: () => [[]],
       setNumberFormat: () => ({ setValues: ([row]: string[][]) => {
+        stored = row;
         saved = JSON.parse(row.slice(10).map((chunk) => chunk.slice(1)).join(""));
         savedLinks = row[8];
       } }),

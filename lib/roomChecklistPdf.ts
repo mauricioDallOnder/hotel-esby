@@ -202,7 +202,7 @@ export function buildRoomChecklist(options: Options) {
     if (record) {
       const findings = roomFindings(record);
       const technicalDetails = findings.map(finding => {
-        const check = finding.key === microwaveFunctionCheck.key ? microwaveFunctionCheck.label : roomChecks.find(item => item.key === finding.key)?.label || finding.key;
+        const check = finding.key === microwaveFunctionCheck.key ? microwaveFunctionCheck.label : roomChecks.find(item => item.key === finding.key)?.label || finding.label;
         const label = finding.label === check || finding.label.startsWith(`${check} :`) ? finding.label : `${check} : ${finding.label}`;
         return [label, finding.inventoryItem?.number, finding.description && !finding.label.includes(finding.description) ? finding.description : ""].filter(Boolean).join(" - ");
       }).join("\n");

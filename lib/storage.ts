@@ -6,8 +6,8 @@ import { occupancyImportSchema } from "./occupancyImport";
 import { today } from "./domain";
 import { planOccupancyImport, validateWorkEntry, validateWorkPredecessor } from "./work";
 import { commandOperation, hasCommandReceipt, isCommandReplay, stampCommandReceipt } from "./commandReceipt";
-import { isRoomCondition, originalIssueInspection, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
-import { hasInspectionUpdates } from "./roomInspectionReceipt";
+import { createdInspectionIssues, isRoomCondition, originalIssueInspection, prepareRoomInspection, validateInspectionInventory, validateRoomIssuePlan } from "./roomIssueMatching";
+import { hasInspectionCreations, hasInspectionUpdates } from "./roomInspectionReceipt";
 import { hasCollectedItemPhotoReceipt } from "./collectedItems";
 import type { PhotoCollection } from "./photos";
 import { ReadCache } from "./readCache";
@@ -126,7 +126,7 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’import des séjours.", 503);
     if (!result.ok && ["commitCollectedItemPhotos", "collectedItemPhoto"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer les photos des objets récupérés.", 503);
-    if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitRoomInspectionV6", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
+    if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitRoomInspectionV6", "commitRoomInspectionV7", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError(["commitIssueV2", "commitIssueV3", "commitIssueV4"].includes(String(payload.action))
         ? "Mettez à jour et redéployez le fichier Google Apps Script avant d’enregistrer ce problème. Votre demande est conservée sur cet appareil."
         : "Mettez à jour et redéployez le fichier Google Apps Script avant de synchroniser ces modifications. Elles restent conservées sur cet appareil.", 503);
@@ -385,7 +385,7 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
     try {
       // Deployed V5 already checks explicit item IDs and versions under lock. Check
       // legacy or cross-key condition links here too while older deployments are in use.
-      if (change.collection === "roomInspections" && change.record.issueLinks?.some(link =>
+      if (change.collection === "roomInspections" && change.record.schemaVersion !== 9 && change.record.issueLinks?.some(link =>
         isRoomCondition(link) && (!link.outcome || link.findingKey !== link.key))) {
         const state = await readState({ fresh: true });
         if (!state.roomInspections?.some(stored => stored.id === entry.id)) {
@@ -394,7 +394,8 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
         }
       }
       const protectedPredecessor = change.collection === "workEvents" && change.record.expectedPreviousEventId !== undefined;
-      const action = change.collection === "roomInspections" ? change.record.schemaVersion === 8 ? "commitRoomInspectionV6" : change.record.schemaVersion === 7 ? "commitRoomInspectionV5"
+      const action = change.collection === "roomInspections" ? change.record.schemaVersion === 9 ? "commitRoomInspectionV7"
+        : change.record.schemaVersion === 8 ? "commitRoomInspectionV6" : change.record.schemaVersion === 7 ? "commitRoomInspectionV5"
         : (change.record.schemaVersion || 1) >= 6 ? "commitRoomInspectionV4" : "commitRoomInspectionV3"
         : change.collection === "workEvents" ? photosData.length ? "commitCollectedItemPhotos"
           : change.record.kind === "laundryCycle" ? protectedPredecessor ? "commitLaundryCycleV3" : "commitLaundryCycleV2"
@@ -408,7 +409,8 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
       if (change.collection === "roomInspections" && (receipt.collection !== "roomInspections" || receipt.record.issueSyncVersion !== 2))
         throw new DomainError("Mettez à jour le déploiement Apps Script pour éviter les anomalies en double.", 503);
       if (change.collection === "roomInspections" && receipt.collection === "roomInspections" &&
-        (typeof receipt.record.createdIssue !== "boolean" || (receipt.record.createdIssue && receipt.issue?.id !== entry.id) ||
+        (typeof receipt.record.createdIssue !== "boolean" || entry.type !== "createRoomInspection" ||
+        !hasInspectionCreations(receipt.record, receipt.issue, receipt.createdIssues, entry) ||
         !hasInspectionUpdates(receipt.record, receipt.updatedIssues, change.record.issueLinks)))
         throw new DomainError("Le suivi des anomalies de ce contrôle n’est pas confirmé. Réessayez le même envoi.", 503);
       return receipt;
@@ -424,7 +426,9 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
     if (existing.submissionHash !== submissionHash) throw new DomainError("Ce numéro d’enregistrement existe avec un contenu différent.", 409);
     if (entry.type === "createRoomInspection" && "checks" in existing) {
       const updatedIssues = state.issues.filter(issue => existing.issueLinks?.some(link => link.outcome && link.issueId === issue.id));
-      return { collection: "roomInspections", record: existing, issue: state.issues.find(i => i.id === existing.id),
+      return { collection: "roomInspections", record: existing,
+        ...(existing.schemaVersion === 9 ? { createdIssues: createdInspectionIssues(existing, state.issues) }
+          : { issue: state.issues.find(i => i.id === existing.id) }),
         ...(updatedIssues.length ? { updatedIssues } : {}) };
     }
     return { collection, record: existing } as EntryChange;
@@ -444,7 +448,10 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
       throw new DomainError("Le numéro du contrôle est déjà utilisé par une anomalie.", 409);
     try {
       const plan = prepareRoomInspection(change.issue, change.record, state.issues);
-      change.issue = plan.issue;
+      if (plan.createdIssues) {
+        delete change.issue;
+        change.createdIssues = plan.createdIssues;
+      } else change.issue = plan.issue;
       if (plan.updatedIssues.length) {
         change.updatedIssues = plan.updatedIssues;
         const updates = new Map(plan.updatedIssues.map(issue => [issue.id, issue]));
@@ -468,10 +475,10 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
   
   if (change.collection === "roomInspections") {
     state.roomInspections = [...(state.roomInspections || []), change.record];
-    if (change.issue) {
-      change.issue.photoIds = change.record.photoIds;
-      change.issue.photoId = change.record.photoId;
-      state.issues.push(change.issue);
+    for (const issue of change.createdIssues || (change.issue ? [change.issue] : [])) {
+      issue.photoIds = change.record.photoIds;
+      issue.photoId = change.record.photoId;
+      state.issues.push(issue);
     }
   }
   else if (change.collection === "workEvents") state.workEvents = [...(state.workEvents || []), change.record];
@@ -492,6 +499,7 @@ export async function importOccupancy(input: unknown): Promise<{ records: WorkEv
     type: "createWorkEvent", kind: "roomAvailability", id: crypto.randomUUID(), targetId: row.room, room: row.room,
     date: command.date, occurredAt: now, actor: command.actor, notes: "", free: row.status !== "occupied",
     ...(row.status === "occupied" ? { guestName: row.guestName, stayUntil: row.stayUntil } : { vacancyReason: row.status }),
+    ...(row.linkedRooms ? { linkedRooms: row.linkedRooms } : {}),
     expectedPreviousEventId: row.expectedPreviousEventId, expectedRevision: 0,
     version: 1, updatedAt: now, occupancyImportId: command.id, submissionHash,
   }));
@@ -502,7 +510,8 @@ export async function importOccupancy(input: unknown): Promise<{ records: WorkEv
           records.some(expected => !receipt.records.some(actual => actual.room === expected.room &&
             actual.occupancyImportId === command.id && actual.submissionHash === submissionHash &&
             actual.free === expected.free && actual.vacancyReason === expected.vacancyReason &&
-            actual.guestName === expected.guestName && actual.stayUntil === expected.stayUntil)))
+            actual.guestName === expected.guestName && actual.stayUntil === expected.stayUntil &&
+            JSON.stringify(actual.linkedRooms) === JSON.stringify(expected.linkedRooms))))
         throw new DomainError("La confirmation de l’import est incomplète. Réessayez le même import.", 503);
       return receipt;
     } finally { stateCache.clear(); }

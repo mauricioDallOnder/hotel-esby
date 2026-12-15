@@ -190,6 +190,7 @@ export type Event = {
   commandId?: string;
   commandHash?: string;
   inspectionId?: string;
+  inspectionDate?: string;
   findingStates?: { key: string; status: Status }[];
   findingDetails?: { key: string; label: string; problemType?: string; description?: string }[];
 };
@@ -356,6 +357,16 @@ export function emptyInspection(
   };
 }
 
+/** Preview and save must compare the same open findings, including partial repairs. */
+export function issueUpdateCandidate(current: Issue, command: Extract<Command, { type: "updateIssue" }>): Issue {
+  const individual = updatedIssueFindings(current, command.status, command.findingStates, command.findingDetails);
+  const textChanged = current.title !== command.fields.title || current.description !== command.fields.description;
+  return { ...current, ...command.fields, ...individual, room: issueRoom(command.fields),
+    ...(command.distinctFromIssueIds ? { distinctFromIssueIds: command.distinctFromIssueIds, distinctReason: command.distinctReason } : {}),
+    ...(command.findingDetails ? { roomFindingsActive: true } : textChanged && current.roomFindings?.length ? { roomFindingsActive: false } : {}),
+  };
+}
+
 export function applyCommand(
   state: State,
   input: Command,
@@ -452,12 +463,7 @@ export function applyCommand(
 
     const findingError = validateIssueFindingUpdate(current, command.status, command.findingStates, command.findingDetails);
     if (findingError) throw new DomainError(findingError, 409);
-    const individual = updatedIssueFindings(current, command.status, command.findingStates, command.findingDetails);
-    const textChanged = current.title !== command.fields.title || current.description !== command.fields.description;
-    const candidate: Issue = { ...current, ...command.fields, ...individual, room: issueRoom(command.fields),
-      ...(command.distinctFromIssueIds ? { distinctFromIssueIds: command.distinctFromIssueIds, distinctReason: command.distinctReason } : {}),
-      ...(command.findingDetails ? { roomFindingsActive: true } : textChanged && current.roomFindings?.length ? { roomFindingsActive: false } : {}),
-    };
+    const candidate = issueUpdateCandidate(current, command);
     const distinctionError = validateIssueDistinction(candidate, state.issues, current);
     if (distinctionError) throw new DomainError(distinctionError, 409);
     if (shouldCheckIssueDuplicate(candidate, current)) {
