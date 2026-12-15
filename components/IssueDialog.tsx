@@ -4,7 +4,7 @@ import { Alert, Box, Button, Collapse, Dialog, DialogActions, DialogContent, Dia
 import PhotoCameraOutlined from "@mui/icons-material/PhotoCameraOutlined";
 import { useAppContext } from "@/context/AppContext";
 import { preparePhotos, type PhotoProgress } from "@/lib/photos";
-import { categories, commandSchema, displayDate, issuePhotoIds, issueResponsible, MAX_ISSUE_PHOTOS, createId, priorities, statuses, today, type Issue, type IssueFields, type Status } from "@/lib/domain";
+import { categories, commandSchema, displayDate, issuePhotoIds, issueResponsible, issueUpdateCandidate, MAX_ISSUE_PHOTOS, createId, priorities, statuses, today, type Issue, type IssueFields, type Status } from "@/lib/domain";
 import { duplicateRoomIssueMessage, findDuplicateOpenIssue, isCafardTechnicalReport, issueRoom, openRoomIssues, shouldCheckIssueDuplicate } from "@/lib/roomIssueMatching";
 import { getProblemPreset, problemPresets } from "@/lib/problemPresets";
 import { cafardCases, emptyCafardCase, type CafardCase } from "@/lib/cafards";
@@ -198,15 +198,20 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
   const room = issueRoom({ location: fields.location });
   const validCafardRoom = !!room && rooms.includes(room);
   const known = !issue && room ? openRoomIssues(issues, room) : [];
-  const candidate = issue ? { ...issue, ...fields, room, status, distinctFromIssueIds, distinctReason,
-    ...(fields.title !== initial.title || fields.description !== initial.description ? { roomFindingsActive: false } : {}) }
-    : { ...fields, id, distinctFromIssueIds, distinctReason };
+  const command = issueDraftCommand(snapshot, currentIssue);
+  const edited = currentIssue && command.type === "updateIssue" ? issueUpdateCandidate(currentIssue, command) : undefined;
+  const candidate = edited || { ...(command.type === "createIssue" ? command.fields : fields), id, distinctFromIssueIds, distinctReason };
   const cafardReport = !issue && (cafardMode || isCafardTechnicalReport(candidate));
   const presetSelected = !issue && !!fields.problemType && fields.problemType !== "other";
   const cafardRecords = useMemo(() => cafardCases(roomHistory, workEvents, cafardSeedsFromIssues(issues)), [roomHistory, workEvents, issues]);
   const existingCafard = room ? cafardRecords.find(record => record.room === room) : undefined;
-  const checkDuplicate = !readOnly && (!issue || shouldCheckIssueDuplicate({ ...issue, ...fields, room, status }, issue));
+  const checkDuplicate = !readOnly && !stale && !frozen && (!edited || shouldCheckIssueDuplicate(edited, currentIssue));
   const duplicate = checkDuplicate && !cafardReport ? findDuplicateOpenIssue(candidate, issues) : undefined;
+  const newDistinction = distinctFromIssueIds.some(id => !currentIssue?.distinctFromIssueIds?.includes(id));
+  function resetDistinction() {
+    setDistinctFromIssueIds(currentIssue?.distinctFromIssueIds || []);
+    setDistinctReason(currentIssue?.distinctReason || "");
+  }
   function changeStatus(next: Status) {
     setStatus(next);
     setFindingStates(current => current.map(finding => ({ ...finding, status: next })));
@@ -234,7 +239,10 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
     setDistinctFromIssueIds(fresh.distinctFromIssueIds); setDistinctReason(fresh.distinctReason); setCustomTitle(fresh.customTitle);
     setError("");
   }
-  function change<K extends keyof IssueFields>(key: K, value: IssueFields[K]) { setFields(current => ({ ...current, [key]: value })); }
+  function change<K extends keyof IssueFields>(key: K, value: IssueFields[K]) {
+    if (newDistinction && key === "location" && room !== issueRoom({ location: value || "" })) resetDistinction();
+    setFields(current => ({ ...current, [key]: value }));
+  }
   function changeTitle(title: string) {
     setCustomTitle(title);
     setFields(current => ({ ...current, title,
@@ -266,6 +274,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
   }
   function selectProblem(problemType: string) {
     if (busy || processing) return;
+    if (newDistinction && problemType !== fields.problemType) resetDistinction();
     setError(""); setFeedback("");
     if (problemType === "cafards") {
       setCafardMode(true);
@@ -299,7 +308,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
     if (!attempt && stale) { showError("Cette fiche a changé. Rechargez sa version actuelle en conservant votre note avant de continuer."); return; }
     if (!attempt && cafardReport) { openCafardFollowup(); return; }
     if (!attempt && duplicate) { showError(duplicateRoomIssueMessage(duplicate)); return; }
-    const parsed = commandSchema.safeParse(issueDraftCommand(snapshot, currentIssue));
+    const parsed = commandSchema.safeParse(command);
     if (!parsed.success) {
       if (parsed.error.issues.some(i => i.path[0] === "fields")) setDetailsOpen(true);
       showError(issue ? "Vérifiez les champs obligatoires : titre, lieu, description, nom de la personne qui saisit l’intervention et note d’intervention." : "Vérifiez les champs obligatoires : titre, lieu, description, nom de la personne qui signale et date du constat.");
@@ -372,11 +381,14 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
             {duplicate && <Alert severity="warning">
               {duplicateRoomIssueMessage(duplicate)}
               <Button color="inherit" disabled={busy || processing || frozen} onClick={() => openExisting(duplicate)} sx={{ display: "flex", mt: 1 }}>Ouvrir le signalement existant</Button>
-              <Button color="inherit" disabled={busy || processing || frozen} onClick={() => setDistinctFromIssueIds(values => [...new Set([...values, duplicate.id])])} sx={{ display: "flex", mt: 1 }}>Il s’agit d’un autre équipement</Button>
+               <Button color="inherit" disabled={busy || processing || frozen} onClick={() => setDistinctFromIssueIds(values => [...new Set([...values, duplicate.id])])} sx={{ display: "flex", mt: 1 }}>{issue ? "Il s’agit d’un autre problème" : "Créer une fiche distincte"}</Button>
             </Alert>}
-            {!!distinctFromIssueIds.length && !readOnly && <TextField required disabled={busy || processing || frozen} label="Équipement différent : précisez l’emplacement ou le repère" value={distinctReason} multiline minRows={2}
-              helperText="Cette précision sera conservée pour distinguer les suivis. Exemple : autre prise, sur le mur sud. Au moins 8 caractères."
-              onChange={event => setDistinctReason(event.target.value)} slotProps={{ htmlInput: { minLength: 8, maxLength: 1000 } }} />}
+            {newDistinction && !readOnly ? <Stack spacing={1}>
+              <TextField required disabled={busy || processing || frozen} label="Défaut ou emplacement distinct" value={distinctReason} multiline minRows={2}
+                helperText="Précisez ce qui distingue ce problème, même sur le même équipement. Au moins 8 caractères."
+                onChange={event => setDistinctReason(event.target.value)} slotProps={{ htmlInput: { minLength: 8, maxLength: 1000 } }} />
+              <Button disabled={busy || processing || frozen} onClick={resetDistinction}>Revoir les correspondances</Button>
+            </Stack> : !!distinctReason && <Typography variant="body2">Défaut ou emplacement distinct · {distinctReason}</Typography>}
             {issue && <><IssueBadges issue={issue} /><Typography variant="body2" sx={{ fontWeight: 600 }}>Responsable : {issueResponsible(issue) || "Non renseigné"}</Typography><Typography variant="caption" color="text.secondary">Signalée le {displayDate(issue.date)}</Typography></>}
             {readOnly && <Typography variant="body2" color="text.secondary">La direction gère les interventions et les changements d’état.</Typography>}
             {readOnly && issue?.roomFindingsActive === false && <Typography variant="caption">La fiche a été corrigée. Les constats ci-dessous proviennent du contrôle d’origine.</Typography>}
@@ -490,7 +502,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
         </DialogContent>
         <DialogActions sx={{ p: 2, flexWrap: "wrap", gap: 1 }}>
           <Button disabled={busy || processing} onClick={close}>{readOnly ? "Fermer" : "Annuler"}</Button>
-          {!readOnly && <Button disabled={busy || processing || (!attempt && (stale || !!duplicate || (distinctFromIssueIds.length > 0 && distinctReason.trim().length < 8) || (cafardReport && !validCafardRoom)))} variant="contained" type="submit">{busy ? "Enregistrement…" : attempt ? "Réessayer le même envoi" : cafardReport ? "Continuer dans le suivi des cafards" : issue ? "Enregistrer le suivi" : "Enregistrer l’anomalie"}</Button>}
+          {!readOnly && <Button disabled={busy || processing || (!attempt && (stale || !!duplicate || (newDistinction && distinctReason.trim().length < 8) || (cafardReport && !validCafardRoom)))} variant="contained" type="submit">{busy ? "Enregistrement…" : attempt ? "Réessayer le même envoi" : cafardReport ? "Continuer dans le suivi des cafards" : issue ? "Enregistrer le suivi" : "Enregistrer l’anomalie"}</Button>}
         </DialogActions>
       </Box>
     </Dialog>

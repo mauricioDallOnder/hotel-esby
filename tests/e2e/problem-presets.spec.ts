@@ -46,6 +46,7 @@ async function fixture(page: Page, initialIssues: Issue[] = [], initialWork: Wor
       data.roomInspections!.push(receipt.record);
       data.issues = data.issues.map(issue => receipt.updatedIssues?.find(updated => updated.id === issue.id) || issue);
       if (receipt.issue) data.issues.push(receipt.issue);
+      if (receipt.createdIssues) data.issues.push(...receipt.createdIssues);
       return route.fulfill({ json: receipt });
     }
     expect(entry.type).toBe("createWorkEvent");
@@ -219,6 +220,52 @@ test("a possible duplicate needs an explicit choice and an unspecified broken it
   await expect.poll(() => api.entries.length).toBe(1);
   expect(api.data.issues).toHaveLength(2);
   expect(api.data.roomInspections![0].relatedIssueIds).toEqual([socket.id]);
+});
+
+test("several faults on one checklist keep separate links and leave a similar manual report untouched", async ({ page }) => {
+  const manual = issue({ problemType: "electrical_socket", title: socketLabel });
+  const api = await fixture(page, [manual]);
+  const dialog = await openRoom(page);
+  await select(page, dialog, "Problème constaté · État du mobilier et des équipements", socketLabel);
+  const add = dialog.getByRole("button", { name: "Ajouter un autre problème technique" });
+  await add.click();
+  await select(page, dialog, "Problème supplémentaire 1", "Fuite d’eau");
+  await dialog.getByLabel(/^Détail ou emplacement · 1/).fill("Flexible de douche percé");
+  await add.click();
+  await select(page, dialog, "Problème supplémentaire 2", "Fuite d’eau");
+  await dialog.getByLabel(/^Détail ou emplacement · 2/).fill("Joint du lavabo");
+  await finishRoomAnswers(dialog);
+  await select(page, dialog, "Associer au problème existant · État du mobilier et des équipements", "Créer une fiche distincte");
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true }).click();
+  await expect.poll(() => api.data.issues.length).toBe(4);
+  expect(api.data.issues.find(item => item.id === manual.id)).toEqual(manual);
+  const saved = api.data.roomInspections![0];
+  expect(saved.distinctProblemKeys).toEqual(["damage"]);
+  expect(saved.extraProblems?.map(extra => extra.description)).toEqual(["Flexible de douche percé", "Joint du lavabo"]);
+  expect(new Set(saved.issueAssociations?.map(link => link.issueId)).size).toBe(3);
+  for (const extra of saved.extraProblems!) {
+    const association = saved.issueAssociations!.find(link => link.key === extra.id);
+    expect(api.data.issues.find(item => item.id === association!.issueId)?.description).toContain(extra.description);
+  }
+});
+
+test("a manual problem may be distinguished from another fault on the same equipment", async ({ page }) => {
+  const existing = issue({ title: socketLabel, problemType: "electrical_socket", description: socketLabel });
+  const api = await fixture(page, [existing]);
+  await page.goto("/anomalies");
+  await page.getByRole("button", { name: "Signaler une anomalie", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Signaler une anomalie", exact: true });
+  await select(page, dialog, "Problème constaté", socketLabel);
+  await dialog.getByLabel(/^Lieu précis/).fill("Chambre 325");
+  await dialog.getByLabel(/^Signalé par/).fill("Agent de test");
+  await dialog.getByRole("button", { name: "Créer une fiche distincte" }).click();
+  await dialog.getByLabel(/^Défaut ou emplacement distinct/).fill("Boîtier fendu sur la même prise");
+  await dialog.getByRole("button", { name: "Enregistrer l’anomalie" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(api.data.issues).toHaveLength(2);
+  expect(api.data.issues[0]).toEqual(existing);
+  expect(api.data.issues[1]).toMatchObject({ distinctFromIssueIds: [existing.id], distinctReason: "Boîtier fendu sur la même prise" });
 });
 
 test("cafards opens the existing follow-up and returns to the same technical text and photos", async ({ page }) => {

@@ -5,6 +5,7 @@ import { useAppContext } from "@/context/AppContext";
 import { useEntries } from "@/context/EntriesContext";
 import { ConnectionBar, PageTitle } from "@/components/HotelUI";
 import { RoomHistoryDialog } from "@/components/RoomHistoryDialog";
+import { RoomPriorities } from "@/components/RoomPriorities";
 import { RoomInspectionDialog } from "@/components/RoomInspectionDialog";
 import { RoomChecklistPrintDialog } from "@/components/RoomChecklistPrintDialog";
 import { displayDate, today } from "@/lib/domain";
@@ -16,6 +17,7 @@ import { defaultIssueFilters, selectIssues } from "@/lib/issueView";
 import { RoomAvailabilityCheckbox } from "@/components/RoomAvailabilityCheckbox";
 import { useWorkEvents } from "@/lib/useWorkEvents";
 import { roomAvailabilityView } from "@/lib/roomAvailabilityView";
+import { searchRooms } from "@/lib/roomSearch";
 import { useDeviceDraft } from "@/lib/useDeviceDraft";
 
 type Preferences = { version?: 2; dailyGoal: number; intervalDays: number; deferredDay: string; deferred: string[]; extendedDay?: string; extendedGoal?: number };
@@ -108,8 +110,8 @@ export default function RoomsPage() {
     changePreference({ extendedDay: day, extendedGoal: Math.min(rotation.total, Math.max(rotation.goal, rotation.done.length) + extraCount) });
     setMessage(`${extraCount} chambre(s) ajoutée(s) à la tournée d’aujourd’hui. Votre objectif habituel reste ${usualGoal} par jour.`);
   }
-  function showRooms(nextFilter: keyof typeof filters, floor = "all") {
-    setSearch(""); setGroup(floor); setFilter(nextFilter);
+  function showRooms(nextFilter: keyof typeof filters) {
+    setSearch(""); setGroup("all"); setFilter(nextFilter);
     document.getElementById("room-checklist-filters")?.scrollIntoView({ block: "start" });
   }
   function deferRoom() {
@@ -126,8 +128,7 @@ export default function RoomsPage() {
     catch (error) { setExportError((error as Error).message); }
     finally { setExporting(false); }
   }
-  const matchingGroups = roomGroups.filter(g => group === "all" || group === g.label)
-    .map(g => ({ ...g, rooms: g.rooms.filter(n => n.includes(search.trim())) }));
+  const { groups: matchingGroups, exact, related } = searchRooms(availabilityStates, day, search, group);
   const scopedGroups = matchingGroups.map(g => ({ ...g, rooms: g.rooms.filter(n => eligible.has(n)) }));
   const outsideTour = filter === "all" ? matchingGroups.flatMap(g => g.rooms.filter(n => !eligible.has(n))) : [];
   const scopedRooms = scopedGroups.flatMap(g => g.rooms);
@@ -155,6 +156,7 @@ export default function RoomsPage() {
     <Stack spacing={3}>
       {message && <Alert severity="info" onClose={() => setMessage("")}>{message}</Alert>}
       {preferences.error && <Alert severity="error">{preferences.error}</Alert>}
+      <RoomPriorities issues={issues} />
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, borderColor: "primary.main", bgcolor: "action.hover" }}>
         <Stack spacing={2}>
           <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
@@ -217,24 +219,6 @@ export default function RoomsPage() {
           </details>}
         </Stack>
       </Paper>
-      <Paper component="section" aria-label="Couverture par étage" variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
-        <Stack spacing={1.5}>
-          <Typography variant="h6" component="h2">Couverture par étage</Typography>
-          <Typography variant="body2"><strong>{rotation.covered} / {rotation.total}</strong> chambres de la tournée avec un contrôle complet dans les {rotation.interval} derniers jours.</Typography>
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: 1 }}>
-            {roomGroups.map(floor => {
-              const active = floor.rooms.filter(n => eligible.has(n));
-              const remaining = active.filter(n => uncovered.has(n)).length;
-              return <Box key={floor.label} sx={{ p: 1.5, border: 1, borderRadius: 1, borderColor: "divider" }}>
-                <Typography variant="subtitle2">{floor.label}</Typography>
-                <Typography variant="body2">{active.length - remaining} / {active.length} contrôlées</Typography>
-                {remaining > 0 && <Button size="small" onClick={() => showRooms("uncovered", floor.label)}
-                  aria-label={`Voir les ${remaining} chambres à couvrir · ${floor.label}`}>Voir les chambres à couvrir ({remaining})</Button>}
-              </Box>;
-            })}
-          </Box>
-        </Stack>
-      </Paper>
       <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }}>
         <Button variant="outlined" onClick={() => setHistoryRoom("all")}>Historique de tous les contrôles</Button>
         <Button variant="outlined" onClick={() => setPrinting(true)}>Imprimer le checklist (PDF)</Button>
@@ -244,7 +228,8 @@ export default function RoomsPage() {
       <Stack spacing={1.5} id="room-checklist-filters" sx={{ scrollMarginTop: 88 }}>
         <Typography variant="body2" color="text.secondary">La tournée inclut les chambres occupées et celles dont l’occupation reste à renseigner.</Typography>
         <Typography variant="caption" color="text.secondary">Décochez « Occupée », choisissez « Libre » ou « En travaux », puis enregistrez. Une observation peut être ajoutée. Un trait indique une occupation inconnue.</Typography>
-        <TextField label="Rechercher une chambre" value={search} onChange={e => setSearch(e.target.value)} slotProps={{ htmlInput: { inputMode: "numeric" } }} />
+        <TextField label="Rechercher une chambre" placeholder="Numéro de chambre ou nom de l’occupant" type="search"
+          value={search} onChange={e => setSearch(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
         <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }} role="group" aria-label="Filtrer par étage">{["all", ...roomGroups.map(g => g.label)].map(g => <Chip key={g} label={g === "all" ? "Tous les étages" : g} onClick={() => setGroup(g)} aria-pressed={group === g} color={group === g ? "primary" : "default"} variant={group === g ? "filled" : "outlined"} />)}</Stack>
         <Box role="group" aria-label="Filtrer par occupation" sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(3, minmax(0, 1fr))" }, gap: 1 }}>
           {occupancyFilters.map(key => <Button key={key} onClick={() => setFilter(key)} aria-label={`${filters[key]} : ${counts[key]}`}
@@ -280,13 +265,14 @@ export default function RoomsPage() {
             return <Paper component="article" key={n} aria-label={`Chambre ${n}`} variant="outlined" sx={{ p: 1.5, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", borderColor: "divider", borderTop: "4px solid", borderTopColor: borderColor }}>
               <Stack spacing={1} sx={{ flex: 1 }}>
                 <Stack direction="row" useFlexGap sx={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1 }}><Typography variant="h4" component="h3" sx={{ fontSize: 36, lineHeight: 1.2, fontWeight: 800 }}>{n}</Typography>{confirmedToday.has(n) && <Chip label="Fait" color="success" size="small" />}</Stack>
+                {related.has(n) && <Chip label={"Liée à la " + exact} color="info" size="small" variant="outlined" />}
                 <Typography variant="caption">{detail.lastComplete ? `Contrôle complet : ${displayDate(detail.lastComplete)}` : "Sans contrôle complet"}</Typography>
                 {record && !completeRoomInspection(record) && <Typography variant="caption" color="text.secondary">Visite partielle : {displayDate(record.date)}</Typography>}
                 {detail.reason === "overdue" && <Typography variant="caption" color="warning.main">Contrôle complet en retard</Typography>}
                 {priority && <Typography variant="caption" color="warning.main" sx={{ fontWeight: 700 }}>Mauvais état · suivi à faire</Typography>}
                 {detail.waitingUntil && <Typography variant="caption" color="text.secondary">Mauvais état · suivi le {displayDate(detail.waitingUntil)}</Typography>}
                 {detail.reason === "scheduled" && detail.dueOn && !detail.waitingUntil && <Typography variant="caption" color="text.secondary">Prochain contrôle : {displayDate(detail.dueOn)}</Typography>}
-                <RoomAvailabilityCheckbox room={n} availability={availabilityStates.get(n)!} inspection={record} inspectionPending={!!record && pendingIds.has(record.id)} />
+                <RoomAvailabilityCheckbox room={n} day={day} availability={availabilityStates.get(n)!} inspection={record} inspectionPending={!!record && pendingIds.has(record.id)} />
                 {record?.occupied === false && <Typography variant="caption">Dernier contrôle · Ménage {cleaningText(record).toLowerCase()}</Typography>}
                 {open.technical > 0 && <Chip label={`${open.technical} problème${open.technical > 1 ? "s" : ""} technique${open.technical > 1 ? "s" : ""}`} color="warning" size="small" variant="outlined" sx={{ maxWidth: "100%", height: "auto", minHeight: 24, "& .MuiChip-label": { whiteSpace: "normal", lineHeight: 1.4, py: 0.25 } }} />}
                 {open.room_clutter > 0 && <Chip label="Chambre encombrée" color="warning" size="small" variant="outlined" />}

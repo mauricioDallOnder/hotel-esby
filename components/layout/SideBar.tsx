@@ -11,37 +11,7 @@ import ListItemText from "@mui/material/ListItemText";
 import Toolbar from "@mui/material/Toolbar";
 import Typography from "@mui/material/Typography";
 
-const menuItems = [
-  {
-    label: "Vue d’ensemble",
-    path: "/",
-  },
-  {
-    label: "Chambres",
-    path: "/checklist",
-    relatedPaths: ["/occupation"],
-  },
-  { label: "Inventaire des équipements", path: "/inventaire" },
-  { label: "Lingerie", path: "/lingerie" },
-  { label: "Objets récupérés", path: "/objets-recuperes" },
-  { label: "Absences et départs", path: "/familles" },
-  /* Menu masqué temporairement : décommenter pour réactiver.
-  {
-    label: "Tâches du jour",
-    path: "/quotidien",
-  },
-  */
-  {
-    label: "Problèmes techniques",
-    path: "/anomalies",
-  },
-  { label: "État général de chambre", path: "/etat-general-de-chambre" },
-  { label: "Suivi des cafards", path: "/cafards" },
-  {
-    label: "Rapports",
-    path: "/relatorios",
-  },
-];
+import { menuItems } from "./navigation";
 
 type SidebarProps = {
   drawerWidth: number;

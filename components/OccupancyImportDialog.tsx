@@ -85,7 +85,11 @@ export function OccupancyImportDialog({ onClose, onImported }: { onClose: () => 
             <TableHead><TableRow>{["Chambre", "Occupation", "Occupant", "Jusqu’au"].map(label => <TableCell key={label}>{label}</TableCell>)}</TableRow></TableHead>
             <TableBody>{preview.batch.rows.map(row => <TableRow key={row.room}>
               <TableCell component="th" scope="row">{row.room}</TableCell><TableCell>{labels[row.status]}</TableCell>
-              <TableCell sx={{ overflowWrap: "anywhere" }}>{row.guestName}</TableCell><TableCell>{row.stayUntil && displayDate(row.stayUntil)}</TableCell>
+              <TableCell sx={{ overflowWrap: "anywhere" }}>{row.guestName}
+                {row.linkedRooms && <Typography component="div" variant="caption" color="primary">
+                  Chambres liées · {row.linkedRooms.join(", ")}
+                </Typography>}
+              </TableCell><TableCell>{row.stayUntil && displayDate(row.stayUntil)}</TableCell>
             </TableRow>)}</TableBody>
           </Table>
         </TableContainer>

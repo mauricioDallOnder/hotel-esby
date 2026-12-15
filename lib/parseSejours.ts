@@ -2,6 +2,7 @@ import { DOMParser, type Document, type Element } from "@xmldom/xmldom";
 import { strFromU8, unzipSync } from "fflate";
 import type { OccupancyImportRow } from "./occupancyImport";
 import { rooms } from "./rooms";
+import { unconfirmedRoomLinks } from "./work";
 
 type StayRow = Omit<OccupancyImportRow, "expectedPreviousEventId">;
 export type SejoursReport = { date: string; rows: StayRow[]; ignoredRooms: string[] };
@@ -70,14 +71,19 @@ function readStyles(styles: Document) {
   });
 }
 
-// Le libellé du planning peut se terminer par les numéros des chambres de la famille.
-function guestLabel(label: string) {
+// Preserve the explicit group printed after the name. A single room suffix
+// or an incomplete, ambiguous list is not a family identifier.
+function guestLabel(label: string, room: string) {
+  let linkedRooms: string[] | undefined;
   const name = label.replace(/(?:[\s/-]+\d{3})+[\s/-]*$/, suffix => {
-    const numbers = suffix.match(/\d{3}/g) || [];
-    return numbers.every(n => rooms.includes(n)) ? "" : suffix;
+    const numbers: string[] = suffix.match(/\d{3}/g) || [];
+    if (!numbers.every(n => rooms.includes(n))) return suffix;
+    if (numbers.length > 1 && numbers.includes(room) && new Set(numbers).size === numbers.length)
+      linkedRooms = numbers.sort();
+    return "";
   }).trim();
   if (!name || name.length > 200) throw Error("Vérifiez le nom du résident indiqué sur le planning.");
-  return name;
+  return { guestName: name, ...(linkedRooms ? { linkedRooms } : {}) };
 }
 
 function readCalendar(sheet: Document, strings: string[], red: boolean[], day: string): SejoursReport | undefined {
@@ -156,10 +162,12 @@ function readCalendar(sheet: Document, strings: string[], red: boolean[], day: s
     }
     if (stays.size > 1 || (stays.size && works)) throw Error(`Chambre ${room} : plusieurs états se chevauchent à cette date.`);
     const stay = stays.entries().next().value;
-    if (stay) rows.push({room, status:"occupied", guestName:guestLabel(stay[0]), stayUntil:stay[1]});
+    if (stay) rows.push({room, status:"occupied", ...guestLabel(stay[0], room), stayUntil:stay[1]});
     else rows.push({room, status:works ? "works" : "available"});
   }
   if (!rows.length) throw invalid();
+  const unconfirmed = unconfirmedRoomLinks(rows);
+  for (const row of rows) if (unconfirmed.has(row.room)) delete row.linkedRooms;
   return { date:day, rows, ignoredRooms };
 }
 

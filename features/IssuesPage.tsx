@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Alert, Box, Button, Chip, Collapse, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import Add from "@mui/icons-material/Add";
 import { useAppContext } from "@/context/AppContext";
-import { categories, displayDate, issuePhotoIds, issueResponsible, priorities, statuses, today, type Issue } from "@/lib/domain";
+import { categories, displayDate, issueResponsible, priorities, statuses, today, type Issue } from "@/lib/domain";
+import { indexReportPhotos, type ReportPhoto } from "@/lib/reportPhotos";
 import { defaultIssueFilters, issueAge, issueView, lastIntervention, type IssueFilters } from "@/lib/issueView";
 import { findingKind, issueKindLabels } from "@/lib/issueCategory";
 import { ConnectionBar, EmptyState, IssueBadges, PageTitle } from "@/components/HotelUI";
@@ -20,7 +21,7 @@ const CafardsPage = dynamic(() => import("@/features/CafardsPage"), {
   loading: () => <Typography role="status">Chargement du suivi des cafards…</Typography>,
 });
 
-function IssueCard({ issue: original, kind, onOpen, direction }: { issue: Issue; kind: IssueFilters["kind"]; onOpen: () => void; direction: boolean }) {
+function IssueCard({ issue: original, kind, onOpen, direction, photos }: { issue: Issue; kind: IssueFilters["kind"]; onOpen: () => void; direction: boolean; photos: ReportPhoto[] }) {
   const [photosOpen, setPhotosOpen] = useState(false);
   const findings = original.roomFindingsActive !== false ? original.roomFindings : undefined;
   const matching = findings?.filter(finding => findingKind(finding) === kind);
@@ -31,7 +32,7 @@ function IssueCard({ issue: original, kind, onOpen, direction }: { issue: Issue;
     issue = { ...original, roomFindings: matching, title: matching.map(finding => finding.label).join(" · "),
       description: findingDetailsText(matching), status: aggregateFindingStatus(states, original.status) };
   }
-  const photos = issuePhotoIds(issue), last = lastIntervention(issue), age = issueAge(issue, today()), responsible = issueResponsible(issue);
+  const last = lastIntervention(issue), age = issueAge(issue, today()), responsible = issueResponsible(issue);
   const progress = issueFindingProgress(issue);
   return <Paper component="article" aria-label={`${issue.location} · ${issue.title}`} variant="outlined" sx={{ p: 2, minWidth: 0, borderLeft: "4px solid", borderLeftColor: issue.status === "resolu" ? "success.main" : issue.priority === "critique" ? "error.main" : issue.priority === "haute" ? "warning.main" : "divider" }}>
     <Stack spacing={1.5}>
@@ -60,13 +61,18 @@ function IssueCard({ issue: original, kind, onOpen, direction }: { issue: Issue;
         {photos.length > 0 && <Button size="small" onClick={() => setPhotosOpen(!photosOpen)} aria-expanded={photosOpen}>{photosOpen ? "Masquer les photos" : `Voir les photos (${photos.length})`}</Button>}
         <Button variant="outlined" onClick={onOpen} sx={{ ml: "auto", minHeight: 44 }}>{direction ? "Ouvrir le suivi" : "Consulter"}</Button>
       </Stack>
-      <Collapse in={photosOpen} unmountOnExit><Stack spacing={1}>{photos.map((photoId, index) => <IssuePhoto key={photoId} issueId={issue.id} index={index} photoCount={photos.length} alt={`${issue.title} · photo ${index + 1}`} />)}</Stack></Collapse>
+      <Collapse in={photosOpen} unmountOnExit><Stack spacing={1}>{photos.map((photo, index) => <IssuePhoto key={photo.photoId}
+        issueId={photo.sourceId} collection={photo.collection} index={photo.index}
+        photoCount={photos.filter(item => item.sourceId === photo.sourceId && item.collection === photo.collection).length}
+        alt={`${issue.title} · photo ${index + 1}`} />)}</Stack></Collapse>
     </Stack>
   </Paper>;
 }
 
 export default function IssuesPage({ roomCondition = false }: { roomCondition?: boolean }) {
-  const { issues, role } = useAppContext();
+  const { issues, role, roomInspections } = useAppContext();
+  const day = today();
+  const photosFor = useMemo(() => indexReportPhotos({ roomInspections }, day), [roomInspections, day]);
   const initialFilters: IssueFilters = { ...defaultIssueFilters, kind: roomCondition ? "room_clutter" : "technical" };
   const [filters, setFilters] = useState<IssueFilters>(initialFilters);
   const [advanced, setAdvanced] = useState(false);
@@ -120,7 +126,7 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
   const changed = JSON.stringify(filters) !== JSON.stringify(initialFilters);
   return <>
     <ConnectionBar />
-    <PageTitle eyebrow={roomCondition ? "Chambres" : "Maintenance"} title={roomCondition ? "État général de chambre" : "Problèmes techniques"}
+    <PageTitle eyebrow={roomCondition ? "Chambres" : "Maintenance"} title={roomCondition ? "Chambres encombrées" : "Problèmes techniques"}
       description={roomCondition ? "Remarques, photos et suivi des chambres encombrées." : "Les priorités, les responsables et les dernières interventions en un coup d’œil."}
       action={roomCondition ? <Button component={Link} href="/checklist" variant="contained">Contrôler une chambre</Button> :
         !cafards && <Button variant="contained" startIcon={<Add />} onClick={() => openDialog("new")}>Signaler une anomalie</Button>} />
@@ -179,7 +185,7 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
       </Stack>
       {!filtered.length ? <EmptyState title={roomCondition ? "Aucune chambre encombrée dans cette sélection" : "Aucune anomalie dans cette sélection"}
         detail={roomCondition ? "Pour signaler un encombrement, cochez « Oui » lors du contrôle de la chambre." : "Modifiez les filtres pour retrouver un signalement, ou signalez un nouveau problème."} /> : <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2, alignItems: "start" }}>
-        {filtered.slice(0, limit).map(issue => <IssueCard key={issue.id} issue={issue} kind={filters.kind} direction={role === "direction"} onOpen={() => openDialog(issue)} />)}
+        {filtered.slice(0, limit).map(issue => <IssueCard key={issue.id} issue={issue} photos={photosFor(issue)} kind={filters.kind} direction={role === "direction"} onOpen={() => openDialog(issue)} />)}
       </Box>}
       {filtered.length > limit && <Button variant="outlined" onClick={() => setLimit(n => n + 24)}>Afficher plus · {filtered.length - limit} restante(s)</Button>}
       </>}

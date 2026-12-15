@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,13 +15,15 @@ test("import is atomic, retries keep manual edits and a later roster clears expi
   process.env.STORAGE_DRIVER = "local";
   process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-occupancy-"));
   const command: OccupancyImport = {
-    id: randomUUID(), actor: "Réception", date: "2026-11-20", rows: [
+    id: randomUUID(), date: "2026-11-20", actor: "Réception", rows: [
       { room: "101", status: "occupied", guestName: "Famille Exemple", stayUntil: "2026-11-22", expectedPreviousEventId: null },
       { room: "102", status: "works", expectedPreviousEventId: null },
       { room: "103", status: "available", expectedPreviousEventId: null },
     ],
   };
   const first = await importOccupancy(command);
+  // The new optional links must not change receipts from earlier clients.
+  assert.equal(first.records[0].submissionHash, createHash("sha256").update(JSON.stringify(command)).digest("hex"));
   const states = async () => roomAvailabilityView((await readState()).workEvents || [], new Map());
   const view = await states();
   assert.equal(view.get("101")?.source?.guestName, "Famille Exemple");
@@ -87,7 +89,7 @@ test("Apps Script atomically appends a complete roster under the write lock and 
       assert.equal(batch.requests.length, 1);
       const { rows, sheetId } = batch.requests[0].appendCells;
       assert.equal(sheetId, 34);
-      assert.equal(rows.length, 2);
+      assert.equal(rows.length, 3);
       records.push(...rows.map(({ values }) => {
         const cells = values.map(cell => cell.userEnteredValue.stringValue);
         const record: WorkEvent = JSON.parse(cells.slice(10, 22).map(chunk => chunk.slice(1)).join(""));
@@ -104,12 +106,18 @@ test("Apps Script atomically appends a complete roster under the write lock and 
   t.mock.method(globalThis, "fetch", async (_url: string | URL | Request, opts?: RequestInit) =>
     Response.json(sandbox.doPost({ postData: { contents: String(opts?.body) } })));
   const batch: OccupancyImport = { id: randomUUID(), actor: "Réception", date: "2026-11-20", rows: [
-    { room: "101", status: "occupied", guestName: "Exemple", stayUntil: "2026-11-21", expectedPreviousEventId: null },
-    { room: "102", status: "works", expectedPreviousEventId: null },
+    ...["101", "102"].map(room => ({
+      room, status: "occupied" as const, guestName: "Exemple", stayUntil: "2026-11-21",
+      linkedRooms: ["101", "102"], expectedPreviousEventId: null,
+    })),
+    { room: "103", status: "works", expectedPreviousEventId: null },
   ] };
+  await assert.rejects(importOccupancy({ ...batch, rows: [batch.rows[0]] }), /chambres liées/);
+  assert.equal(batchCalls, 0);
   const first = await importOccupancy(batch);
   assert.equal(first.records[0].guestName, "Exemple");
-  assert.equal(first.records[1].vacancyReason, "works");
+  assert.deepEqual(records.map(record => record.linkedRooms), [["101", "102"], ["101", "102"], undefined]);
+  assert.equal(first.records[2].vacancyReason, "works");
   assert.deepEqual(await importOccupancy(batch), first);
   await assert.rejects(importOccupancy({ ...batch, id: randomUUID() }), { code: 409 });
   assert.equal(batchCalls, 1);

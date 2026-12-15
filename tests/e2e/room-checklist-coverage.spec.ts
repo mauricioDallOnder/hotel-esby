@@ -15,22 +15,23 @@ async function login(page: Page) {
   expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
 }
 
-test("completed rooms count towards coverage and the floor shortcut opens just the rooms left to cover", async ({ page }) => {
+test("without the coverage panel the tour, floor filters and PDF still work on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
   const inspection = obstructedRadiator(today());
   const save = await page.request.post("/api/entries", { headers: { "X-Entry-Schema": "2" }, data: inspection });
   expect(save.status(), await save.text()).toBe(200);
   await page.goto("/checklist");
-  const coverage = page.getByRole("region", { name: "Couverture par étage" });
-  await expect(coverage).toContainText("1 / 85");
-  const card = page.getByRole("article", { name: "Chambre 114", exact: true });
-  await expect(card.getByText("Fait", {exact: true})).toBeVisible();
+  await expect(page.getByText("1 / 20", { exact: true })).toBeVisible();
+  await expect(page.getByText("Couverture par étage")).toHaveCount(0);
+  const floor = page.getByRole("region", { name: "1er étage", exact: true });
+  const card = floor.getByRole("article", { name: "Chambre 114", exact: true });
+  await expect(card.getByText("Fait", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Continuer la tournée · chambre 101" })).toBeVisible();
-  await expect(page.getByText(/risque d.incendie/i)).toHaveCount(0);
-  await coverage.getByRole("button", { name: "Voir les 22 chambres à couvrir · 1er étage", exact: true }).click();
+  await page.getByRole("group", { name: "Filtrer par étage" }).getByRole("button", { name: "1er étage" }).click();
+  await page.getByRole("button", { name: "Contrôle complet à prévoir", exact: true }).click();
   await expect(card).toHaveCount(0);
-  await expect(page.getByRole("article")).toHaveCount(22);
+  await expect(floor.getByRole("article")).toHaveCount(22);
   await expect(page.getByRole("article", { name: "Chambre 201", exact: true })).toHaveCount(0);
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   await page.getByRole("button", {name: "Imprimer le checklist (PDF)"}).click();
@@ -43,7 +44,7 @@ test("completed rooms count towards coverage and the floor shortcut opens just t
   expect(data.issues.find(issue => issue.id === inspection.id)?.status).toBe("ouvert");
 });
 
-test("a works room stays outside coverage and can be inspected manually by number", async ({ page }) => {
+test("a works room stays outside the tour and can be inspected manually by number", async ({ page }) => {
   const day = today();
   const inspection = roomReceipt(obstructedRadiator(day));
   await login(page);
@@ -54,7 +55,7 @@ test("a works room stays outside coverage and can be inspected manually by numbe
       vacancyReason: "works", notes: "", actor: "Test", date: day, occurredAt: day + "T10:00:00.000Z" })],
   } }));
   await page.goto("/checklist");
-  await expect(page.getByRole("region", { name: "Couverture par étage" })).toContainText("0 / 84");
+  await expect(page.getByRole("button", { name: "Toutes : 84", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Ouvrir la chambre 114 dans la tournée" })).toHaveCount(0);
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("114");
   await page.getByRole("button", { name: "Contrôle manuel de la chambre 114", exact: true }).click();

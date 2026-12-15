@@ -1,7 +1,8 @@
 import { expect, test } from "./fixtures";
+import type { State } from "../../lib/domain";
 import type { InventoryItem } from "../../lib/inventory";
 
-test("the checklist identifies the faulty appliances and their issue keeps both numbers after a move", async ({ page }) => {
+test("the checklist creates a separate issue for each faulty appliance and each stays searchable after a move", async ({ page }) => {
   test.setTimeout(120_000);
   const session = await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   expect(session.ok()).toBeTruthy();
@@ -41,20 +42,34 @@ test("the checklist identifies the faulty appliances and their issue keeps both 
   await dialog.getByLabel(/^Inspecteur/).fill("Camille");
   await dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  await expect.poll(async () => (await (await page.request.get("/api/hotel?fresh=1")).json()).issues.length).toBe(1);
+  const state = async (): Promise<State> => (await page.request.get("/api/hotel?fresh=1")).json();
+  await expect.poll(async () => (await state()).issues.length).toBe(2);
+  const saved = await state();
+  const links = saved.roomInspections![0].issueAssociations!;
+  expect(links).toHaveLength(2);
+  expect(new Set(links.map(link => link.issueId)).size).toBe(2);
+  for (const [key, item] of [["microwave_function", microwave], ["fridge", fridge]] as const) {
+    const link = links.find(association => association.key === key);
+    const issue = saved.issues.find(record => record.id === link?.issueId);
+    expect(issue?.roomFindings).toEqual([expect.objectContaining({ key, inventoryItem: { id: item.id, number: item.number } })]);
+  }
   const move = await page.request.post("/api/inventory", { data: {
     action: "move", id: fridge.id, operationId: crypto.randomUUID(), expectedVersion: fridge.version, room: "reception", actor: "Camille",
   } });
   expect(move.ok()).toBeTruthy();
   await page.goto("/anomalies");
-  await page.getByLabel("Rechercher une anomalie").fill(fridge.number);
   const card = page.getByRole("article");
-  await expect(card).toHaveCount(1);
-  await expect(card).toContainText("Chambre 101");
-  for (const item of [microwave, fridge]) {
+  for (const [item, other] of [[microwave, fridge], [fridge, microwave]]) {
+    await page.getByLabel("Rechercher une anomalie").fill(item.number);
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Chambre 101");
     await expect(card.getByRole("link", { name: item.number, exact: true })).toHaveAttribute("href", "/inventaire/" + item.id);
+    await expect(card).not.toContainText(other.number);
+    await expect(card).not.toContainText(reception.number);
+    await card.getByRole("button", { name: "Consulter" }).click();
+    await expect(dialog.getByRole("link", { name: item.number, exact: true })).toBeVisible();
+    await expect(dialog).not.toContainText(other.number);
+    await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
   }
-  await expect(card).not.toContainText(reception.number);
-  await card.getByRole("button", { name: "Consulter" }).click();
-  await expect(dialog.getByRole("link", { name: fridge.number, exact: true })).toBeVisible();
 });

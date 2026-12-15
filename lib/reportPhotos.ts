@@ -10,13 +10,15 @@ export type ReportPhoto = {
 };
 
 /** Index confirmed inspection links once for all issues in the report. */
-export function indexReportPhotos(state: State, end: string) {
+export function indexReportPhotos(state: Partial<State>, end: string) {
   const byIssue = new Map<string, RoomInspection[]>();
   const controls = (state.roomInspections || [])
     .filter(record => record.date <= end && issuePhotoIds(record).length > 0)
     .sort((a, b) => a.date.localeCompare(b.date) || a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
   for (const record of controls) {
-    for (const id of new Set([record.id, ...(record.relatedIssueIds || [])])) {
+    const linked = record.issueAssociations?.map(item => item.issueId) || [];
+    if (record.schemaVersion !== 9 && record.createdIssue !== false) linked.push(record.id);
+    for (const id of new Set([...linked, ...(record.relatedIssueIds || [])])) {
       const existing = byIssue.get(id);
       if (existing) existing.push(record);
       else byIssue.set(id, [record]);

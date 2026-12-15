@@ -14,9 +14,6 @@ function setup() {
   if (!props.getProperty('PHOTO_FOLDER_ID')) props.setProperty('PHOTO_FOLDER_ID', DriveApp.createFolder('Hôtel Contrôle - Photos privées').getId());
   Object.keys(TABLES).forEach(table_);
   setupRooms_();
-  if (!ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === 'cleanResolvedIssuePhotos')) {
-    ScriptApp.newTrigger('cleanResolvedIssuePhotos').timeBased().everyHours(1).create();
-  }
   } finally { lock.releaseLock(); }
   // Retrieve API_TOKEN from Project Settings > Script properties, not public logs.
 }
@@ -34,22 +31,45 @@ function table_(collection) {
     sheet.hideColumns(11, 12);
   }
   if (headers.length > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
-  const existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+  let existing = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
   // Append-only upgrades preserve existing columns and every historical row.
   if (collection === 'roomInspections' || collection === 'inventory') {
     const firstMissing = existing.findIndex(value => !value);
     const firstExtension = collection === 'inventory' ? HEADERS.length : headers.indexOf('Poignée dégagée');
     if (firstMissing >= firstExtension && existing.slice(0, firstMissing).join('|') === headers.slice(0, firstMissing).join('|') && existing.slice(firstMissing).every(value => !value)) {
       sheet.getRange(1, firstMissing + 1, 1, headers.length - firstMissing).setValues([headers.slice(firstMissing)]).setFontWeight('bold');
+      existing = headers;
     }
   }
-  if (sheet.getRange(1, 1, 1, headers.length).getValues()[0].join('|') !== headers.join('|')) throw new Error('En-têtes incompatibles dans ' + name + '. Ne modifiez pas la structure.');
+  if (existing.join('|') !== headers.join('|')) throw new Error('En-têtes incompatibles dans ' + name + '. Ne modifiez pas la structure.');
   return sheet;
 }
-function records_(collection) {
-  const sheet = table_(collection);
-  if (sheet.getLastRow() < 2) return [];
-  return sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length).getValues().filter(row => row[0]).map(row => JSON.parse(row.slice(10, 22).map(chunk => String(chunk).slice(1)).join('')));
+function records_(collection, source, requestedId) {
+  const sheet = source || table_(collection);
+  const count = sheet.getLastRow() - 1;
+  if (count < 1) return [];
+  let start = 2, length = count;
+  // Loading a single photo only needs the ID column and its owner's record.
+  if (requestedId) {
+    const keys = sheet.getRange(2, 1, count, 1).getValues();
+    const index = keys.findIndex(row => row[0] === requestedId);
+    if (index < 0 || keys.some((row, i) => i !== index && row[0] === requestedId)) return [];
+    start += index;
+    length = 1;
+  }
+  const ids = new Set();
+  return sheet.getRange(start, 1, length, HEADERS.length).getValues().filter(row => row[0]).map(row => {
+    let record;
+    try { record = JSON.parse(row.slice(10, 22).map(chunk => String(chunk).slice(1)).join('')); }
+    catch (_) { throw new Error('Données illisibles dans ' + TABLES[collection] + '. Vérifiez les colonnes de données.'); }
+    if (collection === 'issues' || collection === 'roomInspections') {
+      // Keep ambiguous history readable for reconciliation. Never pick an arbitrary copy for a write.
+      if ((source && ids.has(row[0])) || record.id !== row[0] || Number(row[1]) !== record.version)
+        throw new Error('Identifiant en double ou version incohérente dans ' + TABLES[collection] + '. Faites vérifier la feuille avant de réessayer.');
+      ids.add(row[0]);
+    }
+    return record;
+  });
 }
 // A gallery can request several images. Read the one owning revision, not the entire work history.
 function collectedItemPhotoIds_(eventId) {
@@ -81,7 +101,7 @@ function doPost(e) {
       const index = input.index === undefined ? 0 : input.index;
       if (!Number.isInteger(index) || index < 0 || index >= 3) return json_({ ok: false, code: 404, error: 'Photo introuvable.' });
       const photoIds = input.action === 'collectedItemPhoto' ? collectedItemPhotoIds_(input.issueId)
-        : photoIds_(records_(collection).find(item => item.id === input.issueId) || {});
+        : photoIds_(records_(collection, null, input.issueId).find(item => item.id === input.issueId) || {});
       if (!photoIds[index]) return json_({ ok: false, code: 404, error: 'Photo introuvable.' });
       const file = DriveApp.getFileById(photoIds[index]);
       return json_({ ok: true, data: { base64: Utilities.base64Encode(file.getBlob().getBytes()) } });
@@ -132,14 +152,17 @@ function doPost(e) {
       }
       return json_({ ok: true, data: { deleted: true, id: input.id } });
     }
+    const multiRoom = input.action === 'commitRoomInspectionV7';
     const recoveringIssue = input.action === 'recoverRoomIssueV1';
     const issueCommit = input.action === 'commitIssueV4' || recoveringIssue;
-    if (!recoveringIssue && !['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCollectedItemPhotos', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
+    if (!multiRoom && !recoveringIssue && !['commit', 'commitIssueV2', 'commitIssueV3', 'commitIssueV4', 'commitEntry', 'commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4', 'commitRoomInspectionV5', 'commitRoomInspectionV6', 'commitWorkEvent', 'commitWorkEventV2', 'commitCollectedItemPhotos', 'commitCafardFollowupV2', 'commitCafardFollowupV3', 'commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action)) throw requestError_('Action invalide.');
     lock = LockService.getScriptLock();
     lock.waitLock(20000);
     const isLaundry = ['commitLaundryCycle', 'commitLaundryCycleV2', 'commitLaundryCycleV3'].includes(input.action);
-    const atomicRoom = input.action === 'commitRoomInspectionV5' || input.action === 'commitRoomInspectionV6';
-    if (input.collection === 'roomInspections' && input.record && (input.record.inventoryEquipment || input.record.schemaVersion >= 8) &&
+    const atomicRoom = multiRoom || input.action === 'commitRoomInspectionV5' || input.action === 'commitRoomInspectionV6';
+    if (input.collection === 'roomInspections' && input.record && multiRoom !== (input.record.schemaVersion === 9))
+      throw requestError_('Utilisez la version du checklist correspondant à cet envoi.');
+    if (!multiRoom && input.collection === 'roomInspections' && input.record && (input.record.inventoryEquipment || input.record.schemaVersion >= 8) &&
         input.action !== 'commitRoomInspectionV6') throw requestError_('Utilisez commitRoomInspectionV6.');
     const isRoom = atomicRoom || ['commitRoomInspection', 'commitRoomInspectionV2', 'commitRoomInspectionV3', 'commitRoomInspectionV4'].includes(input.action);
     const isCafard = ['commitCafardFollowupV2', 'commitCafardFollowupV3'].includes(input.action);
@@ -176,7 +199,7 @@ function doPost(e) {
     const sheet = table_(input.collection);
     const record = input.record;
     if (!record || !/^[\da-f-]{36}$/i.test(record.id) || !Number.isInteger(input.expectedVersion) || record.version !== input.expectedVersion + 1) throw requestError_('Enregistrement invalide.');
-    const records = records_(input.collection);
+    const records = records_(input.collection, sheet);
     const current = records.find(item => item.id === record.id);
     if (recoveringIssue && (!input.operation || input.expectedVersion !== 1 || record.status !== 'resolu' ||
         !input.recoveryInspection || input.recoveryInspection.id !== record.id || record.history.length !== 2 ||
@@ -194,7 +217,8 @@ function doPost(e) {
       if (atomicRoom) {
         const issues = records_('issues');
         return json_({ ok: true, data: { collection: 'roomInspections', record: current,
-          issue: current.createdIssue ? issues.find(issue => issue.id === current.id) : undefined,
+          createdIssues: multiRoom ? RoomIssueMatching.createdInspectionIssues(current, issues) : undefined,
+          issue: !multiRoom && current.createdIssue ? issues.find(issue => issue.id === current.id) : undefined,
           updatedIssues: issues.filter(issue => (current.issueLinks || []).some(link => link.outcome && link.issueId === issue.id)) } });
       }
       if (input.collection === 'roomInspections') {
@@ -240,14 +264,16 @@ function doPost(e) {
         needsFamily ? records_('familyEvents') : [], needsFamily ? deletedAbsences_() : [], observations);
       if (conflict) return json_({ ok: false, code: 409, error: conflict });
     }
-    let roomPlan;
+    let roomPlan, anomalies, existingIssues;
     if (input.collection === 'roomInspections') {
       if (record.inventoryEquipment) {
         const conflict = RoomIssueMatching.validateInspectionInventory(record, records_('inventory'));
         if (conflict) return json_({ ok: false, code: 409, error: conflict });
       }
       try {
-        roomPlan = RoomIssueMatching.prepareRoomInspection(input.issue, record, records_('issues'));
+        anomalies = table_('issues');
+        existingIssues = records_('issues', anomalies);
+        roomPlan = RoomIssueMatching.prepareRoomInspection(input.issue, record, existingIssues, () => Utilities.getUuid());
         input.issue = roomPlan.issue;
       } catch (error) { return json_({ ok: false, code: 409, error: String(error.message || error) }); }
     }
@@ -272,10 +298,12 @@ function doPost(e) {
     }
     if (atomicRoom) {
       const issue = roomPlan.issue;
-      if (issue) { issue.photoIds = record.photoIds; issue.photoId = record.photoId; }
-      if (issue || roomPlan.updatedIssues.length) writeRoomBatch_(record, issue, roomPlan.updatedIssues);
+      const created = roomPlan.createdIssues || (issue ? [issue] : []);
+      for (const item of created) { item.photoIds = record.photoIds; item.photoId = record.photoId; }
+      if (created.length || roomPlan.updatedIssues.length)
+        writeRoomBatch_(record, created, roomPlan.updatedIssues, sheet, anomalies, existingIssues);
       else writeRecord_('roomInspections', record, true, null);
-      return json_({ ok: true, data: { collection: 'roomInspections', record, issue, updatedIssues: roomPlan.updatedIssues } });
+      return json_({ ok: true, data: { collection: 'roomInspections', record, issue, createdIssues: roomPlan.createdIssues, updatedIssues: roomPlan.updatedIssues } });
     }
     writeRecord_(input.collection, record, isEntry, current);
     const issue = syncRoomIssue_(input, record);
@@ -362,6 +390,12 @@ function recordRow_(collection, record, isEntry) {
 }
 function writeRecord_(collection, record, isEntry, current) {
     const sheet = table_(collection), row = recordRow_(collection, record, isEntry);
+    if (collection === 'issues' && current) {
+      const positions = issuePositions_(sheet);
+      const requests = issueUpdates_(sheet, positions, record, current);
+      commitIssueCells_(requests);
+      return;
+    }
     const rowNumber = current ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues().findIndex(row => row[0] === record.id) + 2 : sheet.getLastRow() + 1;
     if (rowNumber < 2) throw new Error('La ligne à modifier est introuvable.');
     sheet.getRange(rowNumber, 1, 1, row.length).setNumberFormat('@').setValues([row]);
@@ -369,29 +403,59 @@ function writeRecord_(collection, record, isEntry, current) {
 }
 // All rows are validated and committed together by Sheets. The script lock
 // covers the version checks and batch write, including ordinary issue edits.
-function writeRoomBatch_(inspection, issue, updates) {
-  const controls = table_('roomInspections'), anomalies = table_('issues');
-  const rows = anomalies.getLastRow() > 1 ? anomalies.getRange(2, 1, anomalies.getLastRow() - 1, 1).getValues() : [];
-  const indices = new Map(rows.map((row, index) => [row[0], index + 1]));
-  const cells = (collection, record) => ({ values: recordRow_(collection, record, collection === 'roomInspections')
-    .map(value => ({ userEnteredValue: { stringValue: String(value) } })) });
-  const append = (sheet, collection, record) => ({ appendCells: {
-    sheetId: sheet.getSheetId(), rows: [cells(collection, record)], fields: 'userEnteredValue' } });
-  const requests = [append(controls, 'roomInspections', inspection)];
-  if (issue) {
-    if (indices.has(issue.id)) throw new Error('Le numéro de la nouvelle anomalie existe déjà.');
-    requests.push(append(anomalies, 'issues', issue));
+function issuePositions_(sheet) {
+  const count = sheet.getLastRow() - 1, positions = new Map();
+  if (count > 0) sheet.getRange(2, 1, count, 2).getValues().forEach(([id, version], index) => {
+    if (!id) return;
+    if (positions.has(id)) throw new Error('Identifiant en double dans Anomalies. Faites vérifier la feuille.');
+    positions.set(id, { rowIndex: index + 1, version: Number(version) });
+  });
+  return positions;
+}
+function sheetCells_(row) {
+  return { values: row.map(value => ({ userEnteredValue: { stringValue: String(value) } })) };
+}
+function issueUpdates_(sheet, positions, record, previous) {
+  const position = positions.get(record.id);
+  if (!previous || !position || position.version !== previous.version || record.version !== previous.version + 1)
+    throw new Error('La fiche a changé ou est introuvable. Actualisez les problèmes avant de réessayer.');
+  const before = recordRow_('issues', previous, false), after = recordRow_('issues', record, false);
+  const range = sheet.getRange(position.rowIndex + 1, 1, 1, after.length);
+  const formulas = range.getFormulas()[0];
+  const requests = [];
+  for (let start = 1; start < after.length;) {
+    if (before[start] === after[start]) { start++; continue; }
+    let end = start;
+    while (end < after.length && before[end] !== after[end]) {
+      if (formulas[end]) throw new Error('Une formule empêche la mise à jour. Faites vérifier la feuille Anomalies.');
+      end++;
+    }
+    requests.push({ updateCells: { start: { sheetId: sheet.getSheetId(), rowIndex: position.rowIndex, columnIndex: start },
+      rows: [sheetCells_(after.slice(start, end))], fields: 'userEnteredValue' } });
+    start = end;
   }
-  for (const updated of updates) {
-    if (!indices.has(updated.id)) throw new Error('La ligne de l’anomalie associée est introuvable.');
-    requests.push({ updateCells: { start: { sheetId: anomalies.getSheetId(), rowIndex: indices.get(updated.id), columnIndex: 0 },
-      rows: [cells('issues', updated)], fields: 'userEnteredValue' } });
+  return requests;
+}
+function writeRoomBatch_(inspection, created, updates, controls, anomalies, existing) {
+  const append = (sheet, collection, records) => ({ appendCells: {
+    sheetId: sheet.getSheetId(), rows: records.map(record => sheetCells_(recordRow_(collection, record, collection === 'roomInspections'))),
+    fields: 'userEnteredValue' } });
+  const requests = [append(controls, 'roomInspections', [inspection])];
+  const byId = new Map(existing.map(issue => [issue.id, issue]));
+  if (created.some(issue => byId.has(issue.id))) throw new Error('Le numéro de la nouvelle anomalie existe déjà.');
+  if (created.length) requests.push(append(anomalies, 'issues', created));
+  if (updates.length) {
+    const positions = issuePositions_(anomalies);
+    for (const updated of updates) requests.push(...issueUpdates_(anomalies, positions, updated, byId.get(updated.id)));
   }
+  commitIssueCells_(requests);
+}
+function commitIssueCells_(requests) {
   SpreadsheetApp.flush();
   if (typeof Sheets === 'undefined') throw new Error('Activez le service Google Sheets API v4 dans Apps Script et redéployez le script pour synchroniser le contrôle et ses anomalies.');
   let response;
   try { response = Sheets.Spreadsheets.batchUpdate({ requests }, SPREADSHEET_ID); }
-  catch (error) { throw new Error('Échec de l’écriture du contrôle et de ses anomalies dans Google Sheets. ' + error.message); }
+  catch (_) { throw new Error('Échec de l’écriture du contrôle et de ses anomalies dans Google Sheets. Réessayez le même envoi.'); }
   if (!response || (response.replies || []).length !== requests.length)
     throw new Error('Google Sheets n’a pas confirmé l’enregistrement du contrôle et de ses anomalies. Réessayez le même envoi.');
 }
@@ -399,50 +463,9 @@ function photoIds_(record) {
   return record.photoIds && record.photoIds.length ? record.photoIds : record.photoId ? [record.photoId] : [];
 }
 
-// Run with the same lock as issue edits so a reopened issue keeps its photos.
+// Keep installed legacy triggers callable. Closing a case must never delete its evidence.
 function cleanResolvedIssuePhotos() {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
-  try {
-    const issues = records_('issues');
-    const candidates = issues.filter(issue => issue.status === 'resolu' && photoIds_(issue).length);
-    if (!candidates.length) return;
-    const protectedIds = new Set(issues.filter(issue => issue.status !== 'resolu').flatMap(photoIds_));
-    const book = SpreadsheetApp.openById(SPREADSHEET_ID);
-    const ids = new Set(candidates.flatMap(photoIds_));
-    for (const sheet of book.getSheets()) {
-      if (sheet.getName() === TABLES.issues) continue;
-      const range = sheet.getDataRange();
-      const contents = JSON.stringify(range.getValues()) + JSON.stringify(range.getFormulas());
-      for (const id of ids) if (contents.includes(id)) protectedIds.add(id);
-    }
-    const folderId = PropertiesService.getScriptProperties().getProperty('PHOTO_FOLDER_ID');
-    let updated = 0;
-    for (const issue of candidates) {
-      const retained = [];
-      for (const id of photoIds_(issue)) {
-        if (protectedIds.has(id)) { retained.push(id); continue; }
-        try {
-          const file = DriveApp.getFileById(id);
-          const parents = file.getParents();
-          let inFolder = false;
-          while (parents.hasNext()) if (parents.next().getId() === folderId) inFolder = true;
-          if (file.getMimeType() !== 'image/jpeg' || !inFolder || !file.getName().startsWith(issue.id + '-')) {
-            retained.push(id);
-            continue;
-          }
-          if (!file.isTrashed()) file.setTrashed(true);
-        } catch (error) {
-          retained.push(id);
-          console.warn('Photo conservée pour vérification', id, String(error));
-        }
-      }
-      if (retained.length === photoIds_(issue).length) continue;
-      writeRecord_('issues', Object.assign({}, issue, { photoIds: retained, photoId: retained[0] || null,
-        version: issue.version + 1, updatedAt: new Date().toISOString() }), false, true);
-      if (++updated >= 10) break;
-    }
-  } finally { lock.releaseLock(); }
+  return 0;
 }
 
 // Device capabilities and delivery leases are private server data. This sheet
@@ -693,7 +716,7 @@ var ProblemPresets = (function () {
 var exports = {};
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.problemPresets = void 0;
+exports.extraProblemPresets = exports.problemPresets = void 0;
 exports.getProblemPreset = getProblemPreset;
 exports.problemPresetsForCheck = problemPresetsForCheck;
 exports.problemPresets = [
@@ -716,6 +739,8 @@ exports.problemPresets = [
     { id: "microwave_fault", label: "Micro-ondes en panne", category: "Équipements", checkKeys: [] },
     { id: "other", label: "Autre problème", category: "Autre", checkKeys: ["taps", "switches", "leaks", "lights", "smoke", "damage", "window", "radiator_clear", "room_clutter"] },
 ];
+// Room-wide conditions and identified appliances have their own checklist controls.
+exports.extraProblemPresets = exports.problemPresets.filter(preset => !["room_cluttered", "radiator_obstructed", "fridge_fault", "microwave_fault"].includes(preset.id));
 function getProblemPreset(id) {
     return exports.problemPresets.find(preset => preset.id === id);
 }
@@ -818,6 +843,7 @@ exports.validateInspectionInventory = validateInspectionInventory;
 exports.inspectionFindingItem = inspectionFindingItem;
 exports.hasRoomClutter = hasRoomClutter;
 exports.isRoomCondition = isRoomCondition;
+exports.hasObstructedHeater = hasObstructedHeater;
 exports.matchingRoomIssueFindings = matchingRoomIssueFindings;
 exports.matchesRoomFinding = matchesRoomFinding;
 exports.canLinkRoomIssue = canLinkRoomIssue;
@@ -832,6 +858,7 @@ exports.planRoomIssue = planRoomIssue;
 exports.validateRoomIssuePlan = validateRoomIssuePlan;
 exports.originalIssueInspection = originalIssueInspection;
 exports.prepareRoomIssue = prepareRoomIssue;
+exports.createdInspectionIssues = createdInspectionIssues;
 exports.prepareRoomInspection = prepareRoomInspection;
 const problemPresets_1 = require("./problemPresets");
 const issueFindings_1 = require("./issueFindings");
@@ -859,7 +886,7 @@ const keywords = {
     heater: /\b(chauffage\w*|radiateur\w*)\b/,
     toilet_seat: /\babattants?\b/,
     toilet_flush: /\b(chasse(?: d eau)?|bouton\w* (?:du |de la |de )?(?:toilette\w*|wc))\b/,
-    drain: /\b(evacuation\w*|canalisation\w*|siphon\w*|douche\w*)\b/,
+    drain: /\b(evacuation\w*|canalisation\w*|siphon\w*|douche\w*|lavabo\w*|evier\w*)\b/,
     door_damage: /\bporte\w*\b/,
     taps: /\b(robinet\w*|mitigeur\w*)\b/,
     switches: /\binterrupteur\w*\b/,
@@ -1019,6 +1046,17 @@ function matchesUnstructuredFinding(issue, finding) {
 function isRoomCondition(finding) {
     return finding.key === "room_clutter" || finding.key === "radiator_clear";
 }
+/** Project the fire risk from the live finding, never from a room's last unrelated visit. */
+function hasObstructedHeater(issue) {
+    var _a;
+    if (issue.status === "resolu")
+        return false;
+    const active = (0, issueFindings_1.issueMatchingSnapshot)(issue);
+    if ((_a = active.roomFindings) === null || _a === void 0 ? void 0 : _a.length)
+        return active.roomFindings.some(item => item.key === "radiator_clear" || item.problemType === "radiator_obstructed" ||
+            ((!item.problemType || item.problemType === "other") && inferredProblemTypes(findingText(item)).includes("radiator_obstructed")));
+    return matchesUnstructuredFinding(active, { key: "radiator_clear", label: "Chauffage encombré" });
+}
 /** A structured card may contain several independent faults. Its combined title/notes cannot identify an item. */
 function matchingRoomIssueFindings(issue, finding) {
     return ((0, issueFindings_1.issueMatchingSnapshot)(issue).roomFindings || []).filter(item => {
@@ -1030,7 +1068,7 @@ function matchingRoomIssueFindings(issue, finding) {
         if (!finding.problemType && item.key === finding.key && finding.key !== "damage")
             return finding.key !== "observation" || normalizeIssueText(item.label) === normalizeIssueText(finding.label);
         if (!finding.problemType && finding.key !== "damage" && !isRoomCondition(finding))
-            return false;
+            return !!item.problemType && item.problemType === defaultTypes[finding.key];
         const type = item.problemType || (item.key === "room_clutter" ? "room_cluttered" : item.key === "radiator_clear" ? "radiator_obstructed" : undefined);
         return matchesUnstructuredFinding({ ...issue, roomFindings: undefined, title: item.label, description: item.description || "", problemType: type }, finding);
     });
@@ -1044,14 +1082,50 @@ function matchesRoomFinding(issue, finding) {
 }
 /** Keep manual equipment associations available for older, freely worded repair descriptions. */
 function canLinkRoomIssue(issue, finding) {
-    var _a;
-    if (finding.inventoryItem || ((_a = issue.roomFindings) === null || _a === void 0 ? void 0 : _a.some(item => item.inventoryItem)))
+    var _a, _b;
+    if (issue.status === "resolu")
+        return false;
+    if (issue.roomFindingsActive !== false && ((_a = issue.roomFindings) === null || _a === void 0 ? void 0 : _a.length))
         return linkableRoomIssueFindings(issue, finding).length > 0;
+    if (finding.inventoryItem || ((_b = issue.roomFindings) === null || _b === void 0 ? void 0 : _b.some(item => item.inventoryItem)))
+        return false;
+    if (isCafardTechnicalReport(issue, "historical"))
+        return false;
+    if (issue.problemType && issue.problemType !== "other") {
+        if (finding.problemType || isRoomCondition(finding))
+            return matchesRoomFinding(issue, finding);
+        return acceptsCheck(issue.problemType, finding.key);
+    }
+    if (!isRoomCondition(finding)) {
+        const types = inferredProblemTypes(issue.title + "\n" + issue.description);
+        if (types.length && !types.some(type => finding.problemType && finding.problemType !== "other" ?
+            type === finding.problemType : acceptsCheck(type, finding.key)))
+            return false;
+    }
     return !isRoomCondition(finding) || matchesRoomFinding(issue, finding);
 }
+function acceptsCheck(type, key) {
+    if (type === "fridge_fault")
+        return key === "fridge";
+    if (type === "microwave_fault")
+        return key === "microwave_function";
+    const preset = (0, problemPresets_1.getProblemPreset)(type);
+    return !preset || type === "other" || preset.checkKeys.includes(key);
+}
 function linkableRoomIssueFindings(issue, finding) {
-    return isRoomCondition(finding) || finding.inventoryItem ? matchingRoomIssueFindings(issue, finding) :
-        ((0, issueFindings_1.issueMatchingSnapshot)(issue).roomFindings || []).filter(item => !item.inventoryItem);
+    if (isRoomCondition(finding) || finding.inventoryItem)
+        return matchingRoomIssueFindings(issue, finding);
+    return ((0, issueFindings_1.issueMatchingSnapshot)(issue).roomFindings || []).filter(item => {
+        if (item.inventoryItem || item.key === "bugs" || isRoomCondition(item) ||
+            item.problemType === "room_cluttered" || item.problemType === "radiator_obstructed")
+            return false;
+        if (!item.problemType || item.problemType === "other")
+            return item.key === finding.key || !defaultTypes[item.key] ||
+                (finding.problemType ? finding.problemType === defaultTypes[item.key] : acceptsCheck(defaultTypes[item.key], finding.key));
+        if (!finding.problemType || finding.problemType === "other")
+            return item.key === finding.key || acceptsCheck(item.problemType, finding.key);
+        return item.problemType === finding.problemType && !differentDetails(findingText(item), findingText(finding));
+    });
 }
 const genericText = /^(?:chambre\s+\d{3}\s*)?(?:probleme(?: constate| technique)?|anomalie|a verifier|a reparer|voir (?:la )?photo|voir sur place|test)$/;
 const failureKinds = [
@@ -1158,7 +1232,7 @@ function validateIssueDistinction(candidate, issues, current) {
     return undefined;
 }
 function duplicateRoomIssueMessage(issue) {
-    return `Un problème similaire est déjà ouvert dans la chambre ${issueRoom(issue)} : ${issue.title}. Ouvrez ce signalement ou précisez qu’il s’agit d’un équipement différent.`;
+    return `Un problème similaire est déjà ouvert dans la chambre ${issueRoom(issue)} : ${issue.title}. Ouvrez ce signalement ou précisez en quoi le nouveau problème est différent.`;
 }
 /** New anomalies require a positive sighting. Historical records can also
  * describe an application, a planned inspection or the absence of pests. */
@@ -1210,6 +1284,28 @@ function shouldCheckIssueDuplicate(candidate, current) {
         JSON.stringify(details(candidate)) !== JSON.stringify(details(current)) || reopenedFinding || (candidate.roomFindingsActive === false) !== (current.roomFindingsActive === false) ||
         JSON.stringify(candidate.distinctFromIssueIds) !== JSON.stringify(current.distinctFromIssueIds));
 }
+/** A delayed visit must not silently reopen work completed in the meantime. */
+function resolvedAfterVisit(issue, finding, visit) {
+    if (!visit.date || issue.date > visit.date)
+        return false;
+    const resolved = issue.roomFindingsActive === false ? [] : (issue.roomFindings || [])
+        .filter(item => (0, issueFindings_1.issueFindingStatus)(issue, item) === "resolu")
+        .map(item => ({ ...item, status: "ouvert" }));
+    if (!resolved.length && issue.status !== "resolu")
+        return false;
+    const probe = { ...issue, status: "ouvert", roomFindings: resolved };
+    if (!matchesRoomFinding(probe, finding))
+        return false;
+    const targets = matchingRoomIssueFindings(probe, finding);
+    const resolution = [...(issue.history || [])].reverse().find(event => {
+        var _a;
+        return event.status === "resolu" ||
+            ((_a = event.findingStates) === null || _a === void 0 ? void 0 : _a.some(state => state.status === "resolu" && targets.some(item => item.key === state.key)));
+    });
+    const time = (resolution === null || resolution === void 0 ? void 0 : resolution.at) || issue.updatedAt;
+    const day = (resolution === null || resolution === void 0 ? void 0 : resolution.inspectionDate) || (Number.isFinite(Date.parse(time)) ? parisDate.format(new Date(time)) : "");
+    return day > visit.date || (day === visit.date && !!visit.inspectedAt && Date.parse(time) > Date.parse(visit.inspectedAt));
+}
 function exactTypedDescription(issue, finding) {
     var _a;
     if (issue.roomFindingsActive === false)
@@ -1223,7 +1319,7 @@ function exactTypedDescription(issue, finding) {
 }
 /** A preview never throws; write boundaries reject conflicts before any photos or rows are written. */
 function planRoomIssue(candidate, record, issues) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     const conflicts = [], requiresChoice = [];
     const associations = [];
     const related = new Set();
@@ -1235,7 +1331,8 @@ function planRoomIssue(candidate, record, issues) {
             continue;
         }
         const repairing = link.outcome === "resolved";
-        const checked = (_a = record.checks) === null || _a === void 0 ? void 0 : _a.find(check => check.key === link.key);
+        const checked = ((_a = record.checks) === null || _a === void 0 ? void 0 : _a.find(check => check.key === link.key)) ||
+            (((_b = record.extraProblems) === null || _b === void 0 ? void 0 : _b.some(extra => extra.id === link.key)) ? { result: "probleme" } : undefined);
         if (link.outcome ? (checked === null || checked === void 0 ? void 0 : checked.result) !== (repairing ? "ok" : "probleme") : !findings.some(finding => finding.key === link.key)) {
             conflicts.push("Le problème associé ne correspond plus à un équipement signalé dans ce contrôle. Vérifiez votre sélection.");
             continue;
@@ -1244,13 +1341,18 @@ function planRoomIssue(candidate, record, issues) {
         const finding = findings.find(item => item.key === link.key) || { key: link.key, label: link.key, inventoryItem: inspectionFindingItem(record, link.key) };
         if (!existing || existing.status === "resolu" || issueRoom(existing) !== record.room)
             conflicts.push("Le problème associé a été résolu, déplacé ou supprimé. Actualisez puis choisissez un problème encore ouvert dans cette chambre.");
-        else if (!canLinkRoomIssue(existing, finding))
+        else if (record.schemaVersion === 9 && record.date && (record.date < existing.date ||
+            (existing.history || []).some(event => event.inspectionDate && event.inspectionDate > record.date)))
+            conflicts.push("Ce contrôle précède le dernier constat de la fiche. Vérifiez la date avant de l’associer.");
+        // Older unversioned links only referenced the whole record, sometimes under
+        // a different check name. They cannot change its status or history.
+        else if ((link.outcome || isRoomCondition(finding) || finding.inventoryItem) && !canLinkRoomIssue(existing, finding))
             conflicts.push(`La fiche « ${existing.title} » ne correspond pas à ce constat. Retirez l’association ou choisissez la fiche du même constat.`);
         else if (link.outcome) {
             const target = targetFinding(existing, link);
             const previousTarget = associations.find(item => item.issueId === existing.id && item.findingKey === (target === null || target === void 0 ? void 0 : target.key));
             // An older free-text report can describe both conditions without separate item IDs.
-            const sameLegacyReport = previousTarget && !target && !((_b = existing.roomFindings) === null || _b === void 0 ? void 0 : _b.length) && isRoomCondition(finding) &&
+            const sameLegacyReport = previousTarget && !target && !((_c = existing.roomFindings) === null || _c === void 0 ? void 0 : _c.length) && isRoomCondition(finding) &&
                 isRoomCondition(previousTarget) && !repairing && previousTarget.outcome === "present";
             if (existing.version !== link.expectedVersion) {
                 conflicts.push(`La fiche « ${existing.title} » a changé. Vérifiez sa nouvelle version puis confirmez l’association.`);
@@ -1258,19 +1360,19 @@ function planRoomIssue(candidate, record, issues) {
             else if (isCafardTechnicalReport(existing, "historical") || (target === null || target === void 0 ? void 0 : target.key) === "bugs") {
                 conflicts.push(cafardTechnicalReportMessage());
             }
-            else if (repairing && existing.roomFindingsActive === false && (((_c = existing.roomFindings) === null || _c === void 0 ? void 0 : _c.length) || 0) > 1) {
+            else if (repairing && existing.roomFindingsActive === false && (((_d = existing.roomFindings) === null || _d === void 0 ? void 0 : _d.length) || 0) > 1) {
                 conflicts.push(`Les équipements de « ${existing.title} » ont été reclassés. Vérifiez leurs détails dans Problèmes techniques avant de résoudre cet élément.`);
             }
-            else if ((link.findingKey || (existing.roomFindingsActive !== false && ((_d = existing.roomFindings) === null || _d === void 0 ? void 0 : _d.length))) && !target) {
+            else if ((link.findingKey || (existing.roomFindingsActive !== false && ((_e = existing.roomFindings) === null || _e === void 0 ? void 0 : _e.length))) && !target) {
                 conflicts.push(`Choisissez l’élément concerné dans la fiche « ${existing.title} ».`);
             }
-            else if (target && ((_e = target.inventoryItem) === null || _e === void 0 ? void 0 : _e.id) !== ((_f = finding.inventoryItem) === null || _f === void 0 ? void 0 : _f.id)) {
+            else if (target && ((_f = target.inventoryItem) === null || _f === void 0 ? void 0 : _f.id) !== ((_g = finding.inventoryItem) === null || _g === void 0 ? void 0 : _g.id)) {
                 conflicts.push("Sélectionnez le problème du même équipement d’inventaire.");
             }
             else if (target && (0, issueFindings_1.issueFindingStatus)(existing, target) === "resolu") {
                 conflicts.push(`L’élément « ${target.label} » est déjà résolu. Vérifiez l’association.`);
             }
-            else if (target && isRoomCondition(finding) && !matchingRoomIssueFindings(existing, finding).some(item => item.key === target.key)) {
+            else if (target && !linkableRoomIssueFindings(existing, finding).some(item => item.key === target.key)) {
                 conflicts.push(`L’élément « ${target.label} » ne correspond pas à ce constat. Choisissez l’élément correspondant dans la fiche.`);
             }
             else if (previousTarget && !sameLegacyReport) {
@@ -1305,10 +1407,11 @@ function planRoomIssue(candidate, record, issues) {
             label: (target === null || target === void 0 ? void 0 : target.label) || existing.title, source: "existing", outcome: "present", status: target ? (0, issueFindings_1.issueFindingStatus)(existing, target) : existing.status });
     }
     const remaining = findings.filter(finding => {
-        var _a, _b;
-        // Older queued drafts may still carry distinctProblemKeys. They cannot
-        // bypass the single open follow-up for the same room checklist finding.
-        const explicit = (_a = record.issueLinks) === null || _a === void 0 ? void 0 : _a.find(link => link.key === finding.key);
+        var _a, _b, _c;
+        // Only the new form presents and records a deliberate choice of a separate fault.
+        if (record.schemaVersion === 9 && ((_a = record.distinctProblemKeys) === null || _a === void 0 ? void 0 : _a.includes(finding.key)))
+            return true;
+        const explicit = (_b = record.issueLinks) === null || _b === void 0 ? void 0 : _b.find(link => link.key === finding.key);
         if (explicit) {
             const existing = open.find(issue => explicit.issueId === issue.id);
             if (existing) {
@@ -1317,25 +1420,33 @@ function planRoomIssue(candidate, record, issues) {
             }
             return true; // A stale link must never silently create a replacement.
         }
-        const matching = open.filter(issue => !isCafardTechnicalReport(issue, "historical") && matchesRoomFinding(issue, finding) &&
+        const matching = open.filter(issue => !isCafardTechnicalReport(issue, "historical") && canLinkRoomIssue(issue, finding) && matchesRoomFinding(issue, finding) &&
             !associations.some(item => item.outcome === "resolved" && item.issueId === issue.id && (!item.findingKey || item.findingKey === finding.key)));
-        if (matching.length > 1 || (matching.length === 1 && (matching[0].roomFindingsActive === false || (!finding.inventoryItem && finding.problemType && !["room_cluttered", "radiator_obstructed"].includes(finding.problemType) && !exactTypedDescription(matching[0], finding)) ||
+        const ambiguous = record.schemaVersion === 9 && !isRoomCondition(finding) && !finding.inventoryItem &&
+            !finding.problemType && matching.some(issue => matchingRoomIssueFindings(issue, finding).some(item => item.key !== finding.key));
+        if (ambiguous || matching.length > 1 || (matching.length === 1 && (matching[0].roomFindingsActive === false || (!finding.inventoryItem && finding.problemType && !["room_cluttered", "radiator_obstructed"].includes(finding.problemType) && !exactTypedDescription(matching[0], finding)) ||
             (finding.key === "damage" && !finding.problemType && !meaningful(finding.description || ""))))) {
             requiresChoice.push(finding.key);
-            conflicts.push(`Un problème similaire est déjà ouvert pour « ${((_b = (0, problemPresets_1.getProblemPreset)(finding.problemType)) === null || _b === void 0 ? void 0 : _b.label) || finding.label} ». Choisissez le signalement à réutiliser ou précisez un problème différent.`);
+            conflicts.push(`Un problème similaire est déjà ouvert pour « ${((_c = (0, problemPresets_1.getProblemPreset)(finding.problemType)) === null || _c === void 0 ? void 0 : _c.label) || finding.label} ». Choisissez le signalement à réutiliser ou précisez un problème différent.`);
             return true;
         }
         if (matching.length === 1) {
             associate(finding, matching[0]);
             return false;
         }
+        if (record.schemaVersion === 9 && issues.some(issue => issueRoom(issue) === record.room && resolvedAfterVisit(issue, finding, record))) {
+            requiresChoice.push(finding.key);
+            conflicts.push(`Une réparation de « ${finding.label} » est postérieure à ce contrôle. Vérifiez la date et ne créez une fiche distincte que pour un autre problème.`);
+        }
         return true;
     });
-    if (conflicts.length || (((_g = candidate.roomFindings) === null || _g === void 0 ? void 0 : _g.length) && !remaining.length))
+    if (conflicts.length || (((_h = candidate.roomFindings) === null || _h === void 0 ? void 0 : _h.length) && !remaining.length))
         return { issue: undefined, relatedIssueIds: [...related], associations, conflicts, requiresChoice };
     const issue = { ...candidate, roomFindings: remaining,
         description: remaining.length ? [...remaining.map(finding => finding.label), ...(record.notes && !remaining.some(f => f.label === record.notes) ? [record.notes] : [])].join("\n").slice(0, 4000) : candidate.description };
-    if (isCafardTechnicalReport(issue))
+    if (record.schemaVersion === 9
+        ? remaining.some(item => isCafardTechnicalReport({ title: item.label, description: item.description || "", problemType: item.problemType }))
+        : isCafardTechnicalReport(issue))
         conflicts.push(cafardTechnicalReportMessage());
     for (const finding of remaining)
         associations.push({ key: finding.key, issueId: issue.id, findingKey: finding.key,
@@ -1421,8 +1532,46 @@ function prepareRoomIssue(candidate, record, issues) {
     record.issueSyncVersion = 2;
     return plan.issue;
 }
+/** A visit is immutable. Its associations are also the receipt for every new UUID. */
+function createdInspectionIssues(record, issues) {
+    const byId = new Map(issues.map(issue => [issue.id, issue]));
+    return (record.issueAssociations || []).flatMap(item => {
+        const issue = item.source === "created" && byId.get(item.issueId);
+        return issue ? [issue] : [];
+    });
+}
+const defaultTypes = {
+    taps: "tap_fault", switches: "electrical_switch", leaks: "water_leak", lights: "lighting_fault",
+    smoke: "smoke_detector", window: "window_fault", radiator_clear: "radiator_obstructed", room_clutter: "room_cluttered",
+};
+function separateFindings(record, candidate, existing, nextId) {
+    if (!candidate)
+        return [];
+    const used = new Set([record.id, ...existing.map(issue => issue.id)]);
+    const open = openRoomIssues(existing, record.room);
+    return (candidate.roomFindings || []).map(finding => {
+        var _a;
+        const association = record.issueAssociations.find(item => item.source === "created" && item.key === finding.key);
+        const id = nextId();
+        if (used.has(id))
+            throw new Error("Identifiant de problème déjà utilisé. Réessayez le même contrôle.");
+        used.add(id);
+        association.issueId = id;
+        const preset = (0, problemPresets_1.getProblemPreset)(finding.problemType || defaultTypes[finding.key]);
+        const priority = finding.key === "radiator_clear" ? "critique" : candidate.priority;
+        const title = preset && preset.id !== "other" ? preset.label : finding.label;
+        const distinct = ((_a = record.distinctProblemKeys) === null || _a === void 0 ? void 0 : _a.includes(finding.key))
+            ? open.filter(issue => matchesRoomFinding(issue, finding)).map(issue => issue.id) : [];
+        const item = { ...finding, ...(preset ? { problemType: preset.id } : {}) };
+        const description = [finding.label, record.notes !== finding.label && record.notes].filter(Boolean).join("\n").slice(0, 4000);
+        return { ...candidate, id, title: title.slice(0, 200), description, roomFindings: [item],
+            category: (preset === null || preset === void 0 ? void 0 : preset.category) || candidate.category, priority, ...(preset ? { problemType: preset.id } : {}),
+            ...(distinct.length ? { distinctFromIssueIds: distinct, distinctReason: (finding.description || finding.label).slice(0, 1000) } : {}),
+            history: [{ ...candidate.history[0], priority, inspectionId: record.id, inspectionDate: record.date, findingDetails: [item] }], };
+    });
+}
 /** Plan all changes against one locked state before the storage driver writes anything. */
-function prepareRoomInspection(candidate, record, issues) {
+function prepareRoomInspection(candidate, record, issues, nextId = () => crypto.randomUUID()) {
     var _a;
     const issue = prepareRoomIssue(candidate, record, issues);
     const updates = new Map();
@@ -1452,13 +1601,15 @@ function prepareRoomInspection(candidate, record, issues) {
             const association = (_a = record.issueAssociations) === null || _a === void 0 ? void 0 : _a.find(item => item.key === link.key);
             return [(association === null || association === void 0 ? void 0 : association.label) || current.title, link.outcome === "resolved" ? "Résolu lors du contrôle" : "Toujours présent", link.note].filter(Boolean).join(" · ");
         }).join("\n");
-        const event = { at: record.updatedAt, actor: record.actor, inspectionId: record.id,
+        const event = { at: record.updatedAt, actor: record.actor, inspectionId: record.id, inspectionDate: record.date,
             note: [`Contrôle de la chambre ${record.room} du ${record.date.split("-").reverse().join("/")}.`, note, record.notes].filter(Boolean).join("\n"),
             status, priority: current.priority, assignee: current.assignee,
             ...((roomFindings === null || roomFindings === void 0 ? void 0 : roomFindings.length) ? { findingStates: (0, issueFindings_1.issueFindingStates)({ roomFindings, status }) } : {}) };
         updatedIssues.push({ ...current, ...(roomFindings ? { roomFindings } : {}), status,
             updatedAt: record.updatedAt, version: current.version + 1, history: [...history, event] });
     }
+    if (record.schemaVersion === 9)
+        return { issue: undefined, createdIssues: separateFindings(record, issue, issues, nextId), updatedIssues };
     return { issue, updatedIssues };
 }
 
@@ -1480,6 +1631,7 @@ exports.latestCafardObservationId = latestCafardObservationId;
 exports.validateWorkEntry = validateWorkEntry;
 exports.roomAvailability = roomAvailability;
 exports.visibleWorkEvents = visibleWorkEvents;
+exports.unconfirmedRoomLinks = unconfirmedRoomLinks;
 exports.planOccupancyImport = planOccupancyImport;
 exports.dailyTasks = dailyTasks;
 exports.familyComments = familyComments;
@@ -1654,6 +1806,19 @@ function visibleWorkEvents(events) {
     const visible = events.filter(event => { var _a; return !event.occupancyImportId || ((_a = latest.get(event.room)) === null || _a === void 0 ? void 0 : _a.id) === event.id; });
     return visible.length === events.length ? events : visible;
 }
+/** A group must be explicitly identical on every listed room in one roster. */
+function unconfirmedRoomLinks(rows) {
+    const groups = new Map(rows.map(row => [row.room, JSON.stringify(row.linkedRooms)]));
+    const invalid = new Set();
+    for (const { room, linkedRooms } of rows) {
+        if (linkedRooms === undefined)
+            continue;
+        if (!Array.isArray(linkedRooms) || linkedRooms.length < 2 || !linkedRooms.includes(room) ||
+            linkedRooms.some((n, i) => (i > 0 && linkedRooms[i - 1] >= n) || groups.get(n) !== groups.get(room)))
+            invalid.add(room);
+    }
+    return invalid;
+}
 /** Apply one checked roster to the same revision history as manual occupancy changes. */
 function planOccupancyImport(incoming, history) {
     const first = incoming[0];
@@ -1661,8 +1826,10 @@ function planOccupancyImport(incoming, history) {
         incoming.some(row => row.kind !== "roomAvailability" || row.targetId !== row.room ||
             (row.free === false ? (!row.guestName || !row.stayUntil || row.stayUntil < row.date || row.vacancyReason !== undefined)
                 : (row.free !== true || !row.vacancyReason || !["available", "works"].includes(row.vacancyReason) || row.guestName !== undefined || row.stayUntil !== undefined)) ||
-            row.occupancyImportId !== first.occupancyImportId || row.submissionHash !== first.submissionHash))
+            row.date !== first.date || row.occupancyImportId !== first.occupancyImportId || row.submissionHash !== first.submissionHash))
         return { error: "La liste des chambres à importer est invalide." };
+    if (incoming.some(row => row.free && row.linkedRooms !== undefined) || unconfirmedRoomLinks(incoming).size)
+        return { error: "Vérifiez les chambres liées dans la fiche de séjours." };
     const previous = history.filter(event => event.occupancyImportId === first.occupancyImportId);
     if (previous.length) {
         if (previous.length !== incoming.length || previous.some(event => event.submissionHash !== first.submissionHash))

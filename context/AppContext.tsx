@@ -240,7 +240,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ? { ...current, workEvents: [change.record] }
       : change.collection === "familyEvents"
       ? { ...current, familyEvents: [change.record] }
-      : { ...current, roomInspections: [change.record], issues: [...(change.updatedIssues || []), ...(change.issue ? [change.issue] : [])] }));
+      : { ...current, roomInspections: [change.record], issues: [...(change.updatedIssues || []), ...(change.createdIssues || []), ...(change.issue ? [change.issue] : [])] }));
   }, []);
 
   const importOccupancy = useCallback(async (batch: OccupancyImport) => {

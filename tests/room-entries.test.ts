@@ -6,7 +6,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import { mergeHotel } from "../lib/mergeHotel";
-import { wasInRoomOnDate, findDuplicateOpenIssue } from "../lib/roomIssueMatching";
+import { wasInRoomOnDate, findDuplicateOpenIssue, hasObstructedHeater } from "../lib/roomIssueMatching";
+import { reportPhotos, reportRows } from "../lib/reportData";
+import { hasInspectionCreations, hasInspectionUpdates } from "../lib/roomInspectionReceipt";
 import { updatedIssueFindings } from "../lib/issueFindings";
 import { entrySchema, roomChecks, roomGroups, rooms, parseEntry, roomEntrySchema, roomIssue, normalizeRoomDraft, countRoomsOnDate, cleaningText, type RoomEntry, type RoomInspection, type FamilyEntry } from "../lib/rooms";
 import { createId, today, type Issue, type State } from "../lib/domain";
@@ -131,6 +133,7 @@ function googleWorkbook() {
       getRange: (r: number, c: number, h: number, w: number) => {
         const range = {
           getValues: () => Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => rows[r - 1 + y]?.[c - 1 + x] ?? "")),
+          getFormulas: () => range.getValues().map(row => row.map(cell => String(cell).startsWith("=") ? cell : "")),
           setValues: (values: Cell[][]) => { values.forEach((row, y) => row.forEach((v, x) => { (rows[r - 1 + y] ||= [])[c - 1 + x] = v; })); return range; },
           clearContent: () => { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (rows[r - 1 + y]) rows[r - 1 + y][c - 1 + x] = ""; while (rows.length && rows.at(-1)!.every(v => v === "")) rows.pop(); return range; },
           setFontWeight: () => range, setBackground: () => range, setFontColor: () => range, setNumberFormat: () => range,
@@ -147,18 +150,23 @@ function googleWorkbook() {
     ScriptApp: { getProjectTriggers: () => [{ getHandlerFunction: () => "cleanResolvedIssuePhotos" }] },
     Sheets: { Spreadsheets: { batchUpdate: (batch: { requests: unknown[] }) => {
       type Cells = { rows: { values: { userEnteredValue: { stringValue: string } }[] }[] };
-      type Request = { appendCells?: Cells & { sheetId: number }; updateCells?: Cells & { start: { sheetId: number; rowIndex: number } } };
+      type Request = { appendCells?: Cells & { sheetId: number }; updateCells?: Cells & { start: { sheetId: number; rowIndex: number; columnIndex: number } } };
       const requests = batch.requests as Request[];
       const failure = batchFailure;
       batchFailure = undefined;
       if (failure === "reject") throw new Error("Batch rejected");
       for (const request of requests) {
         const cells = request.appendCells || request.updateCells!;
-        const row = cells.rows[0].values.map(cell => cell.userEnteredValue.stringValue);
         const index = request.appendCells?.sheetId ?? request.updateCells!.start.sheetId;
         const table = [...tables.values()][index];
-        if (request.appendCells) table.push(row);
-        else table[request.updateCells!.start.rowIndex] = row;
+        cells.rows.forEach((data, offset) => {
+          const row = data.values.map(cell => cell.userEnteredValue.stringValue);
+          if (request.appendCells) table.push(row);
+          else {
+            const start = request.updateCells!.start;
+            table[start.rowIndex + offset].splice(start.columnIndex, row.length, ...row);
+          }
+        });
       }
       if (failure === "loseReply") throw new Error("Connection lost after commit");
       return { replies: requests.map(() => ({})) };
@@ -591,6 +599,148 @@ test("Sheets commits room 323 and its issue updates together, and recovers a los
   const stale = { ...entry, id: createId(), issueLinks: entry.issueLinks.slice(1) };
   await assert.rejects(executeEntry(stale), { code: 409 });
   assert.deepEqual(book.call({ action: "list" }).data, after);
+});
+
+function mixedVisit(room = "108"): RoomEntry {
+  const entry = roomEntry();
+  for (const check of entry.checks) {
+    if (["room_clutter", "radiator_clear", "leaks", "damage"].includes(check.key)) check.result = "probleme";
+  }
+  return { ...entry, schemaVersion: 9, room, bugs: "oui", notes: "Cafards près du lit. Bagages devant le chauffage.",
+    problemDetails: [{ key: "damage", problemType: "electrical_socket", description: "Prise à gauche" }],
+    extraProblems: [
+      { id: createId(), problemType: "electrical_socket", description: "Prise à droite" },
+      { id: createId(), problemType: "drain_blocked", description: "Lavabo bouché" },
+    ], photosData: ["data:image/jpeg;base64,YQ=="] };
+}
+
+for (const driver of ["local", "sheets"]) {
+  test(`one UUID per finding, independent resolution, recurrence and replay (${driver})`, async t => {
+    const saved = { ...process.env };
+    t.after(() => { process.env = saved; });
+    process.env.STORAGE_DRIVER = driver;
+    process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-multi-"));
+    const book = driver === "sheets" ? googleWorkbook() : undefined;
+    const calls: string[] = [];
+    if (book) {
+      process.env.GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/test/exec";
+      process.env.GOOGLE_API_TOKEN = "test-token";
+      t.mock.method(globalThis, "fetch", async (_url: unknown, options: RequestInit) => {
+        const request = JSON.parse(String(options.body));
+        calls.push(request.action);
+        return Response.json(book.call(request));
+      });
+    }
+    const manual = createId();
+    await execute({ type: "createIssue", id: manual, date: today(), actor: "Test", fields: {
+      location: "Chambre 108", category: "Équipements", title: "Pied du lit cassé",
+      description: "Pied du lit cassé", priority: "normale", assignee: "",
+    } });
+    const before = (await readState()).issues[0];
+    const visit = mixedVisit();
+    if (book) {
+      book.failNextBatch("loseReply");
+      await assert.rejects(executeEntry(visit), { code: 503 });
+    }
+    const receipt = await executeEntry(visit);
+    assert.equal(receipt.collection, "roomInspections");
+    if (book) assert.deepEqual(calls.slice(-2), ["commitRoomInspectionV7", "commitRoomInspectionV7"]);
+    assert.deepEqual(await executeEntry(visit), receipt);
+    const created = receipt.createdIssues!;
+    assert.equal(created.length, 6);
+    assert.equal(new Set(created.map(issue => issue.id)).size, 6);
+    assert.ok(created.every(issue => issue.id !== visit.id && issue.roomFindings?.length === 1));
+    assert.equal(hasInspectionCreations(receipt.record, undefined, created.slice(1)), false);
+    assert.equal(hasInspectionCreations({ ...receipt.record, photoIds: [] }, undefined, created, visit), false);
+    assert.equal(hasInspectionUpdates({ ...receipt.record, issueAssociations: [
+      { ...receipt.record.issueAssociations![0], source: "existing" },
+    ] }, [], []), false);
+    assert.equal(created.filter(item => item.category === "Plomberie").length, 2);
+    assert.equal(created.filter(item => item.category === "Électricité").length, 2);
+    const state = await readState();
+    assert.equal(state.issues.length, 7);
+    assert.deepEqual(state.issues.find(issue => issue.id === manual), before);
+    assert.equal(reportRows(state, "daily", today(), "room_clutter").length, 1);
+    assert.equal(reportRows(state, "daily", today(), "technical").length, 6);
+    const report = reportRows(state, "daily", today(), "complete");
+    assert.equal(report.length, 8);
+    assert.equal(report.filter(row => row.title.startsWith("Cafards")).length, 1);
+    for (const issue of created) {
+      assert.equal(reportPhotos(issue, state, today()).length, 1);
+      assert.equal((await readPhoto(issue.id)).toString(), "a");
+      assert.match(issue.description, /Bagages/);
+    }
+    assert.equal(reportPhotos(before, state, today()).length, 0);
+    const heater = created.find(hasObstructedHeater)!;
+    assert.equal(heater.priority, "critique");
+    const socket = created.find(issue => issue.problemType === "electrical_socket")!;
+    const repair: RoomEntry = { ...roomEntry(), room: visit.room, schemaVersion: 9,
+      issueLinks: [{ key: "damage", issueId: socket.id, expectedVersion: 1, outcome: "resolved", findingKey: "damage" }] };
+    await assert.rejects(executeEntry({ ...repair, issueLinks: [{ ...repair.issueLinks![0], key: "leaks" }] }), { code: 409 });
+    if (book) {
+      const rows = book.tables.get("Anomalies")!;
+      rows.splice(1, 0, []);
+      const row = rows.find(row => row[0] === socket.id)!;
+      row[7] = "=1+2";
+      row[23] = "colonne externe";
+    }
+    const conflict = await Promise.allSettled([executeEntry(repair), executeEntry({ ...repair, id: createId() })]);
+    assert.equal(conflict.filter(result => result.status === "fulfilled").length, 1);
+    const closed = await readState({ fresh: true });
+    assert.equal(closed.issues.filter(issue => issue.status === "resolu").length, 1);
+    assert.equal(closed.issues.find(issue => issue.id === socket.id)?.version, 2);
+    assert.deepEqual(closed.issues.find(issue => issue.id === heater.id), heater);
+    assert.equal(closed.roomInspections?.length, 2);
+    const replay = await executeEntry(visit);
+    assert.equal(replay.collection, "roomInspections");
+    assert.equal(replay.createdIssues?.find(issue => issue.id === socket.id)?.status, "resolu");
+    if (book) {
+      const row = book.tables.get("Anomalies")!.find(row => row[0] === socket.id)!;
+      assert.equal(row[7], "=1+2");
+      assert.equal(row[23], "colonne externe");
+      assert.equal(book.context.cleanResolvedIssuePhotos(), 0);
+      assert.equal(book.files.size, 1);
+    }
+    const recurrence = roomEntry();
+    recurrence.schemaVersion = 9;
+    recurrence.room = visit.room;
+    recurrence.problemDetails = visit.problemDetails;
+    recurrence.checks.find(item => item.key === "damage")!.result = "probleme";
+    const newVisit = await executeEntry(recurrence);
+    assert.equal(newVisit.collection, "roomInspections");
+    assert.equal(newVisit.createdIssues?.length, 1);
+    assert.notEqual(newVisit.createdIssues![0].id, socket.id);
+    const other = await executeEntry(mixedVisit("110"));
+    assert.equal(other.collection, "roomInspections");
+    assert.equal(other.createdIssues?.length, 6);
+    assert.equal((await readState({ fresh: true })).issues.length, 14);
+  });
+}
+
+test("a delayed visit cannot undo a later repair or reassign another issue", async t => {
+  const saved = { ...process.env };
+  t.after(() => { process.env = saved; });
+  process.env.STORAGE_DRIVER = "local";
+  process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-delay-"));
+  const visit = roomEntry();
+  visit.schemaVersion = 9;
+  visit.date = "2024-01-01";
+  visit.checks.find(item => item.key === "leaks")!.result = "probleme";
+  const first = await executeEntry(visit);
+  assert.equal(first.collection, "roomInspections");
+  const leak = first.createdIssues![0];
+  const repair: RoomEntry = { ...roomEntry(), schemaVersion: 9, date: "2024-01-03",
+    issueLinks: [{ key: "leaks", issueId: leak.id, outcome: "resolved", expectedVersion: 1 }] };
+  await executeEntry(repair);
+  const delayed = { ...visit, id: createId(), date: "2024-01-02" };
+  await assert.rejects(executeEntry(delayed), { code: 409, message: /postérieure/ });
+  assert.deepEqual((await readState()).issues.map(issue => issue.status), ["resolu"]);
+  const next = await executeEntry({ ...visit, id: createId(), date: "2024-01-04" });
+  assert.equal(next.collection, "roomInspections");
+  const distinct = await executeEntry({ ...visit, id: createId(), date: "2024-01-05", distinctProblemKeys: ["leaks"] });
+  assert.equal(distinct.collection, "roomInspections");
+  assert.deepEqual(distinct.createdIssues![0].distinctFromIssueIds, [next.createdIssues![0].id]);
+  assert.equal((await readState()).issues.length, 3);
 });
 
 test("Google entry save uses one request and requires a matching receipt", async () => {

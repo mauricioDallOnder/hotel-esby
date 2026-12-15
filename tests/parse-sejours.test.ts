@@ -1,9 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseSejours } from "../lib/parseSejours";
-import { makeSejoursFixture } from "./fixtures/sejours";
+import { makeLinkedStayFixture, makeSejoursFixture } from "./fixtures/sejours";
 
 const file = (date: string, headers?: string[]) => new File([new Uint8Array(makeSejoursFixture(headers))], `Sejours_${date}_${date}.xlsx`);
+
+test("les liens du planning exigent le même groupe explicite sur chaque ligne occupée", async () => {
+  const parse = (last?: string) => parseSejours(new File([new Uint8Array(makeLinkedStayFixture("2026-11-20", last))],
+    "Sejours_20261120_20261120.xlsx"));
+  const { rows } = await parse();
+  for (const row of rows.slice(0, 3)) {
+    assert.equal(row.guestName, "Exemple");
+    assert.deepEqual(row.linkedRooms, ["108", "110", "202"]);
+  }
+  assert.ok(rows.slice(3).every(row => !row.linkedRooms));
+  for (const last of ["Exemple", "Exemple -202", "Exemple 108-110", "Exemple 202-110-108-108", "Exemple 108-110-999"]) {
+    assert.ok((await parse(last)).rows.every(row => !row.linkedRooms));
+  }
+});
 
 test("la date sélectionne le séjour fusionné, les cellules blanches et les deux rouges du planning", async () => {
   const report = await parseSejours(file("20261120"));

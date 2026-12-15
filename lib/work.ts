@@ -170,6 +170,19 @@ export function visibleWorkEvents(events: WorkEvent[]) {
   return visible.length === events.length ? events : visible;
 }
 
+/** A group must be explicitly identical on every listed room in one roster. */
+export function unconfirmedRoomLinks(rows: readonly Pick<WorkEvent, "room" | "linkedRooms">[]) {
+  const groups = new Map(rows.map(row => [row.room, JSON.stringify(row.linkedRooms)]));
+  const invalid = new Set<string>();
+  for (const { room, linkedRooms } of rows) {
+    if (linkedRooms === undefined) continue;
+    if (!Array.isArray(linkedRooms) || linkedRooms.length < 2 || !linkedRooms.includes(room) ||
+        linkedRooms.some((n, i) => (i > 0 && linkedRooms[i - 1] >= n) || groups.get(n) !== groups.get(room)))
+      invalid.add(room);
+  }
+  return invalid;
+}
+
 /** Apply one checked roster to the same revision history as manual occupancy changes. */
 export function planOccupancyImport(incoming: WorkEvent[], history: WorkEvent[]):
   { records: WorkEvent[]; replay: boolean } | { error: string } {
@@ -178,8 +191,10 @@ export function planOccupancyImport(incoming: WorkEvent[], history: WorkEvent[])
       incoming.some(row => row.kind !== "roomAvailability" || row.targetId !== row.room ||
         (row.free === false ? (!row.guestName || !row.stayUntil || row.stayUntil < row.date || row.vacancyReason !== undefined)
           : (row.free !== true || !row.vacancyReason || !["available", "works"].includes(row.vacancyReason) || row.guestName !== undefined || row.stayUntil !== undefined)) ||
-        row.occupancyImportId !== first.occupancyImportId || row.submissionHash !== first.submissionHash))
+        row.date !== first.date || row.occupancyImportId !== first.occupancyImportId || row.submissionHash !== first.submissionHash))
     return { error: "La liste des chambres à importer est invalide." };
+  if (incoming.some(row => row.free && row.linkedRooms !== undefined) || unconfirmedRoomLinks(incoming).size)
+    return { error: "Vérifiez les chambres liées dans la fiche de séjours." };
   const previous = history.filter(event => event.occupancyImportId === first.occupancyImportId);
   if (previous.length) {
     if (previous.length !== incoming.length || previous.some(event => event.submissionHash !== first.submissionHash))

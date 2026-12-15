@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Issue, Status } from "./domain";
 import { getLaundryMachine } from "./work";
-import { getProblemPreset } from "./problemPresets";
+import { extraProblemPresets, getProblemPreset } from "./problemPresets";
 import { inspectionFindingItem } from "./roomIssueMatching";
 
 export const roomGroups = [
@@ -108,6 +108,12 @@ const roomIssueLinkSchema = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 export type RoomIssueLink = z.infer<typeof roomIssueLinkSchema>;
+const extraProblemSchema = z.object({
+  id: z.string().uuid(),
+  problemType: z.string().refine(value => extraProblemPresets.some(preset => preset.id === value), "Choisissez un problème technique."),
+  description: z.string().trim().min(1, "Précisez le problème ou son emplacement.").max(1000),
+});
+export type ExtraProblem = z.infer<typeof extraProblemSchema>;
 export type RoomIssueAssociation = {
   key: string; issueId: string; findingKey?: string; label: string; status: Status;
   outcome: "present" | "resolved"; source: "existing" | "created";
@@ -141,7 +147,7 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
   return roomFields.extend({
   // V6 and V7 use the same questions. One schema keeps field-level errors
   // available to the form when several answers are missing at once.
-  occupied: z.boolean(), schemaVersion: version === 6 ? z.literal([6, 7, 8]).default(6) : z.literal(version).default(version),
+  occupied: z.boolean(), schemaVersion: version === 6 ? z.literal([6, 7, 8, 9]).default(6) : z.literal(version).default(version),
   microwaveCleaning: applianceCleaning, fridgeCleaning: applianceCleaning,
   inspectedAt: z.iso.datetime().optional(),
   distinctProblemKeys: z.array(z.string().min(1).max(80)).max(30).optional(),
@@ -154,7 +160,14 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
     description: z.string().trim().max(1000).optional(),
   })).max(roomAnomalyCheckKeys.length).optional(),
   inventoryEquipment: inventoryEquipment.optional(),
+  extraProblems: z.array(extraProblemSchema).max(15, "Ajoutez au maximum 15 problèmes supplémentaires par visite.").optional(),
 }).superRefine((v, ctx) => {
+  const extraIds = new Set(v.extraProblems?.map(problem => problem.id));
+  if (v.extraProblems && (v.schemaVersion !== 9 || extraIds.size !== v.extraProblems.length))
+    ctx.addIssue({ code: "custom", path: ["extraProblems"], message: "Vérifiez les identifiants des problèmes supplémentaires dans le nouveau checklist." });
+  if (v.schemaVersion === 9 && v.distinctProblemKeys?.some(key =>
+    v.issueLinks?.some(link => link.key === key) || (!extraIds.has(key) && !v.checks.some(c => c.key === key && c.result === "probleme"))))
+    ctx.addIssue({ code: "custom", path: ["distinctProblemKeys"], message: "Choisissez entre un nouveau problème et une fiche existante pour chaque constat." });
   const microwaveCheck = v.checks.find(c => c.key === microwaveFunctionCheck.key);
   if (version < 6 && v.inventoryEquipment !== undefined)
     ctx.addIssue({ code: "custom", path: ["inventoryEquipment"], message: "Utilisez le checklist actuel pour identifier les appareils." });
@@ -193,9 +206,10 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
   for (const [index, link] of (v.issueLinks || []).entries()) {
     if (link.outcome) {
       const answer = link.outcome === "resolved" ? "ok" : "probleme";
-      if (version < 6 || !link.expectedVersion || !v.checks.some(check => check.key === link.key && check.result === answer))
+      const extra = extraIds.has(link.key) && link.outcome === "present";
+      if (version < 6 || !link.expectedVersion || (!extra && !v.checks.some(check => check.key === link.key && check.result === answer)))
         ctx.addIssue({ code: "custom", path: ["issueLinks", index], message: "Vérifiez la fiche associée et la réponse donnée pour cet équipement." });
-    } else if (link.expectedVersion !== undefined || link.findingKey !== undefined || link.note !== undefined) {
+    } else if (v.schemaVersion === 9 || link.expectedVersion !== undefined || link.findingKey !== undefined || link.note !== undefined) {
       ctx.addIssue({ code: "custom", path: ["issueLinks", index], message: "Indiquez si le problème est toujours présent ou résolu." });
     }
   }
@@ -206,7 +220,7 @@ function quickChoiceRoomSchema<V extends 4 | 5 | 6>(version: V, requiredChecks: 
     ctx.addIssue({ code: "custom", path: ["problemDetails"], message: "Précisez le meuble ou l’équipement endommagé, ou associez le problème déjà signalé." });
 }).transform(v => ({ ...v,
   // Old servers must reject a command whose issue decisions they cannot apply.
-  schemaVersion: v.inventoryEquipment !== undefined ? 8 as const : version === 6 && v.issueLinks?.some(link => link.outcome) ? 7 as const : v.schemaVersion,
+  schemaVersion: v.schemaVersion === 9 ? 9 as const : v.inventoryEquipment !== undefined ? 8 as const : version === 6 && v.issueLinks?.some(link => link.outcome) ? 7 as const : v.schemaVersion,
   cleaning: v.occupied ? null : v.cleaning,
   microwaveCleaning: v.microwave === "oui" ? v.microwaveCleaning : null,
   fridgeCleaning: v.checks.some(c => c.key === "fridge" && c.result === "absent") ? null : v.fridgeCleaning,
@@ -333,11 +347,16 @@ export const workEntrySchema = z.object({
   if (v.kind === "dailyTask" && v.room) invalid("room", "Une tâche n’est pas un contrôle de chambre.");
 });
 export type WorkEntry = z.infer<typeof workEntrySchema>;
-export type WorkEvent = Omit<WorkEntry, "photosData"> & { version: number; updatedAt: string; submissionHash: string; occupancyImportId?: string; photoIds?: string[] };
+export type WorkEvent = Omit<WorkEntry, "photosData"> & {
+  version: number; updatedAt: string; submissionHash: string; photoIds?: string[];
+  occupancyImportId?: string;
+  /** Includes this room. Only set for a group confirmed by the same Séjours import. */
+  linkedRooms?: string[];
+};
 
 export const entrySchema = z.union([familyEntrySchema, roomEntrySchema, workEntrySchema]);
 export type FamilyEntry = z.infer<typeof familyEntrySchema>;
-export type RoomEntry = z.infer<typeof roomFields> & { occupied?: boolean | null; schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8; inventoryEquipment?: z.infer<typeof inventoryEquipment>; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: { key: RoomCheckKey; problemType: string; description?: string }[]; distinctProblemKeys?: string[]; microwaveCleaning?: z.infer<typeof applianceCleaning>; fridgeCleaning?: z.infer<typeof applianceCleaning>; bugs?: "non" | "oui" | "non_verifie"; temperatureC?: number };
+export type RoomEntry = z.infer<typeof roomFields> & { occupied?: boolean | null; schemaVersion?: 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9; extraProblems?: ExtraProblem[]; inventoryEquipment?: z.infer<typeof inventoryEquipment>; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: { key: RoomCheckKey; problemType: string; description?: string }[]; distinctProblemKeys?: string[]; microwaveCleaning?: z.infer<typeof applianceCleaning>; fridgeCleaning?: z.infer<typeof applianceCleaning>; bugs?: "non" | "oui" | "non_verifie"; temperatureC?: number };
 export type Entry = FamilyEntry | RoomEntry | WorkEntry;
 
 const legacyRoom = z.string().refine(v => (rooms.includes(v) && v !== "233") || ["111", "112", "113", "213", "313"].includes(v));
@@ -364,7 +383,8 @@ export function parseEntry(input: unknown, legacy = false): Entry {
 }
 
 export function normalizeRoomDraft<T extends { occupied?: boolean | null; checks: RoomEntry["checks"]; schemaVersion?: RoomEntry["schemaVersion"]; inspectedAt?: string; issueLinks?: RoomIssueLink[]; problemDetails?: RoomEntry["problemDetails"]; distinctProblemKeys?: string[]; bugs?: "non" | "oui" | "non_verifie" }>(draft: T): T {
-  return { microwaveCleaning: "non_verifie", fridgeCleaning: "non_verifie", bugs: "non_verifie", ...draft, schemaVersion: 6, occupied: draft.occupied ?? null, checks: [...draft.checks,
+  return { microwaveCleaning: "non_verifie", fridgeCleaning: "non_verifie", bugs: "non_verifie", ...draft,
+    schemaVersion: draft.schemaVersion === 9 ? 9 : 6, occupied: draft.occupied ?? null, checks: [...draft.checks,
     ...roomChecks.filter(check => !draft.checks.some(c => c.key === check.key)).map(check => ({ key: check.key, result: "non_verifie" as const }))] };
 }
 
@@ -381,6 +401,7 @@ export function roomProblems(record: RoomEntry | RoomInspection): string[] {
   return [
     ...(record.condition !== "bon" ? [conditionLabels[record.condition]] : []),
     ...(record.bugs === "oui" ? ["Cafards / nuisibles détectés"] : []),
+    ...(record.extraProblems || []).map(problem => extraProblemFinding(problem).label),
     ...(record.occupied === false && record.cleaning === "non_faite" ? ["Ménage non fait"] : []),
     ...record.checks.filter(c => c.result === "probleme" || (["smoke", "door_closer"].includes(c.key) && c.result === "absent")).map(c => technical.find(finding => finding.key === c.key)?.label || `${roomChecks.find(check => check.key === c.key)?.label} : ${roomCheckResultLabel(c.key, c.result)}`),
     ...(record.carpet !== "ok" ? [`Moquette ${carpetLabels[record.carpet].toLowerCase()} : ${record.carpetNotes}`] : []),
@@ -442,9 +463,14 @@ export const absenceDeleteSchema = z.object({ collection: z.literal("familyEvent
 type Saved = { version: number; updatedAt: string; submissionHash: string };
 export type FamilyEvent = FamilyEntry & Saved;
 export type RoomInspection = Omit<RoomEntry, "photosData"> & Saved & { photoIds: string[]; photoId: string | null; relatedIssueIds?: string[]; issueAssociations?: RoomIssueAssociation[]; issueSyncVersion?: 2; createdIssue?: boolean; newIssueFindingKeys?: string[] };
-export type EntryChange = { collection: "workEvents"; record: WorkEvent } | { collection: "familyEvents"; record: FamilyEvent } | { collection: "roomInspections"; record: RoomInspection; issue?: Issue; updatedIssues?: Issue[] };
+export type EntryChange = { collection: "workEvents"; record: WorkEvent } | { collection: "familyEvents"; record: FamilyEvent } | { collection: "roomInspections"; record: RoomInspection; issue?: Issue; createdIssues?: Issue[]; updatedIssues?: Issue[] };
 export function roomRecordTime(record: RoomEntry | RoomInspection) {
   return record.inspectedAt || ("updatedAt" in record ? record.updatedAt : "z");
+}
+
+function extraProblemFinding(problem: ExtraProblem) {
+  const label = getProblemPreset(problem.problemType)?.label || "Autre problème";
+  return { key: problem.id, problemType: problem.problemType, description: problem.description, label: [label, problem.description].filter(Boolean).join(" : ") };
 }
 
 export function roomFindings(record: RoomEntry | RoomInspection): NonNullable<Issue["roomFindings"]> {
@@ -463,5 +489,5 @@ export function roomFindings(record: RoomEntry | RoomInspection): NonNullable<Is
       return { key: c.key, label: `${roomChecks.find(check => check.key === c.key)?.label || c.key} : ${roomCheckResultLabel(c.key, c.result)}`,
         ...(c.key === "damage" && record.notes.trim() ? { description: record.notes } : {}) };
     });
-  return findings;
+  return [...findings, ...(record.extraProblems || []).map(extraProblemFinding)];
 }

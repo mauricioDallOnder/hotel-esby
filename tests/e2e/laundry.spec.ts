@@ -29,10 +29,7 @@ test("staff can start, reload, collect and find a laundry cycle on mobile", asyn
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
-  await page.goto("/occupation");
-  await page.getByRole("button", { name: "Ouvrir le menu", exact: true }).click();
-  await page.getByRole("link", { name: "Lingerie", exact: true }).click();
-  await expect(page).toHaveURL(/\/lingerie$/);
+  await page.goto("/lingerie");
   await expect(page.getByRole("heading", { name: "Lingerie", exact: true })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(6);
   const machine = page.getByRole("article", { name: "Machine à laver 1", exact: true });

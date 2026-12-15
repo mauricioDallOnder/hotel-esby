@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures";
-import { makeSejoursFixture } from "../fixtures/sejours";
+import { makeLinkedStayFixture, makeSejoursFixture } from "../fixtures/sejours";
+import { displayDate, today } from "../../lib/domain";
 
 test("preview a stay sheet, import it, then correct and search the occupant", async ({ page }) => {
   test.setTimeout(90_000);
@@ -20,13 +21,18 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   await expect(preview).toHaveCount(0);
   const card = (room: string) => page.getByRole("article", { name: `Chambre ${room}`, exact: true });
   await expect(card("101")).toContainText("Séjour jusqu’au 21/11/2026");
+  if (today() > "2026-11-21") {
+    await expect(card("101")).toContainText("Séjour à vérifier");
+    await expect(card("101")).not.toContainText("Famille Exemple");
+  }
   await expect(card("102")).toContainText("Libre");
   await expect(card("103")).toContainText("En travaux");
   await expect(card("104")).toContainText("En travaux");
   await card("101").getByRole("button", { name: "Modifier le séjour" }).click();
   const edit = page.getByRole("dialog", { name: "Séjour · chambre 101" });
   await edit.getByLabel("Nom de l’occupant").fill("Élodie Martin");
-  await edit.getByLabel("Séjour jusqu’au").fill("2026-11-24");
+  const end = today();
+  await edit.getByLabel("Séjour jusqu’au").fill(end);
   const saved = page.waitForResponse(response => response.url().endsWith("/api/entries") && response.request().method() === "POST");
   await edit.getByRole("button", { name: "Enregistrer" }).click();
   expect((await saved).ok()).toBeTruthy();
@@ -35,7 +41,7 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   await search.fill("MARTIN elodie");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(card("101")).toContainText("Élodie Martin");
-  await expect(card("101")).toContainText("Séjour jusqu’au 24/11/2026");
+  await expect(card("101")).toContainText("Séjour jusqu’au " + displayDate(end));
   await search.fill("Famille Exemple");
   await expect(page.getByRole("article")).toHaveCount(0);
 
@@ -43,5 +49,40 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   const totals = page.getByRole("region", { name: "Occupation de l’hôtel" });
   for (const [label, count] of [["Chambres libres", "1"], ["Chambres occupées", "1"], ["Chambres en travaux", "2"]]) {
     await expect(totals.getByText(label, { exact: true }).locator("..").getByRole("heading")).toHaveText(count);
+  }
+});
+
+test("les chambres liées sont visibles dans l’occupation et la checklist sur ordinateur et mobile", async ({ page }) => {
+  test.setTimeout(90_000);
+  expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
+  const day = today();
+  const date = day.replaceAll("-", "");
+  await page.goto("/occupation");
+  await page.getByRole("button", { name: "Importer la fiche de séjours" }).click();
+  const preview = page.getByRole("dialog", { name: "Importer la fiche de séjours" });
+  await preview.getByLabel("Fiche de séjours Excel").setInputFiles({
+    name: "Sejours_" + date + "_" + date + ".xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(makeLinkedStayFixture(day)),
+  });
+  await expect(preview.getByText("Chambres liées · 108, 110, 202")).toHaveCount(3);
+  await preview.getByRole("button", { name: "Confirmer l’import" }).click();
+  await expect(preview).toHaveCount(0);
+  for (const [path, width] of [["/occupation", 1280], ["/checklist", 390]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(path);
+    const search = page.getByLabel("Rechercher une chambre", { exact: true });
+    const articles = page.getByRole("article", { name: /^Chambre \d+$/ });
+    await search.fill("202");
+    await expect(articles).toHaveCount(3);
+    await expect(articles.first()).toHaveAttribute("aria-label", "Chambre 202");
+    await expect(articles.getByText("Liée à la 202")).toHaveCount(2);
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+    await search.fill("110");
+    await expect(articles.first()).toHaveAttribute("aria-label", "Chambre 110");
+    await search.fill("203");
+    await expect(articles).toHaveCount(1);
+    await search.fill("exemple");
+    await expect(articles).toHaveCount(6);
   }
 });

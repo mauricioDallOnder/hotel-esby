@@ -16,6 +16,7 @@ import {
   StatCards,
 } from "@/components/HotelUI";
 import { IssueDialog } from "@/components/IssueDialog";
+import { familyMenu } from "@/components/layout/navigation";
 // import { dailyTasks } from "@/lib/work";
 import { useWorkEvents } from "@/lib/useWorkEvents";
 import { useRoomObservations } from "@/lib/useRoomObservations";
@@ -127,7 +128,7 @@ export default function DashboardPage() {
       */}
       <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ mb: 3 }}>
         <Button component={Link} href="/checklist" variant="outlined">Contrôler une chambre</Button>
-        <Button component={Link} href="/familles" variant="outlined">Absences et départs des familles</Button>
+        {!familyMenu.hidden && <Button component={Link} href={familyMenu.path} variant="outlined">{familyMenu.label} des familles</Button>}
       </Stack>
       <Box component="section" aria-label="Occupation de l’hôtel">
         <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 2, mb: 1 }}>
