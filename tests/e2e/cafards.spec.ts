@@ -92,7 +92,8 @@ test("a room inspection routes a cafards detection to its own follow-up without 
   await dialog.getByRole("button", { name: "Continuer · Résumé", exact: true }).click();
   await dialog.getByLabel("Inspecteur").fill("Inspection cafards test");
   await dialog.getByLabel("Observations et problèmes constatés").fill("Cafards derrière le minibar.");
-  await expect(dialog.getByText("Constats du contrôle · 0", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Constats du contrôle · 1", exact: true })).toBeVisible();
+  await expect(dialog.getByText(/Aucune anomalie automatique à signaler/)).toHaveCount(0);
   await expect(dialog.getByText("Cafards détectés : le suivi sera ajouté dans « Suivi des cafards ».", { exact: true })).toBeVisible();
   const sent = page.waitForResponse(response => response.url().endsWith("/api/entries") && response.request().method() === "POST");
   await dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true }).click();
@@ -102,7 +103,8 @@ test("a room inspection routes a cafards detection to its own follow-up without 
   const inspection = after.roomInspections?.find(record => record.room === "123" && record.actor === "Inspection cafards test");
   expect(inspection?.bugs).toBe("oui");
   expect(after.issues.length).toBe(before.issues.length);
-  expect(after.issues.some(issue => issue.id === inspection?.id)).toBe(false);
+  expect(inspection?.issueAssociations).toEqual([]);
+  expect(inspection?.createdIssue).toBe(false);
   await page.goto("/cafards");
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("123");
   const card = page.getByRole("article", { name: "Chambre 123", exact: true });

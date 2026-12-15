@@ -3,7 +3,7 @@ import { expect, test, type Page } from "./fixtures";
 import { today, type Issue, type State } from "../../lib/domain";
 import type { PendingEntry } from "../../lib/entryQueue";
 import { parseEntry, roomChecks, roomIssue, workEntrySchema, type Entry, type RoomEntry, type RoomInspection, type WorkEntry, type WorkEvent } from "../../lib/rooms";
-import { prepareRoomIssue, validateRoomIssuePlan } from "../../lib/roomIssueMatching";
+import { prepareRoomInspection, validateRoomIssuePlan } from "../../lib/roomIssueMatching";
 import { validateWorkEntry, validateWorkPredecessor } from "../../lib/work";
 
 function receipt(entry: WorkEntry): WorkEvent {
@@ -47,10 +47,11 @@ async function fixture(page: Page, state: State, pending: PendingEntry[]) {
       photoIds: photosData.map((_, index) => `${entry.id}-${index}`), photoId: photosData.length ? `${entry.id}-0` : null };
     const conflict = validateRoomIssuePlan(roomIssue(record), record, state.issues);
     if (conflict) return route.fulfill({ status: 409, json: { error: conflict } });
-    const issue = prepareRoomIssue(roomIssue(record), record, state.issues);
+    const plan = prepareRoomInspection(roomIssue(record), record, state.issues);
     state.roomInspections = [...(state.roomInspections || []), record];
-    if (issue) state.issues.push(issue);
-    return route.fulfill({ json: { collection: "roomInspections", record, issue } });
+    state.issues = state.issues.map(issue => plan.updatedIssues.find(item => item.id === issue.id) || issue);
+    state.issues.push(...(plan.createdIssues || (plan.issue ? [plan.issue] : [])));
+    return route.fulfill({ json: { collection: "roomInspections", record, ...plan } });
   });
   await page.goto("/occupation");
   await expect(page.getByRole("region", { name: "État des enregistrements", exact: true })).toBeVisible();
@@ -124,6 +125,9 @@ test("a refused checklist reopens its full local contents and is atomically repl
   await expect(dialog.getByLabel(/^Date du contrôle(?:\s*\*)?$/)).toHaveValue(original.date);
   await dialog.getByRole("combobox", { name: /^Associer au problème existant/ }).click();
   await page.getByRole("option", { name: "Nouveau problème, aucune fiche sélectionnée", exact: true }).click();
+  await expect(dialog.getByText(/Une réparation .* est postérieure à ce contrôle/)).toBeVisible();
+  await dialog.getByRole("combobox", { name: /^Associer au problème existant/ }).click();
+  await page.getByRole("option", { name: "Créer une fiche distincte", exact: true }).click();
   await dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await queued(page)).length).toBe(0);
@@ -132,7 +136,10 @@ test("a refused checklist reopens its full local contents and is atomically repl
   expect(replacement.id).not.toBe(original.id);
   expect(replacement.date).toBe(original.date);
   expect(replacement.notes).toBe(original.notes);
-  expect(replacement.schemaVersion).toBe(7);
+  expect(replacement.schemaVersion).toBe(9);
+  expect(replacement.distinctProblemKeys).toEqual(["taps"]);
+  expect(control.state.issues).toHaveLength(2);
+  expect(control.state.issues.find(issue => issue.id === resolved.id)).toEqual(resolved);
   expect(replacement.checks).toEqual([...original.checks, { key: "room_clutter", result: "ok" }]);
   expect(replacement.photosData).toEqual(original.photosData);
   expect(control.state.roomInspections).toHaveLength(1);

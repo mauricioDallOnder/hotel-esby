@@ -8,6 +8,7 @@ import { IssuePhoto } from "./IssuePhoto";
 import { displayDate, issuePhotoIds, statuses, type Issue } from "@/lib/domain";
 import { applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels, microwaveFunctionCheck, roomCheckResultLabel, roomChecks, roomProblems, roomRecordTime, type RoomEntry, type RoomInspection } from "@/lib/rooms";
 import { inspectionFindingItem, openRoomIssues } from "@/lib/roomIssueMatching";
+import { issueFindingStatus } from "@/lib/issueFindings";
 import { completeRoomInspection } from "@/lib/roomRotation";
 import { useEntries } from "@/context/EntriesContext";
 
@@ -45,7 +46,10 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
     (filter === "all" || (filter === "problems" ? roomProblems(r).length > 0 || !!r.issueLinks?.length : filter === "blocked" ? blockedIds.has(r.id) : !("updatedAt" in r) && !blockedIds.has(r.id))));
   const syncLabel = (record: Record) => blockedIds.has(record.id) ? "À vérifier · envoi suspendu" : "updatedAt" in record ? "Enregistré sur le serveur" : "En attente d’envoi";
   const open = room ? openRoomIssues(issues, room) : [];
-  const linked = record && "relatedIssueIds" in record ? issues.filter(i => record.relatedIssueIds?.includes(i.id) || (record.createdIssue && i.id === record.id)) : [];
+  const saved = record && "updatedAt" in record ? record : undefined;
+  const associations = saved?.issueAssociations || [];
+  const linked = saved ? issues.filter(issue => associations.some(link => link.issueId === issue.id) ||
+    saved.relatedIssueIds?.includes(issue.id) || (saved.createdIssue && issue.id === saved.id)) : [];
   const visitChecks = record?.inventoryEquipment?.microwave ? [...roomChecks, microwaveFunctionCheck] : roomChecks;
   const changes = record && previous ? visitChecks.flatMap(check => {
     const before = previous.checks.find(c => c.key === check.key)?.result, after = record.checks.find(c => c.key === check.key)?.result;
@@ -92,7 +96,19 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
             {record.issueLinks?.find(item => item.key === link.key)?.note && <> · {record.issueLinks.find(item => item.key === link.key)?.note}</>}
           </Typography>)}
         </Box>}
-        {linked.length > 0 && <Box><Typography variant="subtitle2">Anomalies associées · statut actuel</Typography>{linked.map(i => <Typography key={i.id} variant="body2">{i.title} · {statuses[i.status]}{i.id !== record.id ? " · déjà signalée, non dupliquée" : ""}</Typography>)}</Box>}
+        {linked.length > 0 && <Box><Typography variant="subtitle2">Anomalies associées · statut actuel</Typography>
+          {linked.map(issue => {
+            const links = associations.filter(link => link.issueId === issue.id);
+            const created = links.length ? links.some(link => link.source === "created") : issue.id === record.id;
+            const findings = issue.roomFindings?.filter(finding => links.some(link => link.findingKey === finding.key));
+            return <Box key={issue.id} sx={{ mt: 1 }}>
+              <Typography variant="body2">{issue.title} · {statuses[issue.status]}{created ? "" : " · déjà signalée, non dupliquée"}</Typography>
+              {(issue.roomFindings?.length || 0) > 1 && findings?.map(finding => <Typography key={finding.key} variant="body2" sx={{ pl: 2 }}>
+                {finding.label} · {statuses[issueFindingStatus(issue, finding)]}
+              </Typography>)}
+            </Box>;
+          })}
+        </Box>}
         {previous && <details><summary style={{ cursor: "pointer" }}>Évolution des équipements depuis le {displayDate(previous.date)} · {changes.length} changement(s)</summary><Stack spacing={1} sx={{ mt: 1 }}>{changes.length ? changes.map((change, i) => <Typography key={i} variant="body2">{change}</Typography>) : <Typography variant="body2">Mêmes réponses pour les équipements.</Typography>}</Stack></details>}
         <Button variant="outlined" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>{showAll ? "Masquer les points de contrôle" : "Afficher tous les points de contrôle"}</Button>
         {showAll && <Stack spacing={1.5}>

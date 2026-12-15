@@ -19,6 +19,6 @@ export function roomReceipt(input: RoomEntry, issues: Issue[] = [], at = input.i
   const { photosData, ...fields } = entry;
   if (photosData.length) throw new Error("Use the real photo endpoint for fixtures with uploaded photos.");
   const record: RoomInspection = { ...fields, version: 1, updatedAt: at, submissionHash: entryHash(entry), photoIds: [], photoId: null };
-  const { issue, updatedIssues } = prepareRoomInspection(roomIssue(record), record, issues);
-  return { collection: "roomInspections", record, updatedIssues, ...(issue ? { issue } : {}) };
+  const { issue, updatedIssues, createdIssues } = prepareRoomInspection(roomIssue(record), record, issues);
+  return { collection: "roomInspections", record, updatedIssues, createdIssues, ...(issue ? { issue } : {}) };
 }

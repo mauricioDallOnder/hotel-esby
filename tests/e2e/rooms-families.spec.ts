@@ -116,7 +116,11 @@ test("radiator Libre stays in the checklist while Caché creates one technical p
   const issues = state.issues.filter((issue: { room: string }) => issue.room === "124");
   expect(issues).toHaveLength(1);
   expect(issues[0].description).toBe("Chauffage / radiateur : Caché");
-  expect(issues[0].roomFindings).toEqual([{ key: "radiator_clear", label: "Chauffage / radiateur : Caché" }]);
+  expect(issues[0].roomFindings).toEqual([{ key: "radiator_clear", problemType: "radiator_obstructed", label: "Chauffage / radiateur : Caché" }]);
+  expect(issues[0].priority).toBe("critique");
+  const first = state.roomInspections.find((record: { room: string }) => record.room === "124");
+  expect(issues[0].id).not.toBe(first.id);
+  expect(first.issueAssociations).toContainEqual(expect.objectContaining({ source: "created", issueId: issues[0].id }));
   await page.goto("/anomalies");
   await expect(page.getByRole("heading", { name: "Problèmes techniques", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Consulter", exact: true }).first().click();
@@ -127,7 +131,7 @@ test("radiator Libre stays in the checklist while Caché creates one technical p
   state = await (await page.request.get("/api/hotel")).json();
   expect(state.issues.filter((issue: { room: string }) => issue.room === "124")).toHaveLength(1);
   const repeated = state.roomInspections.find((record: { actor: string }) => record.actor === "Test radiateur toujours caché");
-  expect(repeated.schemaVersion).toBe(7);
+  expect(repeated.schemaVersion).toBe(9);
   expect(repeated.relatedIssueIds).toEqual([issues[0].id]);
   await page.getByRole("button", { name: "Historique de la chambre 124", exact: true }).click();
   await page.getByRole("button", { name: /Test radiateur toujours caché/ }).click();
