@@ -32,7 +32,7 @@ Si une intervention affiche **L’envoi reste à confirmer**, choisissez **Rées
 
 Le résumé permet de relire les associations avant l’envoi. L’historique et la fiche imprimée conservent l’état constaté lors de cette visite. En cas de coupure, le contrôle et ses photos restent en attente sur l’appareil. Si une fiche a changé entre-temps, ouvrez l’envoi à vérifier, relisez la fiche et confirmez votre choix pour reprendre la saisie.
 
-**3. Au fil de la journée :** retrouvez les interventions, le suivi des cafards, les machines de la lingerie, les objets conservés et les mouvements des familles dans leurs espaces dédiés.
+**3. Au fil de la journée**, retrouvez les interventions dans **Problèmes techniques**, les encombrements dans **Chambres encombrées** et les détections dans **Suivi des cafards**. Les accès **Lingerie** et **Absences et départs** sont masqués dans le menu. Leurs pages, les rappels déjà configurés et les données restent disponibles.
 
 **4. Pour transmettre :** ouvrez **Rapports**, choisissez une période et téléchargez un **PDF avec les constatations et leurs photos**, prêt à partager ou à imprimer.
 
@@ -57,11 +57,13 @@ Dans **Chambres → Checklist**, ouvrez le contrôle du numéro de chambre conce
 
 Dans **Chambres → Checklist**, la tournée prévoit **20 chambres par jour** par défaut. Les contrôles complets déjà effectués aujourd’hui comptent dans cet objectif. S’il reste moins de chambres à contrôler, la tournée affiche uniquement celles qui sont à visiter. Vous pouvez ajuster l’objectif sur cet appareil avec **Régler**.
 
-La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. **Couverture par étage** permet de retrouver les chambres qui attendent un contrôle complet dans l’intervalle choisi.
+La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. Le filtre **Contrôle complet à prévoir** donne accès aux chambres à revoir.
 
 Dans **Imprimer le checklist (PDF)**, la **Feuille de tournée du jour** reprend les chambres restantes dans le même ordre, avec leur étage et une ligne pour noter chaque passage. Les chambres libres ou en travaux sont accessibles pour une visite ponctuelle. Une nouvelle fiche **Séjours** ou une correction manuelle de l’occupation met à jour la liste des chambres de la tournée.
 
-Dans le formulaire **Équipements**, **État du mobilier et des équipements** permet de consigner un défaut et de préciser quel élément demande une réparation.
+Dans **Équipements**, indiquez le premier défaut sur le point concerné. Pour deux prises abîmées dans la même chambre, décrivez la première, touchez **Ajouter un autre problème technique** puis précisez l’emplacement de la seconde. Le résumé permet de choisir une fiche existante ou **Créer une fiche distincte**. Chaque nouveau problème a son propre suivi. Une fois la réparation terminée, un défaut qui revient peut être signalé à nouveau.
+
+Un chauffage **Caché** apparaît dans **Priorités à contrôler**, même après une visite complète. Touchez le numéro de chambre pour consulter la fiche et ses photos. Seule la résolution de ce constat retire l’alerte. La réponse **Détectés** pour les cafards alimente directement le suivi des traitements.
 
 ### 2. Une occupation compréhensible au premier regard
 
@@ -73,9 +75,9 @@ Dans **Chambres → Occupation**, cliquez sur **Importer la fiche de séjours** 
 
 Pour la journée importée, une case vide indique une chambre libre. Le rouge uni et le rouge pointillé indiquent des travaux. Pour chaque chambre occupée, la fiche indique le nom de l’occupant et le dernier jour couvert par sa barre de séjour. Le tableau de bord reprend les totaux des chambres libres, occupées et en travaux.
 
-Saisissez tout ou partie d’un nom dans la recherche pour retrouver la chambre d’un occupant. La recherche accepte aussi le numéro de chambre. Après l’import, **Modifier le séjour** permet de corriger le nom ou la date. La case **Occupée** et le choix **Libre / En travaux** restent utilisables pour corriger la situation du jour.
+Dans **Occupation** et **Checklist**, saisissez un nom ou un numéro. Le numéro exact apparaît en premier, suivi des chambres liées au séjour en cours, repérées par la mention **Liée à la…**. Les liens reposent sur le même groupe de numéros inscrit sur chaque ligne de la fiche de séjours. Un nom commun ne suffit pas. Pour les anciennes importations, réimportez une fiche à jour après vérification de l’aperçu. Une correction manuelle du séjour écarte le lien concerné jusqu’à la prochaine importation cohérente.
 
-### 3. La lingerie suivie machine par machine
+### 3. La lingerie suivie machine par machine (accès masqué)
 
 [![Écran Lingerie : lave-linge, sèche-linge et temps restants](docs/images/demo-lingerie.png)](docs/images/demo-lingerie.png)
 
@@ -114,12 +116,10 @@ Dans **Rapports**, choisissez un jour ou un mois, puis le contenu du PDF. Vous p
 | **Vue d'ensemble** | Repérer rapidement les informations utiles pour la journée. |
 | **Chambres** | **Checklist** pour organiser les visites et retrouver les contrôles. **Occupation** pour importer les séjours, rechercher un occupant et mettre à jour les chambres occupées, libres ou en travaux. |
 | **Problèmes techniques** | Consulter les pannes et les réparations. Le filtre Cafards ouvre le suivi existant de chaque chambre. |
-| **État général de chambre** | Retrouver les remarques sur les chambres encombrées, y compris celles déjà enregistrées, avec leurs photos et leur historique. Pour ajouter un constat, cochez **Oui** à **Chambre encombrée d’affaires** dans la checklist. Le filtre **Résolu** permet de retrouver les constats clôturés. |
+| **Chambres encombrées** | Retrouver les remarques, les photos et l’historique. Pour ajouter un constat, cochez **Oui** à **Chambre encombrée d’affaires** dans la checklist. Le filtre **Résolu** permet de retrouver les constats clôturés. |
 | **Suivi des cafards** | Conserver les détections, les traitements et les vérifications dans le même dossier par chambre. |
-| **Lingerie** | Suivre les lave-linge et sèche-linge, leur temps restant et le retrait des vêtements. |
 | **Inventaire des équipements** | Retrouver les appareils par chambre, imprimer leurs étiquettes QR et suivre leurs déplacements depuis la réserve. |
 | **Objets récupérés** | Noter la collecte, la conservation et la restitution d'un objet. |
-| **Absences et départs** | Enregistrer les événements des familles et conserver les commentaires dans l'historique. |
 | **Rapports** | Exporter des rapports PDF avec les dates, les constatations et les photos disponibles. |
 
 ### Ce qui facilite le travail des équipes
@@ -171,5 +171,7 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 
 **PDF des chambres libres.** L’export parcourt l’historique de disponibilité une seule fois et prend en charge les contrôles anciens qui conservent une seule référence de photo.
 
-**Photos des anomalies résolues.** Dans le projet Apps Script lié au classeur, enregistrez le nouveau `Code.gs` puis exécutez `setup` pour activer le nettoyage horaire. La fonction `cleanResolvedIssuePhotos` peut aussi être lancée manuellement. Elle traite jusqu’à dix anomalies par passage, place leurs photos privées dans la corbeille et retire leurs liens de la fiche. Les photos également référencées dans les contrôles de chambres ou d’autres onglets sont conservées. L’espace est récupéré après la suppression définitive des fichiers de la corbeille.
+**Photos des anomalies résolues.** Les photos restent attachées aux fiches après résolution. L’ancien déclencheur `cleanResolvedIssuePhotos` reste compatible et ne supprime plus de fichiers. Prévoir un suivi de l’espace Drive. Cette modification ne restaure pas les images déjà supprimées.
+
+**Navigation.** Pour réafficher un module, retirez `hidden: true` de son entrée dans `components/layout/navigation.ts`. Les routes et les droits restent inchangés.
 

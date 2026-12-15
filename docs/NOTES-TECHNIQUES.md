@@ -2,9 +2,19 @@
 
 ## Publication de la synchronisation des contrôles de chambre
 
-Les contrôles de version 7 utilisent l’action `commitRoomInspectionV5`. Lorsqu’une anomalie est créée ou mise à jour, les lignes du contrôle et des anomalies sont écrites ensemble par `Sheets.Spreadsheets.batchUpdate`. La vérification des versions et l’écriture ont lieu sous le même verrou Apps Script. Le stockage JSON local utilise le remplacement du fichier dans un seul processus Node et convient au développement.
+Les nouveaux contrôles utilisent le schéma 9 et l’action `commitRoomInspectionV7`. Les anciennes actions restent disponibles pour les envois en attente. Un ancien déploiement refuse la nouvelle action avant écriture. Publier le script avant l’application. Aucun changement de feuille, de colonne, d’URL ou de droit n’est nécessaire sur une installation actuelle.
 
-Pour un radiateur caché ou une chambre encombrée, le formulaire transmet l’identifiant de la fiche et celui de l’élément correspondant. Une installation disposant déjà de `commitRoomInspectionV5` accepte ces associations précises dès la publication de l’application. La mise à jour de `Code.gs` applique également la règle aux écritures reçues directement par Apps Script.
+| Onglet | Identité et liens |
+| --- | --- |
+| Contrôles chambres | L’UUID de visite et l’empreinte de l’envoi identifient les reprises. Chaque entrée de `issueAssociations` relie un constat à une fiche et à son élément. Les constats supplémentaires ont chacun une clé UUID. |
+| Anomalies | Chaque création reçoit un UUID indépendant. Les anciennes fiches groupées conservent leurs clés et leurs états individuels. Les photos du contrôle sont référencées par ID Drive. |
+| Suivi quotidien | Les traitements des cafards gardent leurs révisions et leurs identifiants d’événement. Les séjours importés peuvent porter `linkedRooms`, validé réciproquement dans une même importation. Les anciens noms seuls ne permettent pas de reconstituer ces liens. |
+
+Les colonnes A et B portent l’ID et la version. Les colonnes K à V contiennent les douze fragments JSON existants. Sous le verrou Apps Script, le serveur vérifie les versions, refuse les identifiants ambigus et détermine les positions à partir des ID. Un seul `Sheets.Spreadsheets.batchUpdate` enregistre la visite, les créations et les modifications liées. Les mises à jour des anomalies ciblent les cellules modifiées. Une formule rencontrée sur une cellule à modifier bloque le lot. Le verrou protège les écritures via le script. Éviter les tris et modifications manuels pendant la synchronisation.
+
+Le reçu renvoie `createdIssues` et `updatedIssues` pour le schéma 9. En cas de coupure, réessayer la même demande. La visite enregistrée fait foi même si les statuts ont évolué depuis. Le cache serveur est invalidé après chaque tentative d’écriture. Le stockage JSON local sert aux tests dans un seul processus Node.
+
+Pour revenir à l’interface précédente, conserver le script compatible et les données. Synchroniser les brouillons de version 9 avant le retour. Éviter de réinstaller une ancienne version du script qui réactiverait la suppression des photos. Les déclencheurs historiques deviennent inactifs dès la mise à jour du code du projet Apps Script.
 
 1. Ouvrir le projet Apps Script lié au classeur et y mettre à jour `Code.gs`. Activer le service **Google Sheets API** version **v4** avec l’identifiant **Sheets**. Le manifeste `google-apps-script/appsscript.json` contient la déclaration à reprendre. Dans l’éditeur, le bouton **+** à côté de **Services** permet également d’ajouter ce service.
 2. Dans un projet Google Cloud créé automatiquement par Apps Script, l’ajout du service active l’API. Pour un projet Cloud standard associé manuellement, sélectionner ce projet dans la console Cloud, ouvrir **API et services → Bibliothèque → Google Sheets API** et cliquer sur **Activer**. [Guide Google des services avancés](https://developers.google.com/apps-script/guides/services/advanced)
