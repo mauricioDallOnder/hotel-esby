@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { test } from "node:test";
 import { applyCommand, commandSchema, createId, today, type Issue } from "../lib/domain";
 import { getProblemPreset, problemPresetsForCheck } from "../lib/problemPresets";
-import { findDuplicateOpenIssue, isCafardTechnicalReport, matchesRoomFinding, planRoomIssue, prepareRoomIssue, validateRoomIssuePlan } from "../lib/roomIssueMatching";
+import { findDuplicateOpenIssue, isCafardTechnicalReport, matchesRoomFinding, planRoomIssue, prepareRoomInspection, prepareRoomIssue, validateRoomIssuePlan } from "../lib/roomIssueMatching";
 import { parseEntry, roomChecks, roomEntrySchema, roomFindings, roomIssue, roomProblems, type RoomEntry, type RoomInspection } from "../lib/rooms";
 import { executeEntry, readState } from "../lib/storage";
 
@@ -26,6 +26,65 @@ function issue(patch: Partial<Issue> = {}): Issue {
     createdAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:00.000Z", photoId: null, photoIds: [], history: [], ...patch };
 }
 const socket = () => entry({ problemDetails: [{ key: "damage", problemType: "electrical_socket" }] });
+
+test("lamp presets keep distinct filterable titles in the checklist, manual reports and Apps Script", () => {
+  const context = vm.createContext({});
+  vm.runInContext(readFileSync("google-apps-script/Code.gs", "utf8"), context);
+  const presets = [
+    ["lamp_taped", "Lampe avec ruban adhésif"],
+    ["lamp_missing_top_cover", "Lampe sans cache supérieur"],
+  ] as const;
+  const lights = problemPresetsForCheck("lights").map(preset => preset.id);
+  assert.ok(lights.includes("lighting_fault") && lights.includes("other"));
+  for (const [problemType, title] of presets) {
+    assert.ok(lights.includes(problemType));
+    const record = saved(entry({ schemaVersion: 9,
+      checks: roomChecks.map(check => ({ key: check.key, result: check.key === "lights" ? "probleme" : "ok" })),
+      problemDetails: [{ key: "lights", problemType, description: "Près du lit" }] }));
+    assert.ok(roomEntrySchema.safeParse(record).success);
+    const manual = issue({ problemType, title, description: title });
+    assert.ok(commandSchema.safeParse({ type: "createIssue", id: createId(), date: today(), actor: "Agent test", fields: manual }).success);
+    for (const prepare of [prepareRoomInspection, context.RoomIssueMatching.prepareRoomInspection]) {
+      const { createdIssues } = prepare(roomIssue(record), structuredClone(record), [], createId);
+      assert.equal(createdIssues.length, 1);
+      const created = createdIssues[0];
+      assert.equal(created.title, title);
+      assert.equal(created.problemType, problemType);
+      assert.equal(created.category, "Électricité");
+      assert.equal(created.description, title + " : Près du lit");
+      assert.equal(findDuplicateOpenIssue(manual, [created]), created);
+    }
+  }
+});
+
+test("standardized legacy lamp reports can be followed up without merging distinct faults or grouped items", () => {
+  const taped = "Lampe avec ruban adhésif", missing = "Lampe sans cache supérieur";
+  const label = "Éclairage / ampoule défectueux : " + taped;
+  const manual = issue({ problemType: "lamp_taped", title: taped, description: taped });
+  const old = issue({ problemType: "lighting_fault", title: taped, description: label });
+  const grouped = issue({ title: taped, description: label + "\nChambre encombrée d’affaires", roomFindings: [
+    { key: "lights", problemType: "lighting_fault", label, description: taped },
+    { key: "room_clutter", problemType: "room_cluttered", label: "Chambre encombrée d’affaires" },
+  ] });
+  const record = saved(entry({ schemaVersion: 9,
+    checks: roomChecks.map(check => ({ key: check.key, result: check.key === "lights" ? "probleme" : "ok" })),
+    problemDetails: [{ key: "lights", problemType: "lamp_taped" }] }));
+  for (const existing of [old, grouped]) {
+    assert.equal(findDuplicateOpenIssue(manual, [existing]), existing);
+    assert.equal(findDuplicateOpenIssue({ ...manual, problemType: "lamp_missing_top_cover", title: missing, description: missing }, [existing]), undefined);
+    assert.deepEqual(planRoomIssue(roomIssue(record), record, [existing]).requiresChoice, ["lights"]);
+    const linked = { ...record, issueLinks: [{ key: "lights", issueId: existing.id, expectedVersion: existing.version,
+      outcome: "present" as const, ...(existing.roomFindings ? { findingKey: "lights" } : {}) }] };
+    const plan = planRoomIssue(roomIssue(linked), linked, [existing]);
+    assert.deepEqual(plan.conflicts, []);
+    assert.deepEqual(plan.relatedIssueIds, [existing.id]);
+    assert.equal(plan.issue, undefined);
+  }
+  assert.equal(findDuplicateOpenIssue(manual, [{ ...old, title: "Ampoule grillée", description: "Ampoule grillée" }]), undefined);
+  assert.equal(findDuplicateOpenIssue(manual, [{ ...grouped, roomFindings: [
+    { ...grouped.roomFindings![0], status: "resolu" }, grouped.roomFindings![1],
+  ] }]), undefined);
+});
 
 test("the common problem selector preserves checklist exclusions and optional legacy fields", () => {
   assert.equal(getProblemPreset("cafards"), undefined);

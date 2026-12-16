@@ -729,6 +729,8 @@ exports.problemPresets = [
     { id: "tap_fault", label: "Robinet / mitigeur défectueux", category: "Plomberie", checkKeys: ["taps"] },
     { id: "window_fault", label: "Fenêtre qui ferme mal ou défectueuse", category: "Bâtiment", checkKeys: ["window"] },
     { id: "lighting_fault", label: "Éclairage / ampoule défectueux", category: "Électricité", checkKeys: ["lights"] },
+    { id: "lamp_taped", label: "Lampe avec ruban adhésif", category: "Électricité", checkKeys: ["lights"] },
+    { id: "lamp_missing_top_cover", label: "Lampe sans cache supérieur", category: "Électricité", checkKeys: ["lights"] },
     { id: "heater_loose", label: "Radiateur détaché ou mal fixé", category: "Équipements", checkKeys: ["damage"] },
     { id: "radiator_obstructed", label: "Radiateur caché ou encombré", category: "Équipements", checkKeys: ["radiator_clear"] },
     { id: "room_cluttered", label: "Chambre encombrée d’affaires", category: "Autre", checkKeys: ["room_clutter"] },
@@ -945,6 +947,17 @@ function hasRoomClutter(text) {
             /\bencombrement (?:de la |dans la |en )?chambre\b/.test(value);
     });
 }
+// Earlier reports kept the generic lighting code, with the specific lamp
+// label in the title or in the individual finding of a grouped report.
+const lampPresets = problemPresets_1.problemPresets.filter(preset => preset.id === "lamp_taped" || preset.id === "lamp_missing_top_cover")
+    .map(preset => ({ id: preset.id, label: normalizeIssueText(preset.label) }));
+function lightingType(normalizedText) {
+    var _a;
+    return ((_a = lampPresets.find(preset => normalizedText.includes(preset.label))) === null || _a === void 0 ? void 0 : _a.id) || "lighting_fault";
+}
+function matchingType(type, text) {
+    return type === "lighting_fault" ? lightingType(normalizeIssueText(text)) : type;
+}
 function inferredProblemTypes(text) {
     const value = normalizeIssueText(text), types = [];
     const has = (pattern) => pattern.test(value);
@@ -975,7 +988,7 @@ function inferredProblemTypes(text) {
     if (has(keywords.window))
         types.push("window_fault");
     if (has(keywords.lights))
-        types.push("lighting_fault");
+        types.push(lightingType(value));
     if (has(keywords.drain) && has(/\b(bouche\w*|bloque\w*|engorge\w*)\b/))
         types.push("drain_blocked");
     if (has(keywords.door_damage) && has(/\b(casse\w*|abime\w*|endommage\w*)\b/))
@@ -992,12 +1005,12 @@ function findingText(finding) {
     return [finding.label, finding.description].filter(Boolean).join(" ");
 }
 function typedFindingMatches(issue, finding) {
-    const type = finding.problemType;
     const text = findingText(finding);
+    const type = matchingType(finding.problemType, text);
     const existingText = `${issue.title || ""} ${issue.description || ""}`;
     if (type === "other")
         return !!finding.description && sameManualProblem({ location: issue.location, title: "", description: finding.description }, issue);
-    const explicit = issue.problemType && issue.problemType !== "other" ? issue.problemType : undefined;
+    const explicit = issue.problemType !== "other" ? matchingType(issue.problemType, existingText) : undefined;
     const existingTypes = explicit ? [explicit] : inferredProblemTypes(existingText);
     if (!type || !existingTypes.includes(type))
         return false;
@@ -1124,7 +1137,8 @@ function linkableRoomIssueFindings(issue, finding) {
                 (finding.problemType ? finding.problemType === defaultTypes[item.key] : acceptsCheck(defaultTypes[item.key], finding.key));
         if (!finding.problemType || finding.problemType === "other")
             return item.key === finding.key || acceptsCheck(item.problemType, finding.key);
-        return item.problemType === finding.problemType && !differentDetails(findingText(item), findingText(finding));
+        const left = findingText(item), right = findingText(finding);
+        return matchingType(item.problemType, left) === matchingType(finding.problemType, right) && !differentDetails(left, right);
     });
 }
 const genericText = /^(?:chambre\s+\d{3}\s*)?(?:probleme(?: constate| technique)?|anomalie|a verifier|a reparer|voir (?:la )?photo|voir sur place|test)$/;
@@ -1168,15 +1182,25 @@ function meaningful(value) {
     return text.length >= 8 && !genericText.test(text) ? text : "";
 }
 function sameManualProblem(candidate, existing) {
+    var _a, _b;
     const left = normalizeIssueText(`${candidate.title || ""} ${candidate.description || ""}`);
     const right = normalizeIssueText(`${existing.title || ""} ${existing.description || ""}`);
-    if (candidate.problemType && existing.problemType && candidate.problemType !== "other" && existing.problemType !== "other" && candidate.problemType !== existing.problemType)
+    const leftType = matchingType(candidate.problemType, left), rightType = matchingType(existing.problemType, right);
+    if (leftType && rightType && leftType !== "other" && rightType !== "other" && leftType !== rightType)
         return false;
     if ((candidate.problemType === "room_cluttered" || hasRoomClutter(left)) &&
         (existing.problemType === "room_cluttered" || hasRoomClutter(right)))
         return true;
     if (differentDetails(left, right))
         return false;
+    if (lampPresets.some(preset => preset.id === leftType || preset.id === rightType)) {
+        // Structured items have already been compared individually. In combined
+        // notes, "cache" (lamp cover) could otherwise match unrelated clutter.
+        if (((_a = candidate.roomFindings) === null || _a === void 0 ? void 0 : _a.length) || ((_b = existing.roomFindings) === null || _b === void 0 ? void 0 : _b.length))
+            return false;
+        if (leftType === rightType)
+            return true;
+    }
     const leftFailures = failureKinds.filter(([, pattern]) => pattern.test(left)).map(([kind]) => kind);
     const rightFailures = failureKinds.filter(([, pattern]) => pattern.test(right)).map(([kind]) => kind);
     const description = meaningful(candidate.description), title = meaningful(candidate.title);
