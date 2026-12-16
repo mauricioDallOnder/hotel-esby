@@ -329,15 +329,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
 
   const loginForm = (
-          <Stack component="form" onSubmit={login} spacing={3}>
-            <Box sx={{ display: "flex", justifyContent: "flex-end" }}><ThemeModeToggle /></Box>
-            <Typography variant="overline" color="primary">
-              Hôtel Contrôle
-            </Typography>
-            <Typography variant="h4" id="session-signin-title">{loaded ? "Reconnectez-vous" : "Bienvenue"}</Typography>
-            <Typography color="text.secondary">
-              {loaded ? "Votre session a expiré. Votre saisie reste ouverte ; reconnectez-vous pour continuer." : "Connectez-vous pour accéder aux chambres et au suivi des interventions."}
-            </Typography>
+          <Stack component="form" onSubmit={login} spacing={2.5}>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between" }}>
+              <Typography sx={{ fontWeight: 700, color: "primary.main" }}>Hôtel Contrôle</Typography>
+              <ThemeModeToggle />
+            </Stack>
+            <Box>
+              <Typography variant="h4" component={loaded ? "h2" : "h1"} id="session-signin-title">{loaded ? "Reconnectez-vous" : "Bienvenue"}</Typography>
+              <Typography color="text.secondary" sx={{ mt: 0.75 }}>
+                {loaded ? "Votre session a expiré. Votre saisie reste ouverte. Reconnectez-vous pour continuer." : "Choisissez votre profil pour accéder à l’espace de l’hôtel."}
+              </Typography>
+            </Box>
             {error && <Alert severity="error">{error}</Alert>}
             {!session.configured ? (
               <Alert severity="info">
@@ -382,7 +384,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   if (!session.authenticated && !loaded)
     return (
       <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center", p: 2 }}>
-        <Paper sx={{ p: 4, width: "100%", maxWidth: 420 }}>{loginForm}</Paper>
+        <Paper variant="outlined" sx={{ overflow: "hidden", width: "100%", maxWidth: 440 }}>
+          <Box aria-hidden sx={{ height: { xs: 112, sm: 148 }, bgcolor: "#164d42", backgroundImage: "url(/hotel-cour.svg)", backgroundPosition: "center bottom", backgroundRepeat: "no-repeat", backgroundSize: "contain" }} />
+          <Box sx={{ px: { xs: 2.5, sm: 4 }, pt: 1.5, pb: { xs: 2.5, sm: 4 } }}>{loginForm}</Box>
+        </Paper>
       </Box>
     );
 

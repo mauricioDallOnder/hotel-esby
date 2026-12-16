@@ -7,7 +7,7 @@ import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
 import Search from "@mui/icons-material/Search";
 import { CollectedItemDialog, type CollectedItemAction } from "@/components/CollectedItemDialog";
 import { CollectedItemPhotosButton } from "@/components/CollectedItemPhotosButton";
-import { ConnectionBar, PageTitle } from "@/components/HotelUI";
+import { PageTitle } from "@/components/HotelUI";
 import { useEntries } from "@/context/EntriesContext";
 import { collectedItems, collectedItemRoomLabel, filterCollectedItems, type CollectedItemHistoryEvent, type CollectedItemRecord } from "@/lib/collectedItems";
 import { displayDate } from "@/lib/domain";
@@ -101,7 +101,6 @@ export default function CollectedItemsPage() {
     "Ajoutez un objet dès qu’il est rangé dans l’armoire." : filter === "stored" ?
       "Les objets déjà rendus restent consultables dans « Restitués »." : "Les objets rendus apparaîtront ici avec leur date de restitution.";
   return <>
-    <ConnectionBar />
     <PageTitle title="Objets récupérés" description="Retrouvez les objets gardés dans l’armoire et les restitutions par chambre."
       action={<Button variant="contained" startIcon={<Add />} disabled={!ready} onClick={() => setDialog({ action: "create" })} sx={{ minHeight: 48, flexShrink: 0 }}>Ajouter un objet</Button>} />
     <Stack spacing={3}>

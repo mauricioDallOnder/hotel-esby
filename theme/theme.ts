@@ -7,7 +7,7 @@ export const theme = createTheme({
   colorSchemes: {
     light: {
       palette: {
-        primary: { main: "#245b4f" },
+        primary: { main: "#126454" },
         secondary: { main: "#d9822b" },
         info: { main: "#2563a6" },
         success: { main: "#28734a" },
@@ -15,7 +15,7 @@ export const theme = createTheme({
         error: { main: "#b33430" },
         text: { primary: "#172b28", secondary: "#52655f" },
         divider: "#dbe3df",
-        background: { default: "#f5f5f0", paper: "#ffffff" },
+        background: { default: "#f5f7f6", paper: "#ffffff" },
       },
     },
     dark: {
@@ -33,7 +33,7 @@ export const theme = createTheme({
     },
   },
   typography: {
-    fontFamily: "Arial, Helvetica, sans-serif",
+    fontFamily: '"Segoe UI", system-ui, -apple-system, sans-serif',
     h4: {
       fontWeight: 700,
     },
@@ -63,10 +63,11 @@ export const theme = createTheme({
       },
     },
     MuiButton: {
+      defaultProps: { disableElevation: true },
       styleOverrides: {
         root: {
           textTransform: "none",
-          fontWeight: 700,
+          fontWeight: 600,
           minHeight: 44,
           borderRadius: 10,
         },

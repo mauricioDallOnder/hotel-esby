@@ -1,67 +1,56 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
 import { Alert, Box, Button, Chip, LinearProgress, Paper, Stack, TextField, Typography } from "@mui/material";
 import { useAppContext } from "@/context/AppContext";
 import { useEntries } from "@/context/EntriesContext";
-import { ConnectionBar, PageTitle } from "@/components/HotelUI";
+import { PageTitle } from "@/components/HotelUI";
+import { RoomFilters, useRoomFilters, type OccupancyFilter } from "@/components/RoomFilters";
+import SearchRounded from "@mui/icons-material/SearchRounded";
+import TuneRounded from "@mui/icons-material/TuneRounded";
+import HistoryRounded from "@mui/icons-material/HistoryRounded";
+import PrintOutlined from "@mui/icons-material/PrintOutlined";
+import PictureAsPdfOutlined from "@mui/icons-material/PictureAsPdfOutlined";
+import ArrowForwardRounded from "@mui/icons-material/ArrowForwardRounded";
 import { RoomHistoryDialog } from "@/components/RoomHistoryDialog";
 import { RoomPriorities } from "@/components/RoomPriorities";
 import { RoomInspectionDialog } from "@/components/RoomInspectionDialog";
 import { RoomChecklistPrintDialog } from "@/components/RoomChecklistPrintDialog";
-import { displayDate, today } from "@/lib/domain";
-import { cleaningText, roomGroups, rooms, type RoomEntry } from "@/lib/rooms";
-import { roomObservations } from "@/lib/roomObservations";
-import { completeRoomInspection, dailyRoomGoal, daysSince, nextPlannedRoom, roomRotation } from "@/lib/roomRotation";
+import { displayDate } from "@/lib/domain";
+import { cleaningText, rooms, type RoomEntry } from "@/lib/rooms";
+import { completeRoomInspection, daysSince, nextPlannedRoom, roomRotation } from "@/lib/roomRotation";
 import { issueRoom } from "@/lib/roomIssueMatching";
 import { defaultIssueFilters, selectIssues } from "@/lib/issueView";
 import { RoomAvailabilityCheckbox } from "@/components/RoomAvailabilityCheckbox";
-import { useWorkEvents } from "@/lib/useWorkEvents";
-import { roomAvailabilityView } from "@/lib/roomAvailabilityView";
+import { useRoomTour } from "@/lib/useRoomTour";
 import { searchRooms } from "@/lib/roomSearch";
-import { useDeviceDraft } from "@/lib/useDeviceDraft";
 
-type Preferences = { version?: 2; dailyGoal: number; intervalDays: number; deferredDay: string; deferred: string[]; extendedDay?: string; extendedGoal?: number };
-const filters = { all: "Toutes", occupied: "Occupées", unknown: "Non renseignées", uncovered: "Contrôle complet à prévoir", partial: "Visites partielles du jour", target: "Tournée du jour", due: "À contrôler", never: "Sans contrôle complet", problems: "Problèmes techniques" };
-const occupancyFilters = ["all", "occupied", "unknown"] as const;
-const workflowFilters = ["target", "due", "uncovered", "partial", "never", "problems"] as const;
-const filterColors = { all: "primary", occupied: "info", unknown: "inherit" } as const;
+const filters = { target: "Tournée du jour", due: "À contrôler", uncovered: "Contrôle complet à prévoir", partial: "Visites partielles du jour", never: "Sans contrôle complet", overdue: "En retard", problems: "Problèmes techniques" };
+const workflowFilters = Object.keys(filters) as (keyof typeof filters)[];
 const rotationReasons = { never: "À compléter", overdue: "En retard", followup: "Suivi · 4 j", scheduled: "Planifié", done: "Fait" } as const;
 export default function RoomsPage() {
   const { roomInspections = [], issues, hotelName } = useAppContext();
   const { pending, reviewPending } = useEntries();
-  const { events: workEvents } = useWorkEvents();
+  const {
+    rotation, day, availabilityStates, currentHistory, workEvents, hasPendingControls,
+    latest, pendingIds, availability, eligibleRooms, eligible, deferred, usualGoal,
+    config, dailyTarget, changePreference, preferencesError,
+  } = useRoomTour();
   const [room, setRoom] = useState<string | null>(null);
   const [historyRoom, setHistoryRoom] = useState<string | null>(null);
   const [printing, setPrinting] = useState(false);
-  const [day, setDay] = useState(today);
-  const [search, setSearch] = useState("");
-  const [group, setGroup] = useState("all");
-  const [filter, setFilter] = useState<keyof typeof filters>("all");
+  const controls = useRoomFilters<OccupancyFilter | keyof typeof filters>();
+  const { search, group, filter, setFilter } = controls;
   const [settings, setSettings] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState("");
   const [exportError, setExportError] = useState("");
-  const preferences = useDeviceDraft<Preferences>("room-rotation-preferences",
-    () => ({ version: 2, dailyGoal: dailyRoomGoal, intervalDays: 7, deferredDay: day, deferred: [] }),
-    saved => saved.version === 2 ? saved : { ...saved, version: 2, dailyGoal: saved.dailyGoal === 15 ? dailyRoomGoal : saved.dailyGoal });
-  const config = preferences.value;
-  const usualGoal = Math.max(1, Math.floor(config?.dailyGoal || dailyRoomGoal));
-  const dailyTarget = config?.extendedDay === day ? Math.max(usualGoal, config.extendedGoal || usualGoal) : usualGoal;
-  const deferred = useMemo(() => config?.deferredDay === day ? config.deferred : [], [config, day]);
-  useEffect(() => {
-    const update = () => setDay(today());
-    const timer = window.setInterval(update, 30_000);
-    window.addEventListener("focus", update);
-    document.addEventListener("visibilitychange", update);
-    return () => { clearInterval(timer); window.removeEventListener("focus", update); document.removeEventListener("visibilitychange", update); };
-  }, []);
   const queued = useMemo(() => pending.filter(p => p.entry.type === "createRoomInspection").map(p => p.entry as RoomEntry), [pending]);
   const history = useMemo(() => {
     const savedIds = new Set(roomInspections.map(record => record.id));
     return [...roomInspections, ...queued.filter(record => !savedIds.has(record.id))];
   }, [queued, roomInspections]);
   const confirmedToday = useMemo(() => new Set(roomInspections.filter(record => record.date === day && completeRoomInspection(record)).map(record => record.room)), [roomInspections, day]);
-  const { latest, history: currentHistory, pendingIds } = useMemo(() => roomObservations(roomInspections, pending, day), [roomInspections, pending, day]);
   const blockedToday = new Map<string, string>();
   const pendingStatus = new Map<string, string>();
   for (const { entry, blocked } of pending) {
@@ -73,11 +62,6 @@ export default function RoomsPage() {
       pendingStatus.set(entry.room, "Contrôle en attente d’envoi");
     }
   }
-  const availabilityStates = useMemo(() => roomAvailabilityView(workEvents, latest), [workEvents, latest]);
-  const availability = useMemo(() => new Map([...availabilityStates].map(([room, state]) => [room, state.free])), [availabilityStates]);
-  const eligibleRooms = useMemo(() => rooms.filter(n => availability.get(n) !== true), [availability]);
-  const eligible = new Set(eligibleRooms);
-  const rotation = useMemo(() => roomRotation(currentHistory, day, dailyTarget, config?.intervalDays, deferred, eligibleRooms), [currentHistory, day, dailyTarget, config?.intervalDays, deferred, eligibleRooms]);
   const openByRoom = useMemo(() => {
     const counts = new Map(rooms.map(n => [n, { technical: 0, room_clutter: 0, cafards: 0 }]));
     for (const kind of ["technical", "room_clutter", "cafards"] as const) {
@@ -92,7 +76,6 @@ export default function RoomsPage() {
   const free = rooms.filter(n => availabilityStates.get(n)?.vacancyReason === "available");
   const hasWorks = rooms.some(n => availabilityStates.get(n)?.vacancyReason === "works");
   const emptyRotationMessage = hasWorks ? "Les chambres sont libres ou en travaux. Aucune tournée à prévoir." : "Toutes les chambres sont marquées libres. Aucune tournée à prévoir.";
-  const hasPendingControls = currentHistory.some(record => record.date === day && eligible.has(record.room) && pendingIds.has(record.id) && completeRoomInspection(record));
   const nextRoom = room && eligible.has(room) ? nextPlannedRoom(rotation.plan, rotation.partialToday, room) : undefined;
   const uncovered = new Set([...rotation.neverRooms, ...rotation.overdueRooms]);
   const extraCount = Math.min(5, rotation.candidates.length);
@@ -104,14 +87,13 @@ export default function RoomsPage() {
       reviewPending(blockedId);
     } else setRoom(n);
   }
-  function changePreference(patch: Partial<Preferences>) { if (config) preferences.update({ ...config, ...patch }); }
   function extendTour() {
     if (!config || !extraCount) return;
     changePreference({ extendedDay: day, extendedGoal: Math.min(rotation.total, Math.max(rotation.goal, rotation.done.length) + extraCount) });
     setMessage(`${extraCount} chambre(s) ajoutée(s) à la tournée d’aujourd’hui. Votre objectif habituel reste ${usualGoal} par jour.`);
   }
   function showRooms(nextFilter: keyof typeof filters) {
-    setSearch(""); setGroup("all"); setFilter(nextFilter);
+    controls.reset(nextFilter);
     document.getElementById("room-checklist-filters")?.scrollIntoView({ block: "start" });
   }
   function deferRoom() {
@@ -142,6 +124,7 @@ export default function RoomsPage() {
     if (filter === "partial") return rotation.partialToday.includes(n);
     if (filter === "target") return rotation.plan.includes(n);
     if (filter === "due") return rotation.due.includes(n);
+    if (filter === "overdue") return rotation.overdueRooms.includes(n);
     if (filter === "never") return rotation.neverRooms.includes(n);
     if (filter === "problems") return !!openByRoom.get(n)?.technical;
     if (filter === "occupied") return availability.get(n) === false;
@@ -149,30 +132,39 @@ export default function RoomsPage() {
     return true;
   }) })).filter(g => g.rooms.length);
   const visibleCount = visibleGroups.reduce((count, g) => count + g.rooms.length, 0);
-  const hasFilters = !!search || group !== "all" || filter !== "all";
   return <>
-    <ConnectionBar />
-    <PageTitle title="Contrôle des chambres" description="Repérez les chambres à visiter et poursuivez la tournée du jour." />
-    <Stack spacing={3}>
+    <PageTitle title="Contrôle des chambres" description="Suivez la tournée proposée ou recherchez une chambre par numéro ou nom de l’occupant."
+      action={<Button variant="outlined" startIcon={<SearchRounded />} sx={{ flexShrink: 0 }} onClick={() => {
+        document.getElementById("room-checklist-filters")?.scrollIntoView({ block: "start" });
+        document.getElementById("room-number")?.focus({ preventScroll: true });
+      }}>Trouver une chambre</Button>} />
+    <Stack spacing={2}>
       {message && <Alert severity="info" onClose={() => setMessage("")}>{message}</Alert>}
-      {preferences.error && <Alert severity="error">{preferences.error}</Alert>}
+      {preferencesError && <Alert severity="error">{preferencesError}</Alert>}
       <RoomPriorities issues={issues} />
-      <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 }, borderColor: "primary.main", bgcolor: "action.hover" }}>
-        <Stack spacing={2}>
+      <Paper variant="outlined" sx={{ p: { xs: 1.5, sm: 2.5 } }}>
+        <Stack spacing={1.5}>
           <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", gap: 1 }}>
-            <Box><Typography variant="overline" color="primary">{displayDate(day)} · Rotation</Typography><Typography variant="h5" component="h2" sx={{ fontWeight: 800 }}>Votre tournée du jour</Typography></Box>
-            <Button onClick={() => setSettings(!settings)} aria-expanded={settings}>Régler</Button>
+            <Box>
+              <Typography variant="caption" color="text.secondary">{displayDate(day)}</Typography>
+              <Typography component="h2" variant="h6">Votre tournée du jour</Typography>
+            </Box>
+            <Button startIcon={<TuneRounded />} onClick={() => setSettings(!settings)} aria-expanded={settings}>Régler</Button>
           </Stack>
-          <Typography><strong>{rotation.done.length} / {rotation.goal}</strong> contrôles complets aujourd’hui{hasPendingControls ? " · dont des envois en attente" : ""}</Typography>
-          {dailyTarget > usualGoal && <Typography variant="caption" color="text.secondary">Tournée prolongée pour aujourd’hui · objectif habituel : {Math.min(rotation.total, usualGoal)} chambres.</Typography>}
-          <LinearProgress aria-label="Objectif du jour" variant="determinate" value={rotation.goal ? Math.min(100, rotation.done.length / rotation.goal * 100) : 0} sx={{ height: 8, borderRadius: 4 }} />
-          <Typography variant="body2" color="text.secondary">La tournée regroupe les chambres par étage. Les chambres sans contrôle complet et les échéances les plus anciennes sont prioritaires. Une chambre visitée partiellement aujourd’hui est proposée après les autres.</Typography>
+          <Box>
+            <Typography variant="body2"><strong>{rotation.done.length} / {rotation.goal}</strong> contrôles complets aujourd’hui{hasPendingControls ? " · dont des envois en attente" : ""}</Typography>
+            <LinearProgress aria-label="Objectif du jour" variant="determinate" value={rotation.goal ? Math.min(100, rotation.done.length / rotation.goal * 100) : 0} sx={{ height: 8, borderRadius: 4, mt: 1 }} />
+          </Box>
+          {dailyTarget > usualGoal && <Typography variant="caption" color="text.secondary">Tournée prolongée pour aujourd’hui · objectif habituel de {Math.min(rotation.total, usualGoal)} chambres.</Typography>}
           <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }}>
             <Chip label={`${rotation.due.length} à contrôler`} onClick={() => showRooms("due")} color={rotation.due.length ? "primary" : "default"} variant="outlined" />
             <Chip label={`${rotation.neverRooms.length} sans contrôle complet`} onClick={() => showRooms("never")} variant="outlined" />
+            <Chip label={`${rotation.overdueRooms.length} en retard`} onClick={() => showRooms("overdue")} color={rotation.overdueRooms.length ? "warning" : "default"} variant="outlined" />
             {rotation.partialToday.length > 0 && <Chip label={`${rotation.partialToday.length} visite(s) partielle(s) aujourd’hui`} onClick={() => showRooms("partial")} variant="outlined" />}
           </Stack>
           {settings && <Stack spacing={2}>
+            <Typography variant="body2"><strong>{rotation.covered} / {rotation.total}</strong> chambres avec un contrôle complet dans les {rotation.interval} derniers jours.</Typography>
+            <Typography variant="body2" color="text.secondary">La tournée regroupe les chambres par étage. Les chambres sans contrôle complet et les échéances les plus anciennes sont prioritaires. Une chambre visitée partiellement aujourd’hui est proposée après les autres.</Typography>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
               <TextField label="Objectif quotidien" type="number" value={usualGoal} onChange={e => changePreference({ dailyGoal: Math.max(1, Math.min(rooms.length, Math.floor(Number(e.target.value)) || 1)), extendedDay: undefined, extendedGoal: undefined })} slotProps={{ htmlInput: { min: 1, max: rooms.length, step: 1 } }} helperText="Votre objectif habituel, limité au nombre de chambres à suivre." />
               <TextField label="Intervalle cible (jours)" type="number" value={config?.intervalDays || 7} onChange={e => changePreference({ intervalDays: Math.max(1, Math.min(60, Math.floor(Number(e.target.value)) || 1)) })} slotProps={{ htmlInput: { min: 1, max: 60, step: 1 } }} />
@@ -184,7 +176,7 @@ export default function RoomsPage() {
             </Alert>}
           </Stack>}
           {rotation.plan.length ? <>
-            <Button variant="contained" size="large" onClick={() => openControl(rotation.next)} disabled={!config}>Continuer la tournée · chambre {rotation.next}</Button>
+            <Button variant="contained" endIcon={<ArrowForwardRounded />} onClick={() => openControl(rotation.next)} disabled={!config} sx={{ minHeight: 48 }}>Continuer la tournée · chambre {rotation.next}</Button>
             <Stack role="group" aria-label="Chambres de la tournée" spacing={2}>
               {rotation.planByFloor.map(floor => <Box key={floor.label} role="group" aria-label={floor.label}>
                 <Typography variant="subtitle1" component="h3" sx={{ mb: 1, fontWeight: 700 }}>
@@ -196,11 +188,14 @@ export default function RoomsPage() {
                     const detail = rotation.byRoom.get(n)!;
                     return <Button key={n} variant="outlined" color={priority ? "warning" : "primary"} onClick={() => openControl(n)}
                       aria-label={`Ouvrir la chambre ${n} dans la tournée`} aria-describedby={`rotation-status-${n}`}
-                      sx={{ minWidth: 0, minHeight: 96, height: "100%", width: "100%", px: 0.5, py: 1 }}>
+                      sx={{ minWidth: 0, minHeight: 70, height: "100%", width: "100%", p: 0.5,
+                        ...(!priority && { borderColor: "divider", bgcolor: n === rotation.next ? "action.selected" : "background.paper" }) }}>
                       <Stack spacing={0.25} sx={{ alignItems: "center", width: "100%", minWidth: 0 }}>
                         <Typography component="strong" sx={{ fontWeight: 800, fontSize: 20, lineHeight: 1.3 }}>{n}</Typography>
-                        <Typography variant="caption">{n === rotation.next ? "Suivante" : detail.lastComplete ? `${daysSince(detail.lastComplete, day)} j` : "Complet manquant"}</Typography>
-                        <Typography id={`rotation-status-${n}`} variant="caption" sx={{ fontWeight: priority ? 700 : 400, lineHeight: 1.3 }}>{blockedToday.has(n) ? "Envoi à vérifier" : rotationReasons[detail.reason]}</Typography>
+                        <Typography id={`rotation-status-${n}`} variant="caption" sx={{ fontWeight: priority ? 700 : 400, lineHeight: 1.3, overflowWrap: "anywhere" }}>
+                          {blockedToday.has(n) ? "Envoi à vérifier" : n === rotation.next && !priority ? "Suivante" : rotationReasons[detail.reason]}
+                          {detail.lastComplete && !priority && ` · ${daysSince(detail.lastComplete, day)} j`}
+                        </Typography>
                       </Stack>
                     </Button>;
                   })}
@@ -220,33 +215,21 @@ export default function RoomsPage() {
         </Stack>
       </Paper>
       <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }}>
-        <Button variant="outlined" onClick={() => setHistoryRoom("all")}>Historique de tous les contrôles</Button>
-        <Button variant="outlined" onClick={() => setPrinting(true)}>Imprimer le checklist (PDF)</Button>
-        <Button variant="outlined" disabled={exporting || !free.length} onClick={() => void exportFreeRooms()}>{exporting ? "Préparation du PDF…" : `Exporter en PDF · Chambres libres (${free.length})`}</Button>
+        <Button startIcon={<HistoryRounded />} onClick={() => setHistoryRoom("all")}>Historique de tous les contrôles</Button>
+        <Button startIcon={<PrintOutlined />} onClick={() => setPrinting(true)}>Imprimer le checklist (PDF)</Button>
+        <Button startIcon={<PictureAsPdfOutlined />} disabled={exporting || !free.length} onClick={() => void exportFreeRooms()}>{exporting ? "Préparation du PDF…" : `Exporter en PDF · Chambres libres (${free.length})`}</Button>
       </Stack>
       {exportError && <Alert severity="error">{exportError}</Alert>}
-      <Stack spacing={1.5} id="room-checklist-filters" sx={{ scrollMarginTop: 88 }}>
-        <Typography variant="body2" color="text.secondary">La tournée inclut les chambres occupées et celles dont l’occupation reste à renseigner.</Typography>
-        <Typography variant="caption" color="text.secondary">Décochez « Occupée », choisissez « Libre » ou « En travaux », puis enregistrez. Une observation peut être ajoutée. Un trait indique une occupation inconnue.</Typography>
-        <TextField label="Rechercher une chambre" placeholder="Numéro de chambre ou nom de l’occupant" type="search"
-          value={search} onChange={e => setSearch(e.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }} role="group" aria-label="Filtrer par étage">{["all", ...roomGroups.map(g => g.label)].map(g => <Chip key={g} label={g === "all" ? "Tous les étages" : g} onClick={() => setGroup(g)} aria-pressed={group === g} color={group === g ? "primary" : "default"} variant={group === g ? "filled" : "outlined"} />)}</Stack>
-        <Box role="group" aria-label="Filtrer par occupation" sx={{ display: "grid", gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(3, minmax(0, 1fr))" }, gap: 1 }}>
-          {occupancyFilters.map(key => <Button key={key} onClick={() => setFilter(key)} aria-label={`${filters[key]} : ${counts[key]}`}
-            aria-pressed={filter === key} color={filterColors[key]} variant={filter === key ? "contained" : "outlined"}
-            sx={{ minHeight: 48, px: 1.5, gap: 1, justifyContent: "space-between", textAlign: "left" }}>
-            <span>{filters[key]}</span><Typography component="span" variant="h6" sx={{ fontWeight: 800 }}>{counts[key]}</Typography>
-          </Button>)}
-        </Box>
-        <Typography variant="caption" color="text.secondary">Les compteurs suivent la recherche et l’étage sélectionné.</Typography>
-        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }} role="group" aria-label="Filtrer les contrôles">
-          {workflowFilters.map(key => <Chip key={key} label={filters[key]} onClick={() => setFilter(key)} aria-pressed={filter === key} color={filter === key ? "primary" : "default"} variant={filter === key ? "filled" : "outlined"} />)}
-        </Stack>
-        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, alignItems: "center", justifyContent: "space-between" }}>
-          <Typography variant="body2" color="text.secondary" role="status">{visibleCount} chambre(s) affichée(s) sur {rotation.total}</Typography>
-          <Button size="small" disabled={!hasFilters} onClick={() => { setSearch(""); setGroup("all"); setFilter("all"); }}>Réinitialiser les filtres</Button>
-        </Stack>
+      <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+        <Typography variant="h6" component="h2">Liste des chambres</Typography>
+        <Button component={Link} href={exact ? `/occupation?chambre=${exact}` : "/occupation"} endIcon={<ArrowForwardRounded />}>Occupation des chambres</Button>
       </Stack>
+      <RoomFilters {...controls} counts={counts} total={rotation.total} visible={visibleCount}>
+        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 0.75 }} role="group" aria-label="Filtrer les contrôles">
+          {workflowFilters.map(key => <Chip key={key} label={filters[key]} onClick={() => setFilter(filter === key ? "all" : key)} aria-pressed={filter === key}
+            color={filter === key ? "primary" : "default"} variant={filter === key ? "filled" : "outlined"} />)}
+        </Stack>
+      </RoomFilters>
       {outsideTour.length > 0 && <details key={search.trim() ? "search" : "browse"} open={search.trim() ? true : undefined}>
         <summary style={{ cursor: "pointer" }}>Contrôle manuel · chambres libres ou en travaux ({outsideTour.length})</summary>
         <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, mt: 1 }}>
@@ -257,12 +240,12 @@ export default function RoomsPage() {
       {rotation.total > 0 && !visibleGroups.length && !outsideTour.length && <Alert severity="info">Aucune chambre ne correspond à ces filtres.</Alert>}
       {visibleGroups.map(g => <Box component="section" key={g.label} aria-label={g.label}>
         <Typography variant="h6" component="h2" sx={{ mb: 1.5 }}>{g.label} · {g.rooms.length}</Typography>
-        <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 155px), 1fr))", gridAutoRows: "1fr", gap: 1.5 }}>
+        <Box sx={{ display: "grid", gridTemplateColumns: visibleCount === 1 ? "minmax(0, 360px)" : "repeat(auto-fill, minmax(min(100%, 164px), 1fr))", gridAutoRows: "1fr", gap: 1.5 }}>
           {g.rooms.map(n => {
             const record = latest.get(n), open = openByRoom.get(n)!, done = rotation.done.includes(n), target = rotation.plan.includes(n), priority = rotation.priorityRooms.includes(n);
             const detail = rotation.byRoom.get(n)!;
             const borderColor = availability.get(n) === false ? "info.main" : "grey.400";
-            return <Paper component="article" key={n} aria-label={`Chambre ${n}`} variant="outlined" sx={{ p: 1.5, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", borderColor: "divider", borderTop: "4px solid", borderTopColor: borderColor }}>
+            return <Paper component="article" key={n} aria-label={`Chambre ${n}`} variant="outlined" sx={{ p: 1.5, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", borderTop: "3px solid", borderTopColor: borderColor, overflowWrap: "anywhere" }}>
               <Stack spacing={1} sx={{ flex: 1 }}>
                 <Stack direction="row" useFlexGap sx={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 1 }}><Typography variant="h4" component="h3" sx={{ fontSize: 36, lineHeight: 1.2, fontWeight: 800 }}>{n}</Typography>{confirmedToday.has(n) && <Chip label="Fait" color="success" size="small" />}</Stack>
                 {related.has(n) && <Chip label={"Liée à la " + exact} color="info" size="small" variant="outlined" />}

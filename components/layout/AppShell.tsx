@@ -1,75 +1,24 @@
 "use client";
 
 import { useState } from "react";
-
 import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
-import Toolbar from "@mui/material/Toolbar";
-
 import { Sidebar } from "./SideBar";
 import { Topbar } from "./TopBar";
 import { VersionNotice } from "@/components/VersionNotice";
 
-const drawerWidth = 260;
+const drawerWidth = 266;
 
-type AppShellProps = {
-  children: React.ReactNode;
-};
-
-export function AppShell({ children }: AppShellProps) {
+export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-
-  function handleDrawerToggle() {
-    setMobileOpen((current) => !current);
-  }
-
-  function handleDrawerClose() {
-    setMobileOpen(false);
-  }
-
   return (
-    <Box
-      sx={{
-        display: "flex",
-        minHeight: "100vh",
-        bgcolor: "background.default",
-        overflowX: "hidden",
-      }}
-    >
-      <Topbar
-        drawerWidth={drawerWidth}
-        onMenuClick={handleDrawerToggle}
-      />
-
-      <Sidebar
-        drawerWidth={drawerWidth}
-        mobileOpen={mobileOpen}
-        onMobileClose={handleDrawerClose}
-      />
-
-      <Box
-        component="main"
-        sx={{
-          flexGrow: 1,
-          minWidth: 0,
-          width: {
-            xs: "100%",
-            md: `calc(100% - ${drawerWidth}px)`,
-          },
-          overflowX: "hidden",
-        }}
-      >
-        <Toolbar sx={{ minHeight: { xs: 64, md: 72 } }} />
-
-        <Container
-          maxWidth="xl"
-          sx={{
-            py: { xs: 2, sm: 3, md: 4 },
-            px: { xs: 2, sm: 3 },
-            maxWidth: "100%",
-            overflowX: "hidden",
-          }}
-        >
+    <Box sx={{ display: "flex", minHeight: "100dvh", bgcolor: "background.default" }}>
+      <Box component="a" href="#contenu" sx={{ position: "fixed", zIndex: "tooltip", bgcolor: "background.paper", color: "primary.main", p: 1.5, left: 12, top: -100, "&:focus": { top: 10 } }}>Aller au contenu</Box>
+      <Sidebar drawerWidth={drawerWidth} mobileOpen={mobileOpen} onMobileClose={() => setMobileOpen(false)} />
+      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+        <Topbar drawerWidth={drawerWidth} onMenuClick={() => setMobileOpen(true)} />
+        <Container component="main" id="contenu" tabIndex={-1} maxWidth="xl"
+          sx={{ py: { xs: 2, sm: 3, lg: 3.5 }, px: { xs: 2, sm: 3, lg: 4 }, outline: "none", overflowWrap: "anywhere" }}>
           <VersionNotice />
           {children}
         </Container>

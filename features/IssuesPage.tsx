@@ -9,7 +9,7 @@ import { categories, displayDate, issueResponsible, priorities, statuses, today,
 import { indexReportPhotos, type ReportPhoto } from "@/lib/reportPhotos";
 import { defaultIssueFilters, issueAge, issueView, lastIntervention, type IssueFilters } from "@/lib/issueView";
 import { findingKind, issueKindLabels } from "@/lib/issueCategory";
-import { ConnectionBar, EmptyState, IssueBadges, PageTitle } from "@/components/HotelUI";
+import { EmptyState, IssueBadges, PageTitle } from "@/components/HotelUI";
 import { IssueDialog } from "@/components/IssueDialog";
 import { InventoryItemLink } from "@/components/InventoryItemLink";
 import { IssuePhoto } from "@/components/IssuePhoto";
@@ -125,7 +125,6 @@ export default function IssuesPage({ roomCondition = false }: { roomCondition?: 
   const invalidRange = Boolean(filters.from && filters.to && filters.from > filters.to);
   const changed = JSON.stringify(filters) !== JSON.stringify(initialFilters);
   return <>
-    <ConnectionBar />
     <PageTitle eyebrow={roomCondition ? "Chambres" : "Maintenance"} title={roomCondition ? "Chambres encombrées" : "Problèmes techniques"}
       description={roomCondition ? "Remarques, photos et suivi des chambres encombrées." : "Les priorités, les responsables et les dernières interventions en un coup d’œil."}
       action={roomCondition ? <Button component={Link} href="/checklist" variant="contained">Contrôler une chambre</Button> :

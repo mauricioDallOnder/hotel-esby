@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Alert, Box, Button, Chip, Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { useAppContext } from "@/context/AppContext";
 import { useEntries } from "@/context/EntriesContext";
-import { ConnectionBar, PageTitle } from "@/components/HotelUI";
+import { PageTitle } from "@/components/HotelUI";
 import { FamilyComments } from "@/components/FamilyComments";
 import { RoomSelect } from "@/components/RoomSelect";
 import { createId, displayDate, today } from "@/lib/domain";
@@ -47,7 +47,6 @@ export default function FamiliesPage() {
     finally { setDeleteBusy(false); }
   }
   return <>
-    <ConnectionBar />
     <PageTitle title="Absences et départs" description="Signalez les absences temporaires et les départs définitifs des familles."
       action={<Button component="a" href="#family-history">Consulter l’historique</Button>} />
     <Stack spacing={3}>

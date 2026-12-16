@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 224" fill="none">
+  <defs>
+    <g id="window" stroke="#90c6b5" stroke-width="1.25">
+      <path d="M1 22V4q7-5 14 0v18z" fill="#204b43"/>
+      <path d="M8 2v20M1 9h14M-1 23h18"/>
+    </g>
+    <g id="lit">
+      <use href="#window"/>
+      <path d="M2 5l5-2v5H2zm7-2 5 2v3H9zM2 10h5v11H2zm7 0h5v11H9z" fill="#f3d9a1"/>
+    </g>
+    <g id="tree" stroke-width="1.3" stroke="#7ab19b" stroke-linejoin="round">
+      <path d="M0 0c-25-3-15-25-12-36C-5-66 3-72 11-40c3 14 15 37-11 40Z" fill="#277061"/>
+      <path d="M0-41v68m0-45 7-10M0-8l-8-12"/>
+    </g>
+  </defs>
+  <circle cx="269" cy="69" r="44" fill="#edce8f"/>
+  <path d="M47 64h37q9-12 17 0h19m114-32h16q13-19 26 0h35M8 187h348" stroke="#72a492" stroke-width="1.4" stroke-linecap="round"/>
+  <path d="M111 43q7-3 12 3 4-9 13-9m-45-9q5-1 8 3 3-6 10-6" stroke="#bad6bf" stroke-width="1.7" stroke-linecap="round"/>
+  <g stroke="#86b9a7" stroke-width="1.4" stroke-linejoin="round">
+    <path d="M15 204v-74l22-10 38 11v-24l20-11 32 14V95l32-9 23 10v104m64 0V97l20-10 30 9v20l31-5 27 9v94" fill="#377364" opacity=".48"/>
+    <path d="M83 223V111h204v112" fill="#215a4b"/>
+    <path d="M80 111h210l-12-25H94zM95 86v-3h182v3M107 82v-9h9v9m138 0V72h9v10" fill="#254d43"/>
+    <path d="M84 114h202M84 153h201m-201 4h201m-201 34h201m-201 4h201"/>
+    <path d="M142 224V86h85v138" fill="#307364"/>
+    <path d="M139 87h91l-11-25h-69z" fill="#1e5048"/>
+    <path d="M149 62h71m-78 28h85m-85 28h85m-85 4h85m-85 31h85m-85 4h85"/>
+    <path d="M184 62V29l21 6-21 7" fill="#c0d5aa"/>
+    <path d="M153 224v-34q32-34 63 0v34z" fill="#143f39"/>
+    <path d="M160 224v-31q24-28 49 0v31M185 179v45m-25-30h49m-37 0v30m25-30v30"/>
+  </g>
+  <text x="185" y="109" font-family="Georgia,serif" font-size="12" letter-spacing="2.5" text-anchor="middle" fill="#ffe4ac">HÔTEL</text>
+  <use href="#window" x="94" y="121"/><use href="#lit" x="117" y="121"/>
+  <use href="#window" x="94" y="163"/><use href="#window" x="117" y="163"/>
+  <use href="#lit" x="150" y="124"/><use href="#window" x="177" y="124"/><use href="#window" x="202" y="124"/>
+  <use href="#lit" x="238" y="121"/><use href="#window" x="262" y="121"/>
+  <use href="#window" x="238" y="163"/><use href="#lit" x="262" y="163"/>
+  <use href="#tree" x="58" y="193"/><use href="#tree" x="87" y="209"/><use href="#tree" x="302" y="187"/><use href="#tree" x="333" y="202"/>
+  <path d="M3 224q6-19 23-14c18-23 30-7 38-3 14-8 22-4 30 5q20-18 37 12m98 0q12-19 29-8 7-20 27-9 16-18 26-4 22-14 40 21" fill="#164b40" stroke="#639684" stroke-width="1.4"/>
+</svg>
