@@ -2,6 +2,9 @@
 import { useMemo, useState } from "react";
 import {
   Alert,
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Box,
   Button,
   MenuItem,
@@ -11,6 +14,9 @@ import {
   Typography,
 } from "@mui/material";
 import PictureAsPdfOutlined from "@mui/icons-material/PictureAsPdfOutlined";
+import ExpandMoreRounded from "@mui/icons-material/ExpandMoreRounded";
+import PhotoLibraryOutlined from "@mui/icons-material/PhotoLibraryOutlined";
+import EventOutlined from "@mui/icons-material/EventOutlined";
 import { useAppContext } from "@/context/AppContext";
 import {
   displayDate,
@@ -18,13 +24,16 @@ import {
   statuses,
   today,
 } from "@/lib/domain";
-import {
-  ConnectionBar,
-  EmptyState,
-  PageTitle,
-  StatCards,
-} from "@/components/HotelUI";
+import { PageTitle } from "@/components/HotelUI";
 import { indexReportPhotos, reportPeriodEnd, reportRows, reportScopes, type ReportScope } from "@/lib/reportData";
+
+// Use the Paris calendar date directly, including at a change of month or year.
+function previousPeriod(day: string, daily: boolean) {
+  const date = new Date(day + "T12:00:00Z");
+  date.setUTCDate(daily ? date.getUTCDate() - 1 : 0);
+  return date.toISOString().slice(0, daily ? 10 : 7);
+}
+
 export default function ReportsPage() {
   const { issues, inspections, roomInspections, workEvents, hotelName } = useAppContext();
   const [kind, setKind] = useState<"daily" | "monthly">("daily");
@@ -39,6 +48,19 @@ export default function ReportsPage() {
       ? /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= currentDay
       : /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && month <= currentDay.slice(0, 7);
   const period = kind === "daily" ? date : month;
+  const daily = kind === "daily";
+  const shortcuts = [
+    { label: daily ? "Aujourd’hui" : "Ce mois", value: daily ? currentDay : currentDay.slice(0, 7) },
+    { label: daily ? "Hier" : "Mois dernier", value: previousPeriod(currentDay, daily) },
+  ];
+  const periodLabel = valid ? new Date((daily ? period : period + "-01") + "T12:00:00Z").toLocaleDateString("fr-FR", {
+    day: daily ? "numeric" : undefined, month: "long", year: "numeric", timeZone: "Europe/Paris",
+  }) : "";
+  function selectPeriod(value: string) {
+    setError("");
+    if (daily) setDate(value);
+    else setMonth(value);
+  }
   const end = valid ? reportPeriodEnd(kind, period) : currentDay;
   const reportState = useMemo(() => ({ issues, inspections, roomInspections, workEvents }), [issues, inspections, roomInspections, workEvents]);
   const summary = useMemo(() => valid && kind === "monthly" && scope === "all"
@@ -51,6 +73,15 @@ export default function ReportsPage() {
   const preview = useMemo(() => valid ? reportRows(reportState, kind, period, scope).map(row => ({
     ...row, photoCount: (row.photos ?? getPhotos(row.issue)).length,
   })) : [], [valid, reportState, kind, period, scope, getPhotos]);
+  const photoTotal = preview.reduce((sum, row) => sum + row.photoCount, 0);
+  const activity = summary ? [
+    { label: "Anomalies reportées du mois précédent", value: summary.pendingStart.length },
+    { label: "Anomalies créées dans le mois", value: summary.newIssues.length },
+    { label: "Anomalies résolues dans le mois", value: summary.resolvedCount },
+  ] : [
+    { label: "Rondes terminées", value: rounds.filter(round => round.completed).length },
+    { label: "Nouveaux problèmes", value: issues.filter(issue => issue.date === date).length },
+  ];
   async function exportPdf() {
     setExporting(true);
     setError("");
@@ -71,210 +102,176 @@ export default function ReportsPage() {
   }
   return (
     <>
-      <ConnectionBar />
       <PageTitle
-        eyebrow="Les faits, en un document"
         title="Rapports"
-        description="Téléchargez les problèmes à traiter et les résolutions, avec les photos des contrôles associés."
+        description="Choisissez la période et le contenu du PDF, puis vérifiez les fiches avant le téléchargement."
       />
-      <Paper variant="outlined" sx={{ p: 3, mb: 3 }}>
-        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", xl: "repeat(4, minmax(0, 1fr))" } }}>
-          <TextField
-            select
-            label="Type de rapport"
-            value={kind}
-            disabled={exporting}
-            onChange={(e) => setKind(e.target.value as typeof kind)}
-          >
-            <MenuItem value="daily">Rapport quotidien</MenuItem>
-            <MenuItem value="monthly">Bilan mensuel</MenuItem>
-          </TextField>
-          <TextField select label="Contenu" value={scope} disabled={exporting} onChange={e => setScope(e.target.value as ReportScope)}>
-            {Object.entries(reportScopes).map(([value, { label }]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
-          </TextField>
-          {kind === "daily" ? (
-            <TextField
-              type="date"
-              label="Date"
-              value={date}
-              disabled={exporting}
-              onChange={(e) => setDate(e.target.value)}
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: { max: currentDay },
-              }}
-            />
-          ) : (
-            <TextField
-              type="month"
-              label="Mois"
-              value={month}
-              disabled={exporting}
-              onChange={(e) => setMonth(e.target.value)}
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: { max: currentDay.slice(0, 7) },
-              }}
-            />
-          )}
-          <Button
-            disabled={exporting || !valid}
-            startIcon={<PictureAsPdfOutlined />}
-            variant="contained"
-            onClick={() => void exportPdf()}
-            sx={{ minHeight: 56 }}
-          >
-            {exporting ? "Préparation du PDF…" : "Télécharger le PDF"}
-          </Button>
-        </Box>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-          {scope === "resolved" ? "Résolutions du jour ou du mois choisi, y compris les éléments réparés d’une fiche encore ouverte. Les éléments rouverts avant la fin de la période sont exclus."
-            : scope === "complete" ? "Problèmes encore en attente à la fin de la période et éléments résolus pendant celle-ci, regroupés par fiche."
-            : "Problèmes encore en attente à la fin de la période choisie, avec leurs photos enregistrées jusqu’à cette date."}
-        </Typography>
-      </Paper>
-      {error && (
-        <Alert severity="error" sx={{ mb: 3 }}>
-          {error}
-        </Alert>
-      )}
-      {!valid ? (
-        <Alert severity="info">
-          Choisissez une période valide, au plus tard aujourd’hui.
-        </Alert>
-      ) : (
-        <>
-          {scope !== "all" ? (
-            <StatCards items={[
-              { label: "Fiches dans le PDF", value: preview.length },
-              { label: "Photos associées", value: preview.reduce((sum, row) => sum + row.photoCount, 0) },
-            ]} />
-          ) : summary ? (
-            <StatCards
-              items={[
-                {
-                  label: "Anomalies reportées du mois précédent",
-                  value: summary.pendingStart.length,
-                },
-                {
-                  label: "Anomalies créées dans le mois",
-                  value: summary.newIssues.length,
-                },
-                {
-                  label: "Anomalies passées à résolu",
-                  value: summary.resolvedCount,
-                },
-                {
-                  label: "Fiches à traiter dans le PDF",
-                  value: preview.length,
-                },
-              ]}
-            />
-          ) : (
-            <StatCards
-              items={[
-                {
-                  label: "Rondes terminées",
-                  value: rounds.filter((r) => r.completed).length,
-                },
-                {
-                  label: "Nouveaux problèmes",
-                  value: issues.filter((i) => i.date === date).length,
-                },
-                { label: "Non résolues à cette date", value: preview.length },
-              ]}
-            />
-          )}
-          {scope === "all" && <>
-          {rounds.some((i) => !i.completed) && (
-            <Alert severity="warning" sx={{ mb: 3 }}>
-              Des rondes sont encore en brouillon. Terminez-les pour finaliser les constats avant l’export.
-            </Alert>
-          )}
-          <Typography variant="h5" sx={{ mb: 2 }}>
-            {summary ? "Travaux et interventions du mois" : "Rondes du jour"}
-          </Typography>
-          {summary ? (
-            !summary.interventions.length ? (
-              <EmptyState
-                title="Aucune intervention consignée"
-                detail="Les notes de suivi et les résolutions apparaîtront ici."
-              />
-            ) : (
-              <Stack spacing={2}>
-                {summary.interventions.map(({ issue, event }, index) => (
-                  <Paper variant="outlined" key={index} sx={{ p: 2.5 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      {displayDate(today(new Date(event.at)))} · {event.actor} ·{" "}
-                      {statuses[event.status]}
-                    </Typography>
-                    <Typography variant="h6">
-                      {issue.title} · {issue.location}
-                    </Typography>
-                    <Typography
-                      sx={{
-                        mt: 1,
-                        whiteSpace: "pre-wrap",
-                        overflowWrap: "anywhere",
-                      }}
-                    >
-                      {event.note}
-                    </Typography>
-                  </Paper>
-                ))}
-              </Stack>
-            )
-          ) : !rounds.length ? (
-            <EmptyState
-              title="Aucune ronde enregistrée"
-              detail="Vous pouvez exporter les problèmes en attente à cette date, y compris ceux des checklists des chambres."
-            />
-          ) : (
-            <Stack spacing={2}>
-              {rounds.map((round) => (
-                <Paper key={round.id} variant="outlined" sx={{ p: 2.5 }}>
-                  <Typography variant="h6">{round.area}</Typography>
-                  <Typography color="text.secondary">
-                    {round.inspector} ·{" "}
-                    {round.completed ? "Terminée" : "Brouillon"} ·{" "}
-                    {round.checks.filter((c) => c.result === "anomalie").length}{" "}
-                    point(s) en anomalie
-                  </Typography>
-                </Paper>
-              ))}
+      <Box sx={{
+        display: "grid", gap: { xs: 2, lg: 3 }, alignItems: "start",
+        gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "340px minmax(0, 1fr)" },
+      }}>
+        <Paper variant="outlined" component="section" aria-label="Préparer le rapport" sx={{ p: { xs: 2, sm: 2.5 } }}>
+          <Stack spacing={2}>
+            <Stack direction="row" sx={{ gap: 1, alignItems: "center" }}>
+              <EventOutlined color="primary" />
+              <Typography variant="h6" component="h2">Période et contenu</Typography>
             </Stack>
-          )}
-          </>}
-          <Box sx={{ mt: 4 }}>
-            <Typography variant="h5" sx={{ mb: 2 }}>
-              {reportScopes[scope].heading}
-            </Typography>
-            {!preview.length ? (
-              <Typography color="text.secondary">
-                {reportScopes[scope].empty}
-              </Typography>
-            ) : (
-              <Stack spacing={1}>
-                {preview.map(({ issue, title, description, status, photoCount }) => (
-                  <Paper key={issue.id} variant="outlined" sx={{ p: 2 }}>
-                    <Typography sx={{ fontWeight: 700 }}>
-                      {title}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary">
-                      {issue.location} · Constat du {displayDate(issue.date)}
-                      {(scope === "complete" || scope === "resolved") && ` · ${statuses[status]}`}
-                    </Typography>
-                    {scope !== "all" && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{description}</Typography>}
-                    <Typography variant="body2" color="text.secondary">
-                      {photoCount} photo(s) dans le PDF
-                    </Typography>
-                  </Paper>
+            <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: {
+              xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", lg: "minmax(0, 1fr)",
+            } }}>
+              <TextField
+                select
+                label="Type de rapport"
+                value={kind}
+                disabled={exporting}
+                onChange={e => { setError(""); setKind(e.target.value as typeof kind); }}
+              >
+                <MenuItem value="daily">Rapport quotidien</MenuItem>
+                <MenuItem value="monthly">Bilan mensuel</MenuItem>
+              </TextField>
+              <TextField
+                key={kind}
+                type={daily ? "date" : "month"}
+                label={daily ? "Date" : "Mois"}
+                value={period}
+                disabled={exporting}
+                onChange={e => selectPeriod(e.target.value)}
+                slotProps={{
+                  inputLabel: { shrink: true },
+                  htmlInput: { max: shortcuts[0].value },
+                }}
+              />
+              <Stack direction="row" role="group" aria-label="Périodes rapides" sx={{ gap: 1, gridColumn: "1 / -1" }}>
+                {shortcuts.map(({ label, value }) => (
+                  <Button
+                    key={label}
+                    aria-pressed={period === value}
+                    variant="outlined"
+                    disabled={exporting}
+                    onClick={() => selectPeriod(value)}
+                    sx={{ flex: 1, px: 1, bgcolor: period === value ? "action.selected" : undefined }}
+                  >
+                    {label}
+                  </Button>
                 ))}
               </Stack>
+              <TextField select label="Contenu" value={scope} disabled={exporting} onChange={e => {
+                setError(""); setScope(e.target.value as ReportScope);
+              }} sx={{ gridColumn: "1 / -1", "& .MuiSelect-select": { whiteSpace: "normal" } }}>
+                {Object.entries(reportScopes).map(([value, { label }]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+              </TextField>
+            </Box>
+            <Typography variant="body2" color="text.secondary">
+              {scope === "resolved" ? "Inclut les réparations des fiches encore ouvertes. Exclut les éléments rouverts avant la fin de la période."
+                : scope === "complete" ? "Regroupe par fiche les problèmes en attente en fin de période et les résolutions de la période."
+                : "Problèmes en attente en fin de période, avec les photos enregistrées jusqu’à cette date."}
+            </Typography>
+            {valid ? (
+              <Box role="status" aria-atomic="true" sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}>
+                <Typography sx={{ fontWeight: 700 }}>{daily ? "Rapport du " : "Bilan mensuel · "}{periodLabel}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {preview.length} fiche{preview.length > 1 ? "s" : ""} · {photoTotal} photo{photoTotal > 1 ? "s" : ""} associée{photoTotal > 1 ? "s" : ""}
+                </Typography>
+              </Box>
+            ) : (
+              <Alert severity="info">Choisissez une période valide, au plus tard aujourd’hui.</Alert>
             )}
-          </Box>
-        </>
-      )}
+            {valid && scope === "all" && rounds.some(round => !round.completed) && (
+              <Alert severity="warning">Des rondes sont encore en brouillon. Terminez-les pour finaliser les constats avant l’export.</Alert>
+            )}
+            <Button
+              disabled={exporting || !valid}
+              startIcon={<PictureAsPdfOutlined />}
+              variant="contained"
+              onClick={() => void exportPdf()}
+              sx={{ minHeight: 48 }}
+            >
+              {exporting ? "Préparation du PDF…" : "Télécharger le PDF"}
+            </Button>
+            {error && <Alert severity="error">{error}</Alert>}
+          </Stack>
+        </Paper>
+
+        {valid && (
+          <Stack spacing={2} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+            <Paper component="section" aria-label="Aperçu du PDF" variant="outlined">
+              <Box sx={{ p: { xs: 2, sm: 2.5 }, borderBottom: 1, borderColor: "divider" }}>
+                <Typography variant="body2" color="primary" sx={{ fontWeight: 700 }}>
+                  Aperçu du PDF · {periodLabel}
+                </Typography>
+                <Typography variant="h6" component="h2">{reportScopes[scope].heading}</Typography>
+              </Box>
+              {!preview.length ? (
+                <Box sx={{ px: 2, py: 4, textAlign: "center" }}>
+                  <Typography sx={{ fontWeight: 700 }}>{reportScopes[scope].empty}</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    Pour voir d’autres fiches, changez la période ou le contenu.
+                  </Typography>
+                </Box>
+              ) : preview.map(({ issue, title, description, status, photoCount }) => (
+                <Box key={issue.id} component="article" sx={{ p: { xs: 2, sm: 2.5 }, "& + article": { borderTop: 1, borderColor: "divider" } }}>
+                  <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
+                    <Typography component="h3" sx={{ fontWeight: 700 }}>{title}</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                      <PhotoLibraryOutlined fontSize="small" /> {photoCount} photo{photoCount > 1 ? "s" : ""}
+                    </Typography>
+                  </Stack>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    {issue.location} · Constat du {displayDate(issue.date)}
+                    {(scope === "complete" || scope === "resolved") && ` · ${statuses[status]}`}
+                  </Typography>
+                  {description && description !== title && (
+                    <Typography variant="body2" sx={{ mt: 1, whiteSpace: "pre-wrap" }}>{description}</Typography>
+                  )}
+                </Box>
+              ))}
+            </Paper>
+
+            {scope === "all" && (
+              <Accordion variant="outlined" disableGutters sx={{ "&:before": { display: "none" } }}>
+                <AccordionSummary expandIcon={<ExpandMoreRounded />} aria-controls="activity-content" id="activity-heading">
+                  <Box component="span">
+                    <Typography component="span" sx={{ display: "block", fontWeight: 700 }}>
+                      {summary ? "Travaux et interventions du mois" : "Rondes du jour"}
+                    </Typography>
+                    <Typography component="span" variant="body2" color="text.secondary">
+                      Bilan d’activité hors PDF
+                    </Typography>
+                  </Box>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Stack spacing={1.5}>
+                    {activity.map(item => (
+                      <Stack key={item.label} direction="row" sx={{ justifyContent: "space-between", gap: 2 }}>
+                        <Typography variant="body2">{item.label}</Typography>
+                        <strong>{item.value}</strong>
+                      </Stack>
+                    ))}
+                    {summary ? (
+                      summary.interventions.length ? summary.interventions.map(({ issue, event }, index) => (
+                        <Box key={index} sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}>
+                          <Typography sx={{ fontWeight: 700 }}>{issue.title} · {issue.location}</Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            {displayDate(today(new Date(event.at)))} · {event.actor} · {statuses[event.status]}
+                          </Typography>
+                          <Typography sx={{ mt: 1, whiteSpace: "pre-wrap" }}>{event.note}</Typography>
+                        </Box>
+                      )) : <Typography color="text.secondary">Aucune intervention consignée</Typography>
+                    ) : rounds.length ? rounds.map(round => (
+                      <Box key={round.id} sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}>
+                        <Typography sx={{ fontWeight: 700 }}>{round.area}</Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          {round.inspector} · {round.completed ? "Terminée" : "Brouillon"} · {round.checks.filter(c => c.result === "anomalie").length} point(s) en anomalie
+                        </Typography>
+                      </Box>
+                    )) : <Typography color="text.secondary">Aucune ronde enregistrée</Typography>}
+                  </Stack>
+                </AccordionDetails>
+              </Accordion>
+            )}
+          </Stack>
+        )}
+      </Box>
     </>
   );
 }

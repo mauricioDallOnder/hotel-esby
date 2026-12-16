@@ -21,7 +21,7 @@ import {
   today,
   type Inspection,
 } from "@/lib/domain";
-import { ConnectionBar, EmptyState, PageTitle } from "@/components/HotelUI";
+import { EmptyState, PageTitle } from "@/components/HotelUI";
 import { IssueDialog } from "@/components/IssueDialog";
 export default function RoundsPage() {
   const { inspections, issues, mutate, busy } = useAppContext();
@@ -93,7 +93,6 @@ export default function RoundsPage() {
   const issueCheck = checklist.find((c) => c.id === newIssueKey);
   return (
     <>
-      <ConnectionBar />
       <PageTitle
         eyebrow="La visite du matin"
         title="Ronde quotidienne"

@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Alert, AlertTitle, Box, Button, Chip, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Stack, TextField, Typography } from "@mui/material";
 import Add from "@mui/icons-material/Add";
 import { CafardFollowupDialog } from "@/components/CafardFollowupDialog";
-import { ConnectionBar, PageTitle } from "@/components/HotelUI";
+import { PageTitle } from "@/components/HotelUI";
 import { RoomSelect } from "@/components/RoomSelect";
 import { useAppContext } from "@/context/AppContext";
 import { useEntries } from "@/context/EntriesContext";
@@ -131,7 +131,6 @@ export default function CafardsPage({ onOpenLegacyIssue }: { onOpenLegacyIssue?:
     {onOpenLegacyIssue ? <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", alignItems: { sm: "center" }, gap: 1 }}>
       <Typography component="h2" variant="h5">Suivi des cafards</Typography>{addRoom}
     </Stack> : <>
-      <ConnectionBar />
       <PageTitle title="Suivi des cafards" description="Détections, applications de produit et vérifications par chambre." action={addRoom} />
     </>}
     <Stack spacing={3}>

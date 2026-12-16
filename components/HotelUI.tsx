@@ -1,20 +1,8 @@
 "use client";
-import { useState } from "react";
-import { CheckCircleOutlined, CloudOffOutlined, RefreshOutlined, SyncOutlined, WarningAmberRounded } from "@mui/icons-material";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Paper,
-  Stack,
-  Typography,
-} from "@mui/material";
-import { useAppContext } from "@/context/AppContext";
-import { SyncStatus, useEntries } from "@/context/EntriesContext";
+
+import { Box, Chip, Paper, Stack, Typography } from "@mui/material";
 import { priorities, statuses, type Issue } from "@/lib/domain";
-import { roles } from "@/lib/roles";
-import { syncSummary } from "@/lib/syncStatus";
+
 export function PageTitle({
   eyebrow,
   title,
@@ -31,7 +19,7 @@ export function PageTitle({
       direction={{ xs: "column", sm: "row" }}
       spacing={2}
       sx={{
-        ...{ mb: 3 },
+        mb: { xs: 2, md: 3 },
         justifyContent: "space-between",
         alignItems: { xs: "stretch", sm: "center" },
       }}
@@ -49,11 +37,11 @@ export function PageTitle({
         <Typography
           variant="h4"
           component="h1"
-          sx={{ fontSize: { xs: 28, md: 36 }, letterSpacing: -1 }}
+          sx={{ fontSize: { xs: 26, md: 32 }, letterSpacing: -1 }}
         >
           {title}
         </Typography>
-        <Typography color="text.secondary" sx={{ mt: 1 }}>
+        <Typography color="text.secondary" sx={{ mt: 0.5, fontSize: { xs: 14, md: 15 } }}>
           {description}
         </Typography>
       </Box>
@@ -61,65 +49,7 @@ export function PageTitle({
     </Stack>
   );
 }
-export function ConnectionBar() {
-  const { mode, error, saveError, clearSaveError, refresh, busy, logout, role, cachedAt } = useAppContext();
-  const { pending, ready, online, working, storageError, retry } = useEntries();
-  const [refreshing, setRefreshing] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
-  const [actionError, setActionError] = useState("");
-  const summary = syncSummary({ ready, online, working, pending, storageError, saving: busy, saveError, stale: !!cachedAt || !!error, refreshing });
-  const disabled = busy || refreshing || loggingOut;
 
-  async function runAction(action: "refresh" | "logout") {
-    const setWorking = action === "refresh" ? setRefreshing : setLoggingOut;
-    setWorking(true);
-    setActionError("");
-    try { await (action === "refresh" ? refresh() : logout()); }
-    catch (e) { setActionError(e instanceof Error ? e.message : "Action impossible. Réessayez."); }
-    finally { setWorking(false); }
-  }
-
-  return (
-    <Paper variant="outlined" component="section" aria-label="État des enregistrements" sx={{ p: 1.5, mb: 3 }}>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        sx={{ gap: 1, alignItems: { xs: "stretch", sm: "center" }, justifyContent: "space-between" }}
-      >
-        <Box sx={{ minWidth: 0 }}>
-          <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", alignItems: "center" }}>
-            <Box role="status" aria-live="polite" aria-atomic="true" sx={{ minWidth: 0, maxWidth: "100%" }}>
-              <Chip
-                size="small"
-                variant="outlined"
-                color={summary.color}
-                icon={summary.color === "error" ? <WarningAmberRounded /> : !online ? <CloudOffOutlined /> : summary.color === "success" ? <CheckCircleOutlined /> : summary.color === "warning" ? <WarningAmberRounded /> : <SyncOutlined />}
-                label={summary.label}
-                sx={{ maxWidth: "100%", height: "auto", py: 0.5, "& .MuiChip-label": { whiteSpace: "normal", lineHeight: 1.4 } }}
-              />
-            </Box>
-            <Typography variant="caption" color="text.secondary">{mode === "sheets" ? "Google Sheets" : "Stockage local"}</Typography>
-          </Stack>
-          {summary.color !== "success" && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>{summary.detail}</Typography>}
-        </Box>
-        <Stack direction="row" sx={{ gap: 0.5, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
-          {pending.length > 0 && <Button size="small" disabled={working || !online || !ready} onClick={retry}>Réessayer l’envoi</Button>}
-          <Chip size="small" label={roles[role]} />
-          <Button size="small" startIcon={<RefreshOutlined />} disabled={disabled || !online} onClick={() => void runAction("refresh")}>
-            {refreshing ? "Actualisation…" : "Actualiser"}
-          </Button>
-          <Button size="small" disabled={disabled} onClick={() => void runAction("logout")}>
-            Déconnexion
-          </Button>
-        </Stack>
-      </Stack>
-      <SyncStatus />
-      {cachedAt && <Alert severity="warning" sx={{ mt: 1.5 }}>Copie enregistrée sur cet appareil le {new Date(cachedAt).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })}. Les données peuvent avoir changé. Actualisez dès que la connexion le permet.{error ? ` ${error}` : ""}</Alert>}
-      {!cachedAt && error && <Alert severity="warning" sx={{ mt: 1.5 }}>Actualisation impossible. Les données déjà chargées restent affichées. {error}</Alert>}
-      {saveError && <Alert severity="error" onClose={clearSaveError} closeText="Masquer ce message" sx={{ mt: 1.5 }}>Dernier enregistrement non confirmé : {saveError}</Alert>}
-      {actionError && <Alert severity="error" sx={{ mt: 1.5 }}>{actionError}</Alert>}
-    </Paper>
-  );
-}
 export function StatCards({
   items,
 }: {

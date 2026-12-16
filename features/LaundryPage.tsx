@@ -5,7 +5,7 @@ import { Alert, Box, Button, Chip, InputAdornment, LinearProgress, Paper, Stack,
 import LocalLaundryServiceOutlined from "@mui/icons-material/LocalLaundryServiceOutlined";
 import DryCleaningOutlined from "@mui/icons-material/DryCleaningOutlined";
 import Search from "@mui/icons-material/Search";
-import { ConnectionBar, PageTitle } from "@/components/HotelUI";
+import { PageTitle } from "@/components/HotelUI";
 import { LaundryCycleDialog, type LaundryAction } from "@/components/LaundryCycleDialog";
 import { LaundryNotificationSettings } from "@/components/LaundryNotificationSettings";
 import { useEntries } from "@/context/EntriesContext";
@@ -143,7 +143,6 @@ export default function LaundryPage() {
     !blockedMachines.has(dialog.state.machine.id) &&
     (dialog.action === "start" ? currentDialog.phase === "available" : currentDialog.cycle?.cycleId === dialog.state.cycle?.cycleId);
   return <>
-    <ConnectionBar />
     <PageTitle title="Lingerie" description="Une machine, une chambre : suivez les cycles et la récupération du linge." />
     <Stack spacing={3}>
       {saved && <Alert severity="success" onClose={() => setSaved("")}>{saved} Le statut d’envoi reste indiqué jusqu’à la confirmation du serveur.</Alert>}
