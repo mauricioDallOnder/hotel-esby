@@ -90,6 +90,19 @@ export function hasRoomClutter(text: string) {
   });
 }
 
+// Earlier reports kept the generic lighting code, with the specific lamp
+// label in the title or in the individual finding of a grouped report.
+const lampPresets = problemPresets.filter(preset => preset.id === "lamp_taped" || preset.id === "lamp_missing_top_cover")
+  .map(preset => ({ id: preset.id, label: normalizeIssueText(preset.label) }));
+
+function lightingType(normalizedText: string) {
+  return lampPresets.find(preset => normalizedText.includes(preset.label))?.id || "lighting_fault";
+}
+
+function matchingType(type: string | undefined, text: string) {
+  return type === "lighting_fault" ? lightingType(normalizeIssueText(text)) : type;
+}
+
 function inferredProblemTypes(text: string): ProblemType[] {
   const value = normalizeIssueText(text), types: ProblemType[] = [];
   const has = (pattern: RegExp) => pattern.test(value);
@@ -109,7 +122,7 @@ function inferredProblemTypes(text: string): ProblemType[] {
   if (has(keywords.switches)) types.push("electrical_switch");
   if (has(keywords.taps)) types.push("tap_fault");
   if (has(keywords.window)) types.push("window_fault");
-  if (has(keywords.lights)) types.push("lighting_fault");
+  if (has(keywords.lights)) types.push(lightingType(value));
   if (has(keywords.drain) && has(/\b(bouche\w*|bloque\w*|engorge\w*)\b/)) types.push("drain_blocked");
   if (has(keywords.door_damage) && has(/\b(casse\w*|abime\w*|endommage\w*)\b/)) types.push("door_damage");
   if (has(keywords.smoke)) types.push("smoke_detector");
@@ -123,11 +136,11 @@ function findingText(finding: Finding) {
 }
 
 function typedFindingMatches(issue: Issue, finding: Finding) {
-  const type = finding.problemType;
   const text = findingText(finding);
+  const type = matchingType(finding.problemType, text);
   const existingText = `${issue.title || ""} ${issue.description || ""}`;
   if (type === "other") return !!finding.description && sameManualProblem({ location: issue.location, title: "", description: finding.description }, issue);
-  const explicit = issue.problemType && issue.problemType !== "other" ? issue.problemType : undefined;
+  const explicit = issue.problemType !== "other" ? matchingType(issue.problemType, existingText) : undefined;
   const existingTypes = explicit ? [explicit] : inferredProblemTypes(existingText);
   if (!type || !existingTypes.includes(type)) return false;
   // The whole room has one clutter follow-up, even when bags move around.
@@ -233,7 +246,8 @@ export function linkableRoomIssueFindings(issue: Issue, finding: Finding): Findi
     if (!item.problemType || item.problemType === "other") return item.key === finding.key || !defaultTypes[item.key] ||
       (finding.problemType ? finding.problemType === defaultTypes[item.key] : acceptsCheck(defaultTypes[item.key], finding.key));
     if (!finding.problemType || finding.problemType === "other") return item.key === finding.key || acceptsCheck(item.problemType, finding.key);
-    return item.problemType === finding.problemType && !differentDetails(findingText(item), findingText(finding));
+    const left = findingText(item), right = findingText(finding);
+    return matchingType(item.problemType, left) === matchingType(finding.problemType, right) && !differentDetails(left, right);
   });
 }
 
@@ -281,10 +295,17 @@ function meaningful(value: string) {
 function sameManualProblem(candidate: IssueCandidate, existing: Issue) {
   const left = normalizeIssueText(`${candidate.title || ""} ${candidate.description || ""}`);
   const right = normalizeIssueText(`${existing.title || ""} ${existing.description || ""}`);
-  if (candidate.problemType && existing.problemType && candidate.problemType !== "other" && existing.problemType !== "other" && candidate.problemType !== existing.problemType) return false;
+  const leftType = matchingType(candidate.problemType, left), rightType = matchingType(existing.problemType, right);
+  if (leftType && rightType && leftType !== "other" && rightType !== "other" && leftType !== rightType) return false;
   if ((candidate.problemType === "room_cluttered" || hasRoomClutter(left)) &&
     (existing.problemType === "room_cluttered" || hasRoomClutter(right))) return true;
   if (differentDetails(left, right)) return false;
+  if (lampPresets.some(preset => preset.id === leftType || preset.id === rightType)) {
+    // Structured items have already been compared individually. In combined
+    // notes, "cache" (lamp cover) could otherwise match unrelated clutter.
+    if (candidate.roomFindings?.length || existing.roomFindings?.length) return false;
+    if (leftType === rightType) return true;
+  }
   const leftFailures = failureKinds.filter(([, pattern]) => pattern.test(left)).map(([kind]) => kind);
   const rightFailures = failureKinds.filter(([, pattern]) => pattern.test(right)).map(([kind]) => kind);
   const description = meaningful(candidate.description), title = meaningful(candidate.title);

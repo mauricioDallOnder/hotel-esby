@@ -68,12 +68,12 @@ async function select(page: Page, scope: Locator, label: string, option: string 
   await page.getByRole("option", { name: option, exact: typeof option === "string" }).click();
 }
 
-async function openRoom(page: Page) {
+async function openRoom(page: Page, check = "État du mobilier et des équipements") {
   await page.goto("/checklist");
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("325");
   await page.getByRole("button", { name: "Contrôler la chambre 325", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /Chambre 325/ });
-  await dialog.getByRole("radiogroup", { name: "État du mobilier et des équipements", exact: true }).getByRole("radio", { name: "Problème", exact: true }).click();
+  await dialog.getByRole("radiogroup", { name: check, exact: true }).getByRole("radio", { name: "Problème", exact: true }).click();
   return dialog;
 }
 
@@ -123,6 +123,32 @@ test("a frequent problem fills the report and Other keeps a required free descri
     problemType: "other", title: "Étagère du placard fissurée", description: "La tablette supérieure du placard est fissurée.",
   } });
 });
+
+for (const [problemType, title] of [
+  ["lamp_taped", "Lampe avec ruban adhésif"],
+  ["lamp_missing_top_cover", "Lampe sans cache supérieur"],
+]) {
+  test(`checklist and manual reports save the same lamp preset for ${title}`, async ({ page }) => {
+    const api = await fixture(page);
+    const expected = { problemType, title, category: "Électricité", description: title };
+    const room = await openRoom(page, "Éclairage fonctionnel");
+    await select(page, room, "Problème constaté · Éclairage fonctionnel", title);
+    await finishRoomAnswers(room);
+    await room.getByRole("button", { name: "Enregistrer le contrôle", exact: true }).click();
+    await expect(room).toHaveCount(0);
+    await expect.poll(() => api.data.issues).toMatchObject([{ ...expected, roomFindings: [{ key: "lights", problemType, label: title }] }]);
+
+    await page.goto("/anomalies");
+    await page.getByRole("button", { name: "Signaler une anomalie", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Signaler une anomalie", exact: true });
+    await select(page, dialog, "Problème constaté", title);
+    await dialog.getByLabel(/^Lieu précis/).fill("Chambre 304");
+    await dialog.getByLabel(/^Signalé par/).fill("Agent de test");
+    await dialog.getByRole("button", { name: "Enregistrer l’anomalie", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => api.commands).toMatchObject([{ type: "createIssue", fields: expected }]);
+  });
+}
 
 test("direction can reclassify a typed issue without retaining an unrelated preset", async ({ page }) => {
   const existing = issue({ problemType: "electrical_socket", title: socketLabel });

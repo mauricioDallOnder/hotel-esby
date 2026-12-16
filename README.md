@@ -47,6 +47,12 @@ Le résumé permet de relire les associations avant l’envoi. L’historique et
 
 Dans **Chambres → Checklist**, ouvrez le contrôle du numéro de chambre concerné. Dans **Équipements**, retrouvez les numéros d’inventaire du micro-ondes et du réfrigérateur affectés à cette chambre. S’il y a plusieurs appareils du même type, vérifiez l’étiquette et choisissez l’appareil contrôlé. Si un appareil est en panne, cochez **Problème** sur son contrôle de fonctionnement. Dans **Problèmes techniques**, le numéro d’inventaire à côté du constat ouvre la fiche de l’appareil. Ce numéro reste celui de l’appareil contrôlé, même après un déménagement.
 
+### Signaler un problème de lampe
+
+Dans **Chambres → Checklist**, cochez **Problème** à la ligne **Éclairage fonctionnel**. Choisissez **Lampe avec ruban adhésif** ou **Lampe sans cache supérieur**. Les mêmes choix figurent dans **Problèmes techniques → Signaler une anomalie**. Pour une autre panne, vous pouvez toujours choisir **Éclairage / ampoule défectueux**.
+
+Si vous précisez l’emplacement de la lampe, le détail figure dans la description. Le titre reste identique dans les deux parcours pour faciliter le filtrage dans l’onglet **Anomalies**.
+
 ## Découvrez l'application en images
 
 *Captures réelles de l'interface, réalisées pendant des tests avec des données fictives. Elles illustrent le fonctionnement et ne présentent aucune information de résident réel. Cliquez sur une image pour l'agrandir.*

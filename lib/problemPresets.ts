@@ -19,6 +19,8 @@ export const problemPresets = [
   { id: "tap_fault", label: "Robinet / mitigeur défectueux", category: "Plomberie", checkKeys: ["taps"] },
   { id: "window_fault", label: "Fenêtre qui ferme mal ou défectueuse", category: "Bâtiment", checkKeys: ["window"] },
   { id: "lighting_fault", label: "Éclairage / ampoule défectueux", category: "Électricité", checkKeys: ["lights"] },
+  { id: "lamp_taped", label: "Lampe avec ruban adhésif", category: "Électricité", checkKeys: ["lights"] },
+  { id: "lamp_missing_top_cover", label: "Lampe sans cache supérieur", category: "Électricité", checkKeys: ["lights"] },
   { id: "heater_loose", label: "Radiateur détaché ou mal fixé", category: "Équipements", checkKeys: ["damage"] },
   { id: "radiator_obstructed", label: "Radiateur caché ou encombré", category: "Équipements", checkKeys: ["radiator_clear"] },
   { id: "room_cluttered", label: "Chambre encombrée d’affaires", category: "Autre", checkKeys: ["room_clutter"] },
