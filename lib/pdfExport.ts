@@ -20,7 +20,14 @@ export async function buildReport(
   { kind, period, state, scope = "all", hotelName, cafardFilter }: ReportOptions,
   photoLoader: PhotoLoader = loadPhoto
 ): Promise<jsPDF> {
+  const end = reportPeriodEnd(kind, period);
+  const rows = reportRows(state, kind, period, scope, cafardFilter);
+  if (scope === "cafards" && cafardFilter === "open") {
+    const { buildCafardCardsPdf } = await import("./cafardCardsPdf");
+    return buildCafardCardsPdf(rows, end, hotelName);
+  }
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
+  if (scope === "cafards") return buildCafardHistoryPdf(doc, rows, end, hotelName);
   const PAGE_WIDTH = 210;
   const LEFT = 14;
   const RIGHT = 14;
@@ -33,9 +40,6 @@ export async function buildReport(
   const PHOTO_ROW_HEIGHT = PHOTO_HEIGHT + 12;
   let y = 32;
 
-  const end = reportPeriodEnd(kind, period);
-  const rows = reportRows(state, kind, period, scope, cafardFilter);
-  if (scope === "cafards") return buildCafardHistoryPdf(doc, rows, end, hotelName, cafardFilter);
   const subtitle = kind === "daily"
     ? `Rapport du ${displayDate(period)}`
     : `Rapport mensuel · ${period.split("-").reverse().join("/")}`;

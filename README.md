@@ -145,10 +145,10 @@ Les rapports utilisent le lieu, le titre, la description et les états à la dat
 
 Pour les cafards, ouvrez **Rapports**, choisissez la date ou le mois, puis sélectionnez **Suivi des cafards** dans **Contenu**. Le champ **État du suivi** permet de choisir ce qui apparaît dans l’aperçu et le PDF.
 
-- **Tous les suivis** inclut les cas déjà résolus. C’est la sélection par défaut.
-- **En cours (non résolus)** conserve uniquement les cas ouverts à la date du bilan. Si une chambre a fait l’objet d’un nouveau signalement après une résolution, son historique reste complet.
+- **Tous les suivis** inclut les cas déjà résolus. C’est la sélection par défaut. Le PDF A4 indique d’abord les chambres à vérifier, puis détaille les interventions de la plus ancienne à la plus récente.
+- **En cours (non résolus)** conserve uniquement les cas ouverts à la date du bilan. Le PDF présente une fiche sombre par chambre, adaptée à la lecture sur téléphone. Sa hauteur s’ajuste à l’historique. Chaque fiche indique l’étage, le type de chambre et l’occupation selon les données disponibles à la date du bilan. Elle précise l’état du suivi, les récidives, le dernier signalement, le dernier traitement connu et la date de vérification éventuelle. Les interventions les plus récentes apparaissent en premier. Les épisodes précédents restent visibles en cas de récidive.
 
-Le PDF sans photos indique la sélection et la date du bilan sur chaque page. En tête du document, repérez les numéros des chambres à vérifier. Pour chaque chambre, le bandeau indique l’état actuel et la date de vérification prévue lorsqu’elle est connue. Le tableau présente les interventions par ordre chronologique avec leur date, leur auteur et les observations. Vérifiez les envois en attente avant l’export. Seuls les enregistrements confirmés sont pris en compte.
+Les deux PDF indiquent la date du bilan sur chaque page. L’historique reprend les dates, les auteurs et les observations enregistrés, sans photos. Vérifiez les envois en attente avant l’export. Seuls les enregistrements confirmés sont pris en compte.
 
 ---
 

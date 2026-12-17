@@ -40,11 +40,16 @@ async function loadExamples(page: Page, path: string, additionalIssues: Issue[] 
     ...followup, id: crypto.randomUUID(), room: "205", targetId: "205", cafardStatus: "resolu",
     resolvedOn: reportDay, notes: "Aucun cafard observé.",
   };
+  const occupancy: WorkEvent = {
+    id: crypto.randomUUID(), type: "createWorkEvent", kind: "roomAvailability", targetId: "203", room: "203",
+    roomType: "Double PMR", free: false, date: reportDay, occurredAt: repaired.updatedAt, expectedRevision: 0,
+    actor: "Alex", notes: "", version: 1, updatedAt: repaired.updatedAt, submissionHash: "test",
+  };
 
   const session = await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   expect(session.ok()).toBeTruthy();
   await page.route("**/api/hotel*", route => route.fulfill({
-    json: { issues: [technical, clutter, pests, repaired, ...additionalIssues], inspections: [], workEvents: [followup, resolvedCase], roomInspections: [], mode: "local" },
+    json: { issues: [technical, clutter, pests, repaired, ...additionalIssues], inspections: [], workEvents: [followup, resolvedCase, occupancy], roomInspections: [], mode: "local" },
   }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(path);
@@ -162,11 +167,21 @@ test("Rapports filters the Cafards preview and download to unresolved rooms with
   await expect(cards).toHaveCount(3);
   const resolved = preview.getByRole("article", { name: "Chambre 205", exact: true });
   await expect(resolved).toContainText("Aucun cafard observé.");
+  const treated = preview.getByRole("article", { name: "Chambre 203", exact: true });
+  await expect(treated).not.toContainText(/Dernier signalement|Dernier traitement|Double PMR/);
 
   await select("État du suivi", "En cours (non résolus)");
   await expect(cards).toHaveCount(2);
-  await expect(preview.getByRole("article", { name: "Chambre 203", exact: true })).toContainText("Gel");
-  await expect(preview.getByRole("article", { name: "Chambre 206", exact: true })).toBeVisible();
+  await expect(treated).toContainText("2e étage · Double PMR");
+  await expect(treated).toContainText("Occupée");
+  await expect(treated).toContainText(/Dernier signalement\s*18\/10\/2025/);
+  await expect(treated).toContainText(/Dernier traitement\s*20\/10\/2025/);
+  await expect(treated).toContainText("Gel");
+  await expect(treated).toContainText(/Historique \(2\)[\s\S]*20\/10\/2025[\s\S]*Alex[\s\S]*18\/10\/2025[\s\S]*Camille/);
+  const untreated = preview.getByRole("article", { name: "Chambre 206", exact: true });
+  await expect(untreated).toContainText("Occupation non renseignée");
+  await expect(untreated).toContainText("Historique (1)");
+  await expect(untreated).toContainText(/Dernier traitement\s*Non renseigné/);
   await expect(resolved).toHaveCount(0);
   await expect(preview).not.toContainText("Suivis résolus");
   for (const width of [390, 1440]) {
@@ -180,10 +195,17 @@ test("Rapports filters the Cafards preview and download to unresolved rooms with
   await page.getByRole("button", { name: "Télécharger le PDF", exact: true }).click();
   const download = await downloading;
   expect(download.suggestedFilename()).toBe(`suivi-cafards-en-cours-${reportDay}.pdf`);
-  expect((await readFile((await download.path())!)).subarray(0, 5).toString()).toBe("%PDF-");
+  const pdf = (await readFile((await download.path())!)).toString("latin1");
+  expect(pdf.startsWith("%PDF-")).toBeTruthy();
+  expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(2);
+  const widths = [...pdf.matchAll(/\/MediaBox\s*\[\s*0(?:\.0*)?\s+0(?:\.0*)?\s+([\d.]+)/g)];
+  expect(widths).toHaveLength(2);
+  for (const [, width] of widths) expect(Number(width)).toBeCloseTo(402, 2);
 
   await select("État du suivi", "Tous les suivis");
   await expect(resolved).toBeVisible();
+  await expect(treated).not.toContainText(/Dernier signalement|Dernier traitement|Double PMR/);
+  await expect(treated).toContainText(/18\/10\/2025[\s\S]*Camille[\s\S]*20\/10\/2025[\s\S]*Alex/);
   await select("État du suivi", "En cours (non résolus)");
   await select("Contenu", "Suivi de la maintenance");
   await expect(status).toHaveCount(0);
