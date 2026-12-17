@@ -18,17 +18,20 @@ function inspection(room: string, date: string, condition: RoomEntry["condition"
   };
 }
 
-test("the default daily tour has twenty slots and counts each completed room once", () => {
+test("the default daily tour has 25 slots and counts each completed room once", () => {
   const day = "2026-11-11";
   const initial = roomRotation([], day);
-  assert.equal(initial.goal, 20);
-  assert.equal(initial.plan.length, 20);
+  assert.equal(initial.goal, 25);
+  assert.equal(initial.interval, 7);
+  assert.equal(initial.plan.length, 25);
   const completed = initial.plan.map(room => inspection(room, day));
   const after = roomRotation([completed[0], completed[0]], day);
+  assert.equal(after.goal, 25);
+  assert.equal(after.done.length + after.plan.length, 25);
   assert.deepEqual(after.plan, initial.plan.slice(1));
   assert.deepEqual(roomRotation(completed, day).plan, []);
   const tomorrow = roomRotation(completed, addDays(day, 1));
-  assert.equal(tomorrow.plan.length, 20);
+  assert.equal(tomorrow.plan.length, 25);
   assert.ok(tomorrow.plan.every(room => !initial.plan.includes(room)));
 });
 
@@ -86,32 +89,32 @@ test("completing an unplanned room removes the last eligible slot before groupin
   assert.equal(nextAfterVisit(initial, "302", true), roomRotation([...history, inspection("302", day)], day, 2, 7, [], scope).next);
 });
 
-test("continuous poor-condition follow-ups cannot consume every tour and starve the other rooms", () => {
-  const eligible = rooms.slice(0, 30), bad = new Set(eligible.slice(0, 20)), start = "2026-10-01";
-  const history = eligible.map(room => inspection(room, start, bad.has(room) ? "mauvais" : "bon"));
-  const hits = new Map(eligible.map(room => [room, [] as number[]]));
-  // Twenty poor rooms returning every four days can consume all five slots per
-  // day forever under the former unconditional bad-first ordering.
-  for (let elapsed = 4; elapsed < 34; elapsed++) {
-    const day = addDays(start, elapsed), rotation = roomRotation(history, day, 5, 7, [], eligible);
-    assert.ok(rotation.plan.length <= 5);
+test("repeated poor conditions leave all rooms on a weekly cycle within 25 daily slots", () => {
+  const bad = new Set(rooms.slice(0, 60)), start = "2026-10-01";
+  const history = rooms.map(room => inspection(room, start, bad.has(room) ? "mauvais" : "bon"));
+  const hits = new Map(rooms.map(room => [room, [] as number[]]));
+  for (let elapsed = 1; elapsed < 35; elapsed++) {
+    const day = addDays(start, elapsed), rotation = roomRotation(history, day);
+    assert.equal(rotation.goal, 25);
+    assert.equal(rotation.plan.length, Math.min(25, rotation.due.length));
     assert.equal(new Set(rotation.plan).size, rotation.plan.length);
+    if (elapsed < 7) assert.deepEqual(rotation.plan, []);
     for (const room of rotation.plan) {
       hits.get(room)!.push(elapsed);
       history.push(inspection(room, day, bad.has(room) ? "mauvais" : "bon"));
     }
   }
-  for (const room of eligible) {
-    assert.ok(hits.get(room)!.length >= 2, `Room ${room} must receive repeated coverage despite poor-condition pressure`);
-    assert.ok(hits.get(room)![0] < 18, `Room ${room} must not wait indefinitely for its first follow-up`);
+  for (const [room, dates] of hits) {
+    assert.ok(dates[0] >= 7 && dates[0] < 7 + Math.ceil(rooms.length / 25), room);
+    assert.deepEqual(dates, [dates[0], dates[0] + 7, dates[0] + 14, dates[0] + 21], room);
   }
 });
 
 test("every never-completed room receives a first full control before early repeat visits can monopolize the tour", () => {
   const history: RoomEntry[] = [], seen = new Set<string>(), start = "2026-10-01";
-  const goal = 15, rounds = Math.ceil(rooms.length / goal);
+  const goal = 25, rounds = Math.ceil(rooms.length / goal);
   for (let elapsed = 0; elapsed < rounds; elapsed++) {
-    const day = addDays(start, elapsed), rotation = roomRotation(history, day, goal, 7);
+    const day = addDays(start, elapsed), rotation = roomRotation(history, day);
     const unseenCount = rooms.length - seen.size;
     assert.equal(rotation.plan.filter(room => !seen.has(room)).length, Math.min(goal, unseenCount));
     for (const room of rotation.plan) {
@@ -122,16 +125,16 @@ test("every never-completed room receives a first full control before early repe
   assert.deepEqual([...seen].sort(), [...rooms].sort());
 });
 
-test("calendar-day poor follow-ups mature on the fourth day across month, year and daylight-saving boundaries", () => {
+test("poor rooms remain visible and return on the seventh day across month, year and daylight-saving boundaries", () => {
   for (const observed of ["2026-01-30", "2026-12-30", "2026-03-27", "2026-10-23"]) {
     const history = [inspection("101", observed, "mauvais")];
-    for (let elapsed = 0; elapsed < 4; elapsed++) {
+    for (let elapsed = 0; elapsed < 7; elapsed++) {
       const before = roomRotation(history, addDays(observed, elapsed), 5, 7, [], ["101"]);
-      assert.equal(before.priorityRooms.includes("101"), false, `${observed} + ${elapsed}`);
+      assert.deepEqual(before.priorityRooms, ["101"], `${observed} + ${elapsed}`);
       assert.equal(before.plan.includes("101"), false);
-      assert.equal(before.byRoom.get("101")?.followUpOn, addDays(observed, 4));
+      assert.equal(before.byRoom.get("101")?.dueOn, addDays(observed, 7));
     }
-    const due = roomRotation(history, addDays(observed, 4), 5, 7, [], ["101"]);
+    const due = roomRotation(history, addDays(observed, 7), 5, 7, [], ["101"]);
     assert.deepEqual(due.priorityRooms, ["101"]);
     assert.deepEqual(due.plan, ["101"]);
   }
@@ -147,21 +150,21 @@ test("repeated partial observations never renew complete-control coverage or hid
     assert.equal(rotation.covered, 0);
     assert.deepEqual(rotation.done, []);
     assert.deepEqual(rotation.plan, ["101"]);
-    assert.deepEqual(rotation.priorityRooms, []);
+    assert.deepEqual(rotation.priorityRooms, ["101"]);
     assert.equal(rotation.latestComplete.get("101")?.date, "2026-10-01");
     assert.equal(rotation.byRoom.get("101")?.regularDueOn, "2026-10-08");
-    assert.equal(rotation.byRoom.get("101")?.followUpOn, addDays(day, 4));
+    assert.equal(rotation.byRoom.get("101")?.dueOn, "2026-10-08");
   }
 });
 
-test("an incomplete poor first visit remains visible for normal coverage while its special priority waits", () => {
+test("an incomplete poor first visit is highlighted and remains due until fully checked", () => {
   const record = inspection("101", "2026-11-11", "mauvais", true);
   const rotation = roomRotation([record], record.date, 5, 7, [], ["101", "102"]);
   assert.equal(rotation.covered, 0);
   assert.deepEqual(rotation.done, []);
   assert.deepEqual(rotation.neverRooms, ["101", "102"]);
-  assert.deepEqual(rotation.priorityRooms, []);
-  assert.equal(rotation.byRoom.get("101")?.followUpOn, "2026-11-15");
+  assert.deepEqual(rotation.priorityRooms, ["101"]);
+  assert.equal(rotation.byRoom.get("101")?.dueOn, undefined);
   assert.deepEqual(rotation.partialToday, ["101"]);
   assert.deepEqual(rotation.plan, ["102", "101"]);
 });

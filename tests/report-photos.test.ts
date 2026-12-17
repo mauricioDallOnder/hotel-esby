@@ -463,28 +463,30 @@ test("a canonical pest resolution and an outstanding repair share a room without
   }
 });
 
-test("the Cafards PDF includes its room summary, author, active deadline and only the selected evidence", async () => {
+test("the Cafards PDF includes its room history, author and verification without fetching any images", async () => {
   const old = issue({ title: "Présence de cafards", description: "Présence de cafards", status: "resolu",
     date: "2026-10-10", photoIds: ["gel"], history: [
       { ...historyEvent("2026-10-11T08:30:00Z", "resolu"), note: "Gel appliqué." },
     ] });
   const unrelated = issue({ title: "PANNE_TECHNIQUE" });
-  const doc = await buildReport({ ...options([old, unrelated]), scope: "cafards" }, async (_request, _index, photo) => {
-    assert.equal(photo.sourceId, old.id);
+  let requests = 0;
+  const doc = await buildReport({ ...options([old, unrelated]), scope: "cafards" }, async () => {
+    requests++;
     return image;
   });
   const content = pages(doc);
   const text = content.map(page => page.text).join(" ");
   assert.match(text, /Situation des chambres au 20\/10\/2026/);
-  assert.match(text, /1 Suivis en cours 1 Vérifications à faire 0 Chambres avec récidive 0 Résolus sur la période/);
-  assert.match(text, /Cafards · Chambre 204/);
+  assert.match(text, /1 Suivis en cours 1 Vérifications à faire 0 Chambres avec récidive 0 Suivis résolus/);
+  assert.match(text, /Chambre 204/);
   assert.match(text, /Vérification à faire depuis le 18\/10\/2026/);
-  assert.match(text, /Dernier suivi le 11\/10\/2026 · Marie/);
-  assert.doesNotMatch(text, /PANNE_TECHNIQUE/);
-  assert.equal(imageCount(content), 1);
+  assert.match(text, /10\/10\/2026.*11\/10\/2026.*Marie/);
+  assert.doesNotMatch(text, /PANNE_TECHNIQUE|photo/i);
+  assert.equal(requests, 0);
+  assert.equal(imageCount(content), 0);
 });
 
-test("a later correction cannot move an old report to another room or change the technician or priority", async () => {
+test("a later correction preserves the historical location and priority without showing legacy assignments", async () => {
   const original = issue({ room: "204", date: "2026-10-17", technician: "Alex", repairBy: "2026-10-19", photoIds: [] });
   const updated = applyCommand({ issues: [original], inspections: [] }, {
     type: "updateIssue", id: original.id, version: 1, actor: "Marie", status: "en_cours",
@@ -507,12 +509,11 @@ test("a later correction cannot move an old report to another room or change the
   const historical = await buildReport({ ...options(state.issues), scope: "maintenance" });
   const text = pages(historical).map(page => page.text).join(" ");
   assert.match(text, /Chambre 204/);
-  assert.match(text, /Technicien · Alex/);
-  assert.match(text, /En retard · Échéance du 19\/10\/2026/);
+  assert.doesNotMatch(text, /Technicien|Alex|Échéance|En retard/);
   assert.doesNotMatch(text, /Chambre 205|NOUVEAU_DETAIL|Camille|historique incomplète/);
   const [current] = reportRows(state, "daily", "2026-10-21", "maintenance");
-  assert.match(current.description, /Technicien · Camille/);
-  assert.equal(current.maintenance?.deadline, "upcoming");
+  assert.doesNotMatch(current.description, /Technicien|Camille|Échéance|En retard/);
+  assert.match(current.description, /Dernière intervention le 21\/10\/2026 · Marie/);
   assert.match(current.description, /NOUVEAU_DETAIL/);
   assert.deepEqual(state, before);
 });
@@ -526,7 +527,7 @@ test("unversioned legacy changes are flagged, without carrying a later assignmen
   assert.equal(row.unavailable, true);
   assert.match(reportRowCaption(row, "maintenance"), /Version historique incomplète/);
   assert.equal(row.status, "ouvert");
-  assert.equal(row.maintenance?.deadline, "unscheduled");
+  assert.doesNotMatch(row.description, /Technicien|Échéance/);
   assert.equal(row.issue.history.length, 1);
   const text = pages(await buildReport({ ...options(state.issues), scope: "maintenance" })).map(page => page.text).join(" ");
   assert.match(text, /Version historique incomplète/);
@@ -554,16 +555,17 @@ test("maintenance summaries count outstanding technical findings and repairs ind
   assert.match(rows[0].description, /Résolu le 20\/10\/2026 · Marie/);
   assert.match(rows[2].description, /1 récidive/);
   const summary = reportSummary(rows, "maintenance", date)!;
-  assert.deepEqual(summary.metrics.map(metric => metric.count), [3, 1, 1, 1]);
+  assert.deepEqual(summary.metrics.map(metric => metric.count), [3, 1, 1]);
   assert.match(summary.notes[0], /Critique 1 · Haute 1 · Normale 1/);
-  assert.match(summary.notes[1], /Échéance du jour 1 .*Problèmes récurrents 1/);
+  assert.doesNotMatch(summary.notes.join(" "), /échéance|retard/i);
   const monthly = reportRows(state, "monthly", "2026-10", "maintenance");
-  assert.deepEqual(reportSummary(monthly, "maintenance", "2026-10-31")?.metrics.map(metric => metric.count), [3, 3, 0, 1]);
+  assert.deepEqual(reportSummary(monthly, "maintenance", "2026-10-31")?.metrics.map(metric => metric.count), [3, 1, 1]);
   const doc = await buildReport({ ...options(state.issues, "monthly"), scope: "maintenance" }, async () => image);
   const content = pages(doc);
   const text = content.map(page => page.text).join(" ");
   assert.match(text, /Situation des réparations au 31\/10\/2026/);
-  assert.match(text, /3 Problèmes en attente 3 En retard 0 Échéances à venir 1 Résolus sur la période/);
+  assert.match(text, /3 Problèmes en attente 1 Résolus sur la période 1 Problèmes récurrents/);
+  assert.doesNotMatch(text, /Technicien|Échéance|En retard/);
   assert.match(text, /ROBINET/);
   assert.match(text, /AMPOULE/);
   assert.doesNotMatch(text, /CHAMBRE_ENCOMBREE|Cafards/);
@@ -571,4 +573,25 @@ test("maintenance summaries count outstanding technical findings and repairs ind
   const technical = reportRows(state, "daily", date, "technical").find(row => row.issue.id === grouped.id)!;
   assert.match(technical.description, /AMPOULE/);
   assert.doesNotMatch(technical.description, /ROBINET/);
+});
+
+test("Cafards PDF orders rooms and keeps large notes under the correct room header without photos", async () => {
+  const opening = (room: string, notes: string) => issue({ room, location: "Chambre " + room, title: "Présence de cafards",
+    description: "Cafards détectés. " + notes, photoIds: ["preuve-" + room], history: [] });
+  const source = [opening("305", "COMBLES"), opening("201", "COULOIR"), opening("204", "DEBUT " + "Contrôle de la chambre. ".repeat(150) + "FIN204")];
+  const common = issue({ location: "Hall", title: "Présence de cafards", description: "Accueil", photoIds: ["hall"] });
+  const later = { ...opening("202", "FUTUR"), date: "2026-10-25" };
+  let requests = 0;
+  const report = await buildReport({ ...options([...source, later, common]), scope: "cafards" }, async () => {
+    requests++;
+    return image;
+  });
+  const content = pages(report);
+  const text = content.map(page => page.text).join(" ");
+  assert.match(text, /Chambre 201.*Chambre 204.*DEBUT.*FIN204.*Chambre 305.*COMBLES.*Hall/);
+  assert.ok(content.length > 1);
+  assert.ok(content.some(page => page.text.includes("Chambre 204 (suite)") && page.text.includes("FIN204")));
+  assert.doesNotMatch(text, /photo|FUTUR/i);
+  assert.equal(requests, 0);
+  assert.equal(imageCount(content), 0);
 });

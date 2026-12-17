@@ -28,7 +28,7 @@ const shortcuts = [
 ] as const;
 const filterKeys = Object.keys(visitFilters) as VisitFilter[];
 
-export default function CafardsPage({ onOpenLegacyIssue }: { onOpenLegacyIssue?: (issue: Issue) => void }) {
+export default function CafardsPage() {
   const params = useSearchParams();
   const { issues } = useAppContext();
   const { history, latest, pendingIds, day } = useRoomObservations();
@@ -72,7 +72,7 @@ export default function CafardsPage({ onOpenLegacyIssue }: { onOpenLegacyIssue?:
   }, [issues, seeds, filter, search, floor, deadline]);
 
   function clearShortcut() {
-    if (!onOpenLegacyIssue && (params.has("etat") || params.has("chambre")))
+    if (params.has("etat") || params.has("chambre"))
       window.history.replaceState(null, "", "/cafards");
   }
   function changeFilter(next: VisitFilter) {
@@ -97,8 +97,7 @@ export default function CafardsPage({ onOpenLegacyIssue }: { onOpenLegacyIssue?:
     <Stack spacing={{ xs: 1.25, sm: 2 }}>
       <Stack direction={{ xs: "column", sm: "row" }} sx={{ justifyContent: "space-between", alignItems: { sm: "center" }, gap: 1.5 }}>
         <Box>
-          <Typography component={onOpenLegacyIssue ? "h2" : "h1"} variant={onOpenLegacyIssue ? "h5" : "h4"}
-            sx={{ fontSize: { xs: 26, sm: onOpenLegacyIssue ? 24 : 32 } }}>Suivi des cafards</Typography>
+          <Typography component="h1" variant="h4" sx={{ fontSize: { xs: 26, sm: 32 } }}>Suivi des cafards</Typography>
           {due > 0 ? <Button aria-label="Voir les chambres à vérifier" color="inherit" startIcon={<CalendarTodayRounded color="warning" />}
             sx={{ textAlign: "left", px: 0.5, minHeight: 40 }} onClick={() => reset("due")}>
             <span>{due} {due === 1 ? "chambre à vérifier" : "chambres à vérifier"} après traitement</span>
@@ -155,7 +154,7 @@ export default function CafardsPage({ onOpenLegacyIssue }: { onOpenLegacyIssue?:
         onEdit={() => openRoom(visit.record.room, visit.record)} />)}
       {!!legacy.length && <Stack spacing={1}>
         <Typography component="h3" variant="h6">Signalements sans suivi de chambre</Typography>
-        {legacy.map(issue => <Button key={issue.id} variant="outlined" onClick={() => (onOpenLegacyIssue || setLegacyIssue)(issue)}>
+        {legacy.map(issue => <Button key={issue.id} variant="outlined" onClick={() => setLegacyIssue(issue)}>
           {issue.location} · {issue.title} · {statuses[issue.status]}
         </Button>)}
       </Stack>}

@@ -38,7 +38,7 @@ test("employee reports three photos; only direction changes the status", async (
   await page.getByRole("button", { name: "Consulter", exact: true }).click();
   await expect(dialog.getByLabel("Titre")).toBeDisabled();
   await expect(dialog.getByLabel("État de résolution")).toHaveCount(0);
-  await expect(dialog.getByText("Responsable : Employé test", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Signalé par · Employé test", { exact: true })).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Enregistrer le suivi" })).toHaveCount(0);
   await expect(dialog.locator("img")).toHaveCount(3);
   for (const img of await dialog.locator("img").all())

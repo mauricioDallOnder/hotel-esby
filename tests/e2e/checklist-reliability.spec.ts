@@ -220,9 +220,9 @@ test("room rotation cards keep equal dimensions on mobile and desktop and known 
     cafardStatus: "traite", detectedOn: date, treatedOn: date, resolvedOn: null, product: "Gel test",
   });
   const recent = today(new Date(Date.now() - 86_400_000));
-  // Seventeen unvisited rooms and four due follow-ups compete for twenty places.
+  // Twenty-two unvisited rooms and four overdue rooms compete for twenty-five places.
   const unvisited = new Set<string>([
-    ...roomGroups[0].rooms.slice(1, 10), ...roomGroups[1].rooms.slice(1, 6), ...roomGroups[2].rooms.slice(1, 4),
+    ...roomGroups[0].rooms.slice(1, 12), ...roomGroups[1].rooms.slice(1, 8), ...roomGroups[2].rooms.slice(1, 5),
   ]);
   const followUps = ["101", "201", "302", "332"];
   const records = rooms.filter(room => !unvisited.has(room))
@@ -233,7 +233,7 @@ test("room rotation cards keep equal dimensions on mobile and desktop and known 
   });
   await page.goto("/checklist");
   const tour = page.getByRole("group", { name: "Chambres de la tournée", exact: true });
-  for (const [index, count] of [10, 6, 4].entries()) {
+  for (const [index, count] of [12, 8, 5].entries()) {
     const floor = tour.getByRole("group").nth(index);
     await expect(floor).toHaveAccessibleName(roomGroups[index].label);
     const roomOnFloor = new RegExp(`^Ouvrir la chambre ${index + 1}\\d{2} dans la tournée$`);
@@ -244,7 +244,7 @@ test("room rotation cards keep equal dimensions on mobile and desktop and known 
     await page.setViewportSize({ width, height: 900 });
     if (width === 390) await page.getByRole("button", { name: "Activer le mode sombre", exact: true }).click();
     const cards = tour.getByRole("button");
-    await expect(cards).toHaveCount(20);
+    await expect(cards).toHaveCount(25);
     const dimensions = await cards.evaluateAll(elements => elements.map(element => ({ width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })));
     expect(Math.max(...dimensions.map(size => size.width)) - Math.min(...dimensions.map(size => size.width))).toBeLessThan(1);
     expect(Math.max(...dimensions.map(size => size.height)) - Math.min(...dimensions.map(size => size.height))).toBeLessThan(1);

@@ -61,13 +61,13 @@ Si vous précisez l’emplacement de la lampe, le détail figure dans la descrip
 
 [![Écran du checklist : chambres proposées, contrôles en retard et filtres](docs/images/demo-checklist.png)](docs/images/demo-checklist.png)
 
-Dans **Chambres → Checklist**, la tournée prévoit **20 chambres par jour** par défaut. Les contrôles complets déjà effectués aujourd’hui comptent dans cet objectif. S’il reste moins de chambres à contrôler, la tournée affiche uniquement celles qui sont à visiter. Vous pouvez ajuster l’objectif sur cet appareil avec **Régler**.
+Dans **Chambres → Checklist**, la tournée prévoit **25 chambres par jour**. Une chambre revient dans la liste **7 jours après le dernier contrôle complet**, quel que soit son état. Les chambres déjà contrôlées entièrement aujourd’hui comptent une seule fois dans l’objectif. Si moins de 25 chambres sont à visiter, la tournée ne propose que celles qui sont dues.
 
-La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. Ouvrez **Ordre de passage** pour distinguer la première visite et les reprises. À l’objectif, vous pouvez prolonger la tournée. Une saisie à une date passée ne lance pas la visite suivante.
+La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. Ouvrez **Ordre de passage** pour distinguer la première visite et les reprises. Après les 25 contrôles, vous pouvez toujours ouvrir une chambre pour une visite manuelle. Une saisie à une date passée ne lance pas la visite suivante.
 
 Combinez le numéro ou le nom, l’étage, le type, l’occupation et la tâche. Vous pouvez isoler les visites du jour, les contrôles terminés, les visites à reprendre et les problèmes techniques. La carte affiche le type importé, l’occupation, les urgences et la prochaine action. Les chambres libres et en travaux figurent dans **Hors tournée**, avec un accès aux fiches en attente. Leurs visites manuelles ne comptent pas dans l’objectif.
 
-Dans **Imprimer le checklist (PDF)**, la **Feuille de tournée du jour** reprend les chambres restantes dans le même ordre, avec leur étage et une ligne pour noter chaque passage. Les chambres libres ou en travaux sont accessibles pour une visite ponctuelle. Une nouvelle fiche **Séjours** ou une correction manuelle de l’occupation met à jour la liste des chambres de la tournée.
+Dans **Imprimer le checklist (PDF)**, la **Feuille de tournée du jour** reprend sur une page A4 les chambres restantes dans le même ordre, avec leur étage et une ligne pour noter chaque passage. Les chambres libres ou en travaux sont accessibles pour une visite ponctuelle. Une nouvelle fiche **Séjours** ou une correction manuelle de l’occupation met à jour la liste des chambres de la tournée.
 
 Dans **Équipements**, indiquez le premier défaut sur le point concerné. Pour deux prises abîmées dans la même chambre, décrivez la première, touchez **Ajouter un autre problème technique** puis précisez l’emplacement de la seconde. Le résumé permet de choisir une fiche existante ou **Créer une fiche distincte**. Chaque nouveau problème a son propre suivi. Une fois la réparation terminée, un défaut qui revient peut être signalé à nouveau.
 
@@ -123,9 +123,9 @@ Sur la fiche, **Voir les photos** ouvre la galerie. Les photos restent consultab
 
 ### Interventions et réparations
 
-Dans **Problèmes techniques**, les fiches critiques apparaissent en premier, puis les priorités hautes et normales. À priorité égale, le constat le plus ancien passe en tête. **À voir aujourd’hui** regroupe les urgences critiques et les échéances atteintes ou dépassées. Vous pouvez changer le tri, combiner l’étage et l’occupation ou sélectionner **Espaces communs**. **Filtres avancés** permet de choisir une chambre, une priorité, une catégorie, un technicien, une échéance et les dates du constat.
+Dans **Problèmes techniques**, utilisez **Non résolues**, **Critiques ouvertes** ou **En cours** pour retrouver les réparations à faire. Les fiches critiques apparaissent en premier, puis les priorités hautes et normales. À priorité égale, le constat le plus ancien passe en tête. Vous pouvez changer le tri, combiner l’étage et l’occupation ou sélectionner **Espaces communs**. **Filtres avancés** permet de choisir une chambre, une priorité, une catégorie et les dates du constat.
 
-La direction indique le **Technicien chargé du suivi** et la date **Réparation prévue le** dans la fiche. Ces deux champs sont facultatifs. Sans échéance, la fiche indique son ancienneté sans calculer de retard. Le responsable demeure la personne qui a signalé le problème. **Intervention saisie par** identifie la personne qui ajoute la note.
+L’équipe de l’hôtel effectue les réparations. **Signalé par** indique qui a constaté le problème. **Intervention saisie par** identifie la personne qui enregistre chaque intervention dans l’historique.
 
 Dans une fiche regroupée, les filtres de texte et d’état portent sur le même défaut. Ouvrez **Historique** et choisissez un problème pour suivre sa prise en charge, ses résolutions et ses réouvertures. Les notes et photos restent communes à la fiche. Pour une réparation partielle, modifiez la ligne concernée. **Marquer tous les problèmes résolus** affiche les éléments restants à confirmer avant l’enregistrement.
 
@@ -137,11 +137,11 @@ Le filtre **Récidives** repère les réouvertures et les nouveaux constats du m
 
 Dans **Rapports**, choisissez un jour ou un mois, puis le contenu du PDF. Vous pouvez isoler les **problèmes techniques**, les **chambres encombrées** ou les **problèmes résolus**. Le **rapport complet** réunit les problèmes encore à traiter à la fin de la période et ceux résolus pendant celle-ci. Les photos des visites liées à un même signalement sont regroupées.
 
-Dans **Problèmes techniques**, **Bilan PDF** ouvre **Suivi de la maintenance**. Le bilan journalier ou mensuel présente les problèmes en attente par priorité, les échéances, les retards, les récidives et les réparations terminées sur la période. Le contenu **Problèmes techniques** reste disponible pour la liste des problèmes en attente.
+Dans **Problèmes techniques**, **Bilan PDF** ouvre **Suivi de la maintenance**. Le bilan journalier ou mensuel présente les problèmes en attente par priorité, les récidives et les réparations terminées sur la période. Le contenu **Problèmes techniques** reste disponible pour la liste des problèmes en attente.
 
 Les rapports utilisent le lieu, le titre, la description et les états à la date de clôture. Un avertissement identifie les anciennes fiches dont le contenu à cette date ne peut pas être reconstitué entièrement.
 
-Le bouton **Rapport** de la page **Suivi des cafards** ouvre directement le bilan quotidien ou mensuel. La direction peut consulter les suivis en cours, les retours dus, les chambres avec au moins une récidive et les résolutions de la période. Le PDF utilise les données confirmées à la date du bilan et les photos du dernier épisode. Vérifiez les envois en attente avant de l’exporter.
+Dans **Suivi des cafards**, ouvrez **Rapport** et choisissez la date du bilan. Le PDF sans photos regroupe l’historique par numéro de chambre, y compris les suivis déjà résolus. Il présente les détections, applications, vérifications et résolutions dans l’ordre chronologique, avec les intervenants et leurs observations. Seules les données confirmées à la date du bilan sont prises en compte. Vérifiez les envois en attente avant l’export.
 
 ---
 
@@ -151,7 +151,7 @@ Le bouton **Rapport** de la page **Suivi des cafards** ouvre directement le bila
 | --- | --- |
 | **Vue d'ensemble** | Repérer rapidement les informations utiles pour la journée. |
 | **Chambres** | **Checklist** pour organiser les visites et retrouver les contrôles. **Occupation** pour importer les séjours, rechercher un occupant et mettre à jour les chambres occupées, libres ou en travaux. |
-| **Problèmes techniques** | Consulter les pannes et les réparations. Le filtre Cafards ouvre le suivi existant de chaque chambre. |
+| **Problèmes techniques** | Consulter les pannes et les réparations. Pour les cafards, utilisez le menu **Suivi des cafards**. |
 | **Chambres encombrées** | Retrouver les remarques, les photos et l’historique. Pour ajouter un constat, cochez **Oui** à **Chambre encombrée d’affaires** dans la checklist. Le filtre **Résolu** permet de retrouver les constats clôturés. |
 | **Suivi des cafards** | Conserver les détections, les traitements et les vérifications dans le même dossier par chambre. |
 | **Inventaire des équipements** | Retrouver les appareils par chambre, imprimer leurs étiquettes QR et suivre leurs déplacements depuis la réserve. |
@@ -164,7 +164,7 @@ Le bouton **Rapport** de la page **Suivi des cafards** ouvre directement le bila
 - **Une information partagée :** les collègues peuvent consulter le même suivi et voir les dernières mises à jour enregistrées.
 - **Moins de doublons :** un défaut déjà signalé peut être réutilisé dans un nouveau contrôle au lieu de créer une autre fiche.
 - **Un historique utile :** dates, personnes ayant enregistré les actions, observations et photos permettent de comprendre ce qui s'est passé.
-- **Suivi des chambres en mauvais état.** Une nouvelle visite est proposée après quatre jours. Un radiateur signalé comme caché reste consultable dans les problèmes techniques.
+- **Suivi des chambres en mauvais état.** À date de contrôle égale, les chambres signalées en mauvais état passent en priorité. Le délai reste de sept jours. Un radiateur signalé comme caché reste consultable dans les problèmes techniques.
 - **Un mode sombre :** pour une lecture plus confortable selon les conditions de travail.
 - **En cas de coupure réseau :** une saisie peut rester en attente sur l'appareil et être envoyée au retour de la connexion. L'interface distingue clairement une saisie **en attente** d'un enregistrement **confirmé**.
 

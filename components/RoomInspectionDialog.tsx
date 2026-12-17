@@ -471,7 +471,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
           {step === 1 && <>
             <QuickChoice label="Chambre occupée" value={value.occupied === true ? "oui" : value.occupied === false ? "non" : ""} options={[{ value: "oui", label: "Occupée" }, { value: "non", label: "Libre" }]} error={invalidField("occupied")} onChange={v => update({ occupied: v === "oui", cleaning: v === "oui" ? null : value.cleaning })} />
             <QuickChoice label="État général de la chambre" value={value.condition} options={[{ value: "bon", label: "Bon", color: "success" }, { value: "a_revoir", label: "À revoir", color: "warning" }, { value: "mauvais", label: "Mauvais", color: "error" }]} error={invalidField("condition")} onChange={condition => update({ condition })} />
-            <Typography variant="caption" color="text.secondary">Une chambre en mauvais état est à revoir au bout de quatre jours.</Typography>
+            <Typography variant="caption" color="text.secondary">Le prochain contrôle est prévu sept jours après le dernier contrôle complet.</Typography>
             <QuickChoice label="Chambre encombrée d’affaires" value={value.checks.find(check => check.key === "room_clutter")?.result}
               options={[{ value: "ok", label: "Non", color: "success" }, { value: "probleme", label: "Oui", color: "error" }]}
               error={invalidField("checks.room_clutter")} onChange={result => updateCheck("room_clutter", result)}
@@ -600,7 +600,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
               <Typography variant="subtitle2">Autres constats conservés dans le contrôle</Typography>
               <Box component="ul" sx={{ mt: 0.5, mb: 0, pl: 3 }}>{otherProblems.map(label => <Typography component="li" variant="body2" key={label}>{label}</Typography>)}</Box>
             </Box>}
-            {value.condition === "mauvais" && <Alert severity="info">Chambre en mauvais état. La tournée prévoit une nouvelle vérification de son état au bout de quatre jours.</Alert>}
+            {value.condition === "mauvais" && <Alert severity="info">Chambre en mauvais état. Elle reste signalée comme prioritaire. Seul un contrôle complet relance le délai de sept jours.</Alert>}
             <TextField label="Observations et problèmes constatés" multiline minRows={2} value={value.notes} onChange={e => update({ notes: e.target.value })} slotProps={{ htmlInput: { maxLength: 4000 } }} helperText="Facultatif : les boutons décrivent déjà les constats. Les détails restent dans l’historique." />
             <Typography variant="subtitle2">Photos · {value.photosData.length}/3</Typography>
             <Stack direction="row" spacing={1}>

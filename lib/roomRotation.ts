@@ -1,8 +1,8 @@
 import { latestRoomRecords, roomChecks, roomGroups, rooms, type RoomEntry, type RoomInspection } from "./rooms";
 
 type Record = RoomEntry | RoomInspection;
-export const dailyRoomGoal = 20;
-export const poorConditionFollowUpDays = 4;
+export const dailyRoomGoal = 25;
+export const roomIntervalDays = 7;
 export const roomFloor: ReadonlyMap<string, string> = new Map(roomGroups.flatMap(floor =>
   floor.rooms.map(room => [room, floor.label] as const)));
 export type RoomRotationDetail = {
@@ -11,10 +11,7 @@ export type RoomRotationDetail = {
   lastComplete?: string;
   dueOn?: string;
   regularDueOn?: string;
-  followUpOn?: string;
-  /** The bad-condition follow-up is waiting; a missing full inspection may still be due. */
-  waitingUntil?: string;
-  reason: "never" | "overdue" | "today" | "followup" | "scheduled" | "done";
+  reason: "never" | "overdue" | "today" | "scheduled" | "done";
 };
 export function daysSince(date: string, day: string) {
   return Math.floor((Date.parse(day + "T12:00:00Z") - Date.parse(date + "T12:00:00Z")) / 86_400_000);
@@ -47,8 +44,7 @@ function tourByFloor(candidates: string[], remaining: number, attempted: Set<str
 /** Project the remaining slots before offering "Enregistrer et passer à".
  * A manual completion can displace a planned room even on a different floor. */
 export function nextAfterVisit(rotation: ReturnType<typeof roomRotation>, room: string, complete: boolean, leavesTour = false) {
-  const detail = rotation.byRoom.get(room);
-  if (!detail) return;
+  if (!rotation.byRoom.has(room)) return;
   const alreadyDone = rotation.done.includes(room);
   const goal = Math.min(rotation.goal, rotation.total - Number(leavesTour));
   const done = rotation.done.length - Number(alreadyDone) + Number(!leavesTour && (alreadyDone || complete));
@@ -56,17 +52,17 @@ export function nextAfterVisit(rotation: ReturnType<typeof roomRotation>, room: 
   const attempted = new Set(rotation.partialToday);
   // A partial visit still needs its regular control. When only return visits remain,
   // don't offer an extra room just because the current one cannot be its own successor.
-  if (!complete && !leavesTour && detail.reason !== "followup" && rotation.plan.includes(room) &&
+  if (!complete && !leavesTour && rotation.plan.includes(room) &&
       candidates.every(n => attempted.has(n))) return rotation.plan.find(n => n !== room);
   const route = tourByFloor(candidates, goal - done, attempted);
   return route[0]?.rooms[0];
 }
 
-export function roomRotation(history: Record[], day: string, dailyGoal = dailyRoomGoal, intervalDays = 7, deferred: string[] = [], eligibleRooms: readonly string[] = rooms) {
+export function roomRotation(history: Record[], day: string, dailyGoal = dailyRoomGoal, intervalDays = roomIntervalDays, deferred: string[] = [], eligibleRooms: readonly string[] = rooms) {
   const selected = new Set(eligibleRooms);
   const eligible = rooms.filter(room => selected.has(room));
   const goal = Math.min(eligible.length, Math.max(1, Math.floor(dailyGoal) || dailyRoomGoal));
-  const interval = Math.max(1, Math.min(60, Math.floor(intervalDays) || 7));
+  const interval = Math.max(1, Math.min(60, Math.floor(intervalDays) || roomIntervalDays));
   const current = history.filter(r => r.date <= day);
   const complete = current.filter(completeRoomInspection);
   const latestComplete = latestRoomRecords(complete);
@@ -78,25 +74,18 @@ export function roomRotation(history: Record[], day: string, dailyGoal = dailyRo
   const attempted = new Set(partialToday);
   const byRoom = new Map<string, RoomRotationDetail>(eligible.map(room => {
     const lastComplete = latestComplete.get(room)?.date;
-    const observation = latest.get(room);
-    const regularDueOn = lastComplete ? addCalendarDays(lastComplete, interval) : undefined;
-    const followUpOn = observation?.condition === "mauvais" ? addCalendarDays(observation.date, poorConditionFollowUpDays) : undefined;
-    const dueOn = regularDueOn && followUpOn && followUpOn < regularDueOn ? followUpOn : regularDueOn;
-    const waitingUntil = followUpOn && followUpOn > day ? followUpOn : undefined;
-    const reason: RoomRotationDetail["reason"] = completedToday.has(room) ? "done" : !lastComplete ? "never"
-      : regularDueOn! < day ? "overdue" : regularDueOn === day ? "today" : followUpOn && followUpOn <= day ? "followup" : "scheduled";
-    return [room, { room, lastComplete, dueOn, regularDueOn, followUpOn, waitingUntil, reason }];
+    const dueOn = lastComplete ? addCalendarDays(lastComplete, interval) : undefined;
+    const reason: RoomRotationDetail["reason"] = completedToday.has(room) ? "done" : !dueOn ? "never"
+      : dueOn < day ? "overdue" : dueOn === day ? "today" : "scheduled";
+    return [room, { room, lastComplete, dueOn, regularDueOn: dueOn, reason }];
   }));
-  const priorityRooms = eligible.filter(room => {
-    const followUpOn = byRoom.get(room)!.followUpOn;
-    return !!followUpOn && followUpOn <= day && !completedToday.has(room);
-  });
+  // Poor condition remains visible and breaks ties between due rooms without moving the next inspection date.
+  const priorityRooms = eligible.filter(room => latest.get(room)?.condition === "mauvais");
   const priority = new Set(priorityRooms);
   const neverRooms = eligible.filter(room => byRoom.get(room)!.reason === "never");
   const overdueRooms = eligible.filter(room => byRoom.get(room)!.reason === "overdue");
   const dueToday = eligible.filter(room => byRoom.get(room)!.reason === "today");
-  const waitingPoorRooms = eligible.filter(room => !!byRoom.get(room)!.waitingUntil);
-  const due = eligible.filter(room => ["never", "overdue", "today", "followup"].includes(byRoom.get(room)!.reason))
+  const due = eligible.filter(room => ["never", "overdue", "today"].includes(byRoom.get(room)!.reason))
     .sort((a, b) => {
       const left = byRoom.get(a)!, right = byRoom.get(b)!;
       // Give other rooms a first pass before retrying today's partial visits.
@@ -111,9 +100,8 @@ export function roomRotation(history: Record[], day: string, dailyGoal = dailyRo
   const planByFloor = tourByFloor(candidates, goal - done.length, attempted);
   const plan = planByFloor.flatMap(floor => floor.rooms);
   const covered = eligible.filter(room => latestComplete.has(room) && daysSince(latestComplete.get(room)!.date, day) < interval).length;
-  const poorCount = eligible.filter(room => latest.get(room)?.condition === "mauvais").length;
-  const suggestedGoal = Math.max(0, Math.ceil(poorCount / Math.min(interval, poorConditionFollowUpDays) + (eligible.length - poorCount) / interval - 1e-9));
+  const suggestedGoal = Math.ceil(eligible.length / interval);
   return { total: eligible.length, goal, interval, done, partialToday, due, covered, priorityRooms,
-    candidates, latestComplete, byRoom, waitingPoorRooms, neverRooms, overdueRooms, dueToday, suggestedGoal,
+    candidates, latestComplete, byRoom, neverRooms, overdueRooms, dueToday, suggestedGoal,
     planByFloor, plan, next: plan.at(0), cycleWorkDays: goal ? Math.ceil(eligible.length / goal) : 0 };
 }

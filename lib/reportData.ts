@@ -5,6 +5,7 @@ import { issueSnapshotAt } from "./issueSnapshot";
 import { eventStatus, recurrenceIndex } from "./maintenance";
 import { compareMaintenanceRows, maintenanceReportDetail, maintenanceReportSummary, type MaintenanceReportDetail } from "./maintenanceReport";
 import { cafardReportRows, cafardReportSummary, type CafardReportDetail } from "./cafardReport";
+import { cafardStatusLabels } from "./cafards";
 import type { ReportPhoto } from "./reportPhotos";
 export { reportPhotos, indexReportPhotos, type ReportPhoto } from "./reportPhotos";
 
@@ -16,7 +17,7 @@ export const reportScopes = {
   technical: { label: "Problèmes techniques", heading: "Problèmes techniques à traiter", empty: "Aucun problème technique en attente." },
   maintenance: { label: "Suivi de la maintenance", heading: "Suivi de la maintenance", empty: "Aucun problème technique en attente ou résolu sur la période." },
   room_clutter: { label: "Chambres encombrées", heading: "Chambres encombrées", empty: "Aucune chambre encombrée en attente." },
-  cafards: { label: "Suivi des cafards", heading: "Suivi des cafards", empty: "Aucun suivi en cours ou résolu sur la période." },
+  cafards: { label: "Suivi des cafards", heading: "Suivi des cafards", empty: "Aucun historique de cafards à cette date." },
   resolved: { label: "Problèmes résolus", heading: "Problèmes résolus sur la période", empty: "Aucun problème résolu sur la période." },
   complete: { label: "Rapport complet", heading: "Rapport complet des problèmes", empty: "Aucun problème en attente ou résolu sur la période." },
 } as const;
@@ -60,6 +61,24 @@ export function reportSummary(rows: readonly ReportRow[], scope: ReportScope, en
       notes: other ? [`Signalements sans suivi de chambre · ${other}`] : [] };
   }
   return null;
+}
+
+/** Same room heading and intervention log in the preview and the text-only PDF. */
+export function cafardSection({ issue, title, description, status, cafard, unavailable }: ReportRow) {
+  const reminder = cafard?.dueOn && ((cafard.due ? "Vérification à faire depuis le " : "Vérification prévue le ") + displayDate(cafard.dueOn));
+  const summary = [
+    cafard ? cafardStatusLabels[cafard.status] : statuses[status],
+    reminder,
+    cafard?.recurrent && "Récidive",
+    (cafard?.needsReview || unavailable) && "Historique à confirmer",
+  ].filter(Boolean).join(" · ");
+  const events = cafard?.history?.length ? cafard.history : [{
+    date: issue.date,
+    action: title,
+    actor: issue.reportedBy,
+    notes: description === title ? "" : description,
+  }];
+  return { location: issue.location, summary, events };
 }
 
 export function reportRowCaption({ issue, status, cafard, unavailable }: ReportRow, scope: ReportScope) {
@@ -154,12 +173,13 @@ export function reportRows(state: State, kind: ReportKind, period: string, scope
       if (notes.length) sections.push(notes.join("\n"));
     }
     if (scope === "maintenance") {
-      const { maintenance, lines } = maintenanceReportDetail(issue, selectedStates, end);
+      const { maintenance, lines } = maintenanceReportDetail(issue, selectedStates);
       row.maintenance = maintenance;
       sections.unshift(...lines);
     }
     if ((scope !== "all" && !categoryOnly) || partial || useHistoricalDetails) row.description = sections.join("\n");
     row.status = aggregateFindingStatus(selectedStates, status);
+    if (scope === "cafards") row.photos = [];
     rows.push(row);
   }
   if (scope === "maintenance") return rows.sort(compareMaintenanceRows);

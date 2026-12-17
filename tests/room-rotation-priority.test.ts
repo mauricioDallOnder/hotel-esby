@@ -54,39 +54,38 @@ test("rotation respects each inspection version without marking old complete con
   assert.equal(completeRoomInspection(entry({ checks: entry().checks.map(check => check.key === "radiator_clear" ? { ...check, result: "probleme" } : check) })), true);
 });
 
-test("recent poor rooms wait four days while never-inspected and overdue rooms keep their place", () => {
+test("recent poor rooms remain highlighted while never-inspected and overdue rooms keep their place", () => {
   const history = recentHistory().filter(record => record.room !== "101").map(record => record.room === "102"
     ? entry({ room: "102", date: "2026-10-01" }) : record.room === "114" ? { ...record, condition: "mauvais" as const } : record);
   const original = structuredClone(history);
   const rotation = roomRotation(history, day, 3, 7);
-  assert.deepEqual(rotation.priorityRooms, []);
+  assert.deepEqual(rotation.priorityRooms, ["114"]);
   assert.deepEqual(rotation.due, ["101", "102"]);
   assert.deepEqual(rotation.plan, ["101", "102"]);
   assert.equal(rotation.next, "101");
-  assert.deepEqual(rotation.waitingPoorRooms, ["114"]);
-  assert.equal(rotation.byRoom.get("114")?.waitingUntil, "2026-11-06");
+  assert.equal(rotation.byRoom.get("114")?.dueOn, "2026-11-09");
   assert.equal(rotation.byRoom.get("114")?.reason, "scheduled");
   assert.equal(rotation.covered, rooms.length - 2);
   assert.deepEqual(history, original);
 });
 
-test("a partial bad observation schedules follow-up without completing or hiding the missing full inspection", () => {
+test("a partial bad observation changes the highlight without resetting the complete inspection deadline", () => {
   const bad = partial({ room: "114", date: day, condition: "mauvais" });
   assert.equal(completeRoomInspection(bad), false);
   const rotation = roomRotation([...recentHistory(), bad], day, 5, 7);
-  assert.deepEqual(rotation.priorityRooms, []);
+  assert.deepEqual(rotation.priorityRooms, ["114"]);
   assert.deepEqual(rotation.due, []);
   assert.deepEqual(rotation.plan, []);
-  assert.deepEqual(rotation.waitingPoorRooms, ["114"]);
   assert.equal(rotation.byRoom.get("114")?.lastComplete, yesterday);
-  assert.equal(rotation.byRoom.get("114")?.followUpOn, "2026-11-07");
+  assert.equal(rotation.byRoom.get("114")?.dueOn, "2026-11-09");
   assert.deepEqual(rotation.done, []);
   assert.equal(rotation.covered, rooms.length);
   const withoutCompleteHistory = roomRotation([bad], day, 5, 7, [], ["114"]);
   assert.equal(withoutCompleteHistory.covered, 0);
   assert.equal(withoutCompleteHistory.plan[0], "114");
   assert.equal(withoutCompleteHistory.byRoom.get("114")?.reason, "never");
-  assert.deepEqual(withoutCompleteHistory.priorityRooms, []);
+  assert.deepEqual(withoutCompleteHistory.priorityRooms, ["114"]);
+  assert.equal(withoutCompleteHistory.byRoom.get("114")?.dueOn, undefined);
 });
 
 test("newer good or a_revoir observations clear an older bad condition by date and by visit time", () => {
@@ -112,30 +111,34 @@ test("future inspections neither create priority nor clear a current bad conditi
     ...history,
   ], day, 5, 7);
   assert.deepEqual(rotation.priorityRooms, ["115"]);
-  assert.deepEqual(rotation.plan, ["115"]);
+  assert.deepEqual(rotation.plan, []);
+  assert.equal(rotation.byRoom.get("115")?.dueOn, "2026-11-06");
   assert.deepEqual(rotation.done, []);
   assert.equal(rotation.covered, rooms.length);
 });
 
-test("a complete bad inspection today is counted once and returns precisely on the fourth calendar day", () => {
+test("a complete bad inspection today is counted once and returns precisely on the seventh calendar day", () => {
   const bad = entry({ room: "114", date: day, condition: "mauvais" });
   const history = [...recentHistory(), bad, { ...bad, id: createId(), inspectedAt: `${day}T14:00:00Z` }];
   const rotation = roomRotation(history, day, 5, 7);
-  assert.deepEqual(rotation.priorityRooms, []);
+  assert.deepEqual(rotation.priorityRooms, ["114"]);
   assert.deepEqual(rotation.done, ["114"]);
   assert.deepEqual(rotation.due, []);
   assert.deepEqual(rotation.plan, []);
   assert.equal(rotation.covered, rooms.length);
   assert.equal(rotation.byRoom.get("114")?.reason, "done");
-  assert.equal(rotation.byRoom.get("114")?.waitingUntil, "2026-11-07");
-  for (const nextDay of ["2026-11-04", "2026-11-05", "2026-11-06"]) {
-    assert.deepEqual(roomRotation(history, nextDay, 5, 7).priorityRooms, []);
-    assert.deepEqual(roomRotation(history, nextDay, 5, 7).plan, []);
+  assert.equal(rotation.byRoom.get("114")?.dueOn, "2026-11-10");
+  for (const nextDay of ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09"]) {
+    const waiting = roomRotation(history, nextDay, 5, 7, [], ["114"]);
+    assert.deepEqual(waiting.priorityRooms, ["114"]);
+    assert.deepEqual(waiting.plan, []);
+    assert.equal(waiting.covered, 1);
   }
-  const returned = roomRotation(history, "2026-11-07", 5, 7);
+  const returned = roomRotation(history, "2026-11-10", 5, 7, [], ["114"]);
   assert.deepEqual(returned.priorityRooms, ["114"]);
   assert.deepEqual(returned.plan, ["114"]);
-  assert.equal(returned.byRoom.get("114")?.reason, "followup");
+  assert.equal(returned.byRoom.get("114")?.reason, "today");
+  assert.equal(returned.covered, 0);
 });
 
 test("a later partial bad observation does not undo a complete inspection already done today", () => {
@@ -143,14 +146,14 @@ test("a later partial bad observation does not undo a complete inspection alread
     ...recentHistory(), entry({ room: "114", date: day }),
     partial({ room: "114", date: day, inspectedAt: `${day}T15:00:00Z`, condition: "mauvais" }),
   ], day, 5, 7);
-  assert.deepEqual(rotation.priorityRooms, []);
+  assert.deepEqual(rotation.priorityRooms, ["114"]);
   assert.deepEqual(rotation.done, ["114"]);
   assert.deepEqual(rotation.due, []);
   assert.deepEqual(rotation.plan, []);
 });
 
 test("daily deferrals exclude priority rooms from the plan and next room without erasing their state", () => {
-  const history = recentHistory().map(record => ["114", "115"].includes(record.room) ? entry({ room: record.room, date: "2026-10-30", condition: "mauvais" }) : record);
+  const history = recentHistory().map(record => ["114", "115"].includes(record.room) ? entry({ room: record.room, date: "2026-10-27", condition: "mauvais" }) : record);
   const rotation = roomRotation(history, day, 5, 7, ["114"]);
   assert.deepEqual(rotation.priorityRooms, ["114", "115"]);
   assert.deepEqual(rotation.due, ["114", "115"]);
@@ -163,14 +166,14 @@ test("daily deferrals exclude priority rooms from the plan and next room without
   assert.equal(roomRotation(history, "2026-11-04", 5, 7).next, "114");
 });
 
-test("never-complete rooms and oldest deadlines precede recurring bad-state follow-ups", () => {
+test("never-complete rooms and oldest deadlines precede later deadlines for poor rooms", () => {
   const dates: { [room: string]: string } = { "102": "2026-10-10", "103": "2026-10-10", "115": "2026-10-15", "116": "2026-10-20", "117": "2026-10-20" };
   const history = rooms.filter(room => !["101", "114"].includes(room)).map(room => entry({
     room, date: dates[room] || yesterday, condition: ["115", "116", "117"].includes(room) ? "mauvais" : "bon",
   }));
   history.push(partial({ room: "114", condition: "mauvais" }));
   const rotation = roomRotation(history.reverse(), day, 10, 7);
-  assert.deepEqual(rotation.plan, ["101", "114", "102", "103", "115", "116", "117"]);
+  assert.deepEqual(rotation.plan, ["114", "101", "102", "103", "115", "116", "117"]);
   assert.deepEqual(rotation.neverRooms, ["101", "114"]);
 });
 
@@ -186,7 +189,7 @@ test("a_revoir and equipment problems alone do not trigger poor-condition priori
 
 test("priority rooms respect the daily workload remaining after completed rooms", () => {
   const completed = entry({ room: "101", date: day });
-  const history = [...recentHistory().map(record => ["114", "115", "116"].includes(record.room) ? entry({ room: record.room, date: "2026-10-30", condition: "mauvais" }) : record), completed, completed];
+  const history = [...recentHistory().map(record => ["114", "115", "116"].includes(record.room) ? entry({ room: record.room, date: "2026-10-27", condition: "mauvais" }) : record), completed, completed];
   const rotation = roomRotation(history, day, 2, 7);
   assert.deepEqual(rotation.done, ["101"]);
   assert.deepEqual(rotation.due, ["114", "115", "116"]);
@@ -221,7 +224,7 @@ test("free rooms are excluded from priority, completed counts, coverage and the 
 
 test("the occupancy scope honours manual Libre and reopens occupied rooms while retaining unknown occupancy", () => {
   const history = [
-    entry({ room: "101", date: "2026-10-30", condition: "mauvais", occupied: true }),
+    entry({ room: "101", date: "2026-10-27", condition: "mauvais", occupied: true }),
     entry({ room: "102", occupied: false, cleaning: "faite" }),
   ];
   const latest = latestRoomRecords(history);
@@ -230,7 +233,8 @@ test("the occupancy scope honours manual Libre and reopens occupied rooms while 
     expectedRevision: 0, date: day, actor: "Test", notes: "", occurredAt: `${day}T10:00:00Z`, free: true,
   };
   const eligible = (events: WorkEntry[]) => rooms.filter(room => roomAvailability(room, events, latest.get(room)).free !== true);
-  const current = roomRotation(history, day, 15, 7, [], eligible([markedFree]));
+  const current = roomRotation(history, day, undefined, undefined, [], eligible([markedFree]));
+  assert.equal(current.goal, 25);
   assert.equal(current.total, rooms.length - 2);
   assert.equal(current.due.includes("101"), false);
   assert.equal(current.due.includes("102"), false);
@@ -238,7 +242,8 @@ test("the occupancy scope honours manual Libre and reopens occupied rooms while 
   assert.ok(current.due.includes("103"), "Unknown occupation must remain in the checklist");
 
   const reoccupied: WorkEntry = { ...markedFree, id: createId(), expectedRevision: 1, occurredAt: `${day}T11:00:00Z`, free: false };
-  const reopened = roomRotation(history, day, 15, 7, [], eligible([reoccupied, markedFree]));
+  const reopened = roomRotation(history, day, undefined, undefined, [], eligible([reoccupied, markedFree]));
+  assert.equal(reopened.goal, 25);
   assert.equal(reopened.total, rooms.length - 1);
   assert.deepEqual(reopened.priorityRooms, ["101"]);
   assert.equal(reopened.plan[0], "103", "Never-complete rooms retain their place before a recurring follow-up");
@@ -248,7 +253,7 @@ test("the occupancy scope honours manual Libre and reopens occupied rooms while 
 });
 
 test("a fully free hotel has an empty tour and finite zero totals", () => {
-  const rotation = roomRotation(recentHistory(), day, 15, 7, ["114"], []);
+  const rotation = roomRotation(recentHistory(), day, undefined, undefined, ["114"], []);
   assert.equal(rotation.total, 0);
   assert.equal(rotation.goal, 0);
   assert.equal(rotation.covered, 0);
@@ -256,12 +261,12 @@ test("a fully free hotel has an empty tour and finite zero totals", () => {
   assert.equal(rotation.next, undefined);
   assert.equal(rotation.suggestedGoal, 0);
   assert.equal(rotation.byRoom.size, 0);
-  for (const field of ["done", "due", "plan", "priorityRooms", "candidates", "neverRooms", "overdueRooms", "waitingPoorRooms"] as const) assert.deepEqual(rotation[field], []);
+  for (const field of ["done", "due", "plan", "priorityRooms", "candidates", "neverRooms", "overdueRooms", "dueToday"] as const) assert.deepEqual(rotation[field], []);
 });
 
 test("a small eligible scope caps the goal and ignores duplicate or unknown room identifiers", () => {
   const eligible = ["114", "999", "114", "103"] as const;
-  const rotation = roomRotation([], day, 15, 7, [], eligible);
+  const rotation = roomRotation([], day, undefined, undefined, [], eligible);
   assert.equal(rotation.total, 2);
   assert.equal(rotation.goal, 2);
   assert.equal(rotation.cycleWorkDays, 1);
@@ -273,73 +278,76 @@ test("a small eligible scope caps the goal and ignores duplicate or unknown room
   assert.deepEqual(onePerDay.plan, ["103"]);
 });
 
-test("a fresh partial bad observation postpones only the follow-up, never an overdue complete control", () => {
+test("a fresh partial bad observation keeps the existing overdue deadline", () => {
   const old = entry({ room: "114", date: "2026-10-20", condition: "mauvais" });
   const observed = partial({ room: "114", date: day, condition: "mauvais" });
   const rotation = roomRotation([old, observed], day, 5, 7, [], ["114"]);
-  assert.deepEqual(rotation.priorityRooms, []);
+  assert.deepEqual(rotation.priorityRooms, ["114"]);
   assert.deepEqual(rotation.overdueRooms, ["114"]);
   assert.deepEqual(rotation.plan, ["114"]);
   assert.equal(rotation.covered, 0);
   assert.equal(rotation.latestComplete.get("114")?.id, old.id);
   assert.deepEqual(rotation.byRoom.get("114"), {
     room: "114", lastComplete: "2026-10-20", regularDueOn: "2026-10-27", dueOn: "2026-10-27",
-    followUpOn: "2026-11-07", waitingUntil: "2026-11-07", reason: "overdue",
+    reason: "overdue",
   });
-  assert.deepEqual(roomRotation([old, observed], "2026-11-06", 5, 7, [], ["114"]).priorityRooms, []);
-  assert.deepEqual(roomRotation([old, observed], "2026-11-07", 5, 7, [], ["114"]).priorityRooms, ["114"]);
+  const later = roomRotation([old, observed], "2026-11-06", 5, 7, [], ["114"]);
+  assert.equal(later.byRoom.get("114")?.dueOn, "2026-10-27");
+  assert.deepEqual(later.plan, ["114"]);
 });
 
-test("a mature bad follow-up breaks equal deadline ties but cannot jump an older regular deadline", () => {
+test("a bad condition breaks equal deadline ties but cannot jump an older deadline", () => {
   const history = [
     entry({ room: "101", date: "2026-10-27" }),
     entry({ room: "102", date: "2026-10-10" }),
-    entry({ room: "114", date: "2026-10-30", condition: "mauvais" }),
+    entry({ room: "114", date: "2026-10-27", condition: "mauvais" }),
   ];
   const rotation = roomRotation(history, day, 3, 7, [], ["101", "102", "114"]);
   assert.deepEqual(rotation.plan, ["102", "114", "101"]);
   assert.equal(rotation.byRoom.get("101")?.dueOn, day);
   assert.equal(rotation.byRoom.get("114")?.dueOn, day);
   assert.equal(rotation.byRoom.get("101")?.reason, "today");
-  assert.deepEqual(rotation.dueToday, ["101"]);
+  assert.deepEqual(rotation.dueToday, ["101", "114"]);
   assert.deepEqual(rotation.overdueRooms, ["102"]);
-  assert.deepEqual(roomRotation(history, "2026-11-04", 3, 7, [], ["101", "102", "114"]).overdueRooms, ["101", "102"]);
-  assert.equal(rotation.byRoom.get("114")?.reason, "followup");
+  assert.deepEqual(roomRotation(history, "2026-11-04", 3, 7, [], ["101", "102", "114"]).overdueRooms, ["101", "102", "114"]);
+  assert.equal(rotation.byRoom.get("114")?.reason, "today");
   assert.deepEqual(roomRotation([...history].reverse(), day, 3, 7, [], ["114", "102", "101"]).plan, rotation.plan);
 });
 
-test("an explicitly shorter regular interval is respected without inventing early bad-state priority", () => {
-  const rotation = roomRotation([entry({ condition: "mauvais" })], day, 1, 1, [], ["114"]);
-  assert.deepEqual(rotation.plan, ["114"]);
-  assert.deepEqual(rotation.priorityRooms, []);
-  assert.deepEqual(rotation.waitingPoorRooms, ["114"]);
-  assert.equal(rotation.byRoom.get("114")?.regularDueOn, day);
-  assert.equal(rotation.byRoom.get("114")?.followUpOn, "2026-11-06");
+test("all room conditions use the same seven-day interval by default", () => {
+  const history = [entry({ room: "101" }), entry({ room: "102", condition: "a_revoir" }), entry({ condition: "mauvais" })];
+  const rotation = roomRotation(history, day);
+  assert.equal(rotation.interval, 7);
+  assert.deepEqual(rotation.priorityRooms, ["114"]);
+  for (const { room } of history) {
+    assert.equal(rotation.byRoom.get(room)?.dueOn, "2026-11-09");
+    assert.equal(rotation.due.includes(room), false);
+  }
 });
 
-test("four-day follow-ups use calendar days across daylight saving, year end and leap years", () => {
+test("weekly visits use calendar days across daylight saving, year end and leap years", () => {
   for (const [date, before, expected] of [
-    ["2026-10-24", "2026-10-27", "2026-10-28"],
-    ["2026-12-29", "2027-01-01", "2027-01-02"],
-    ["2028-02-26", "2028-02-29", "2028-03-01"],
+    ["2026-10-24", "2026-10-30", "2026-10-31"],
+    ["2026-12-29", "2027-01-04", "2027-01-05"],
+    ["2028-02-26", "2028-03-03", "2028-03-04"],
   ]) {
     const history = [entry({ date, condition: "mauvais" })];
     const waiting = roomRotation(history, before, 1, 7, [], ["114"]);
     assert.deepEqual(waiting.plan, []);
-    assert.equal(waiting.byRoom.get("114")?.waitingUntil, expected);
+    assert.equal(waiting.byRoom.get("114")?.dueOn, expected);
     const due = roomRotation(history, expected, 1, 7, [], ["114"]);
     assert.deepEqual(due.priorityRooms, ["114"]);
     assert.deepEqual(due.plan, ["114"]);
   }
 });
 
-test("suggested calendar-day workload accounts for recurring bad follow-ups and the eligible scope", () => {
-  const eligible = rooms.slice(0, 14);
+test("the indicative calendar-day workload depends only on the eligible scope", () => {
+  const eligible = rooms.slice(0, 28);
   const healthy = eligible.map(room => entry({ room }));
-  assert.equal(roomRotation(healthy, day, 1, 7, [], eligible).suggestedGoal, 2);
+  assert.equal(roomRotation(healthy, day, undefined, undefined, [], eligible).suggestedGoal, 4);
   const bad = healthy.map(record => ({ ...record, condition: "mauvais" as const }));
-  const rotation = roomRotation(bad, day, 1, 7, [], eligible);
+  const rotation = roomRotation(bad, day, undefined, undefined, [], eligible);
   assert.equal(rotation.suggestedGoal, 4);
-  assert.equal(rotation.goal, 1, "The suggestion never silently changes the user's target");
-  assert.equal(roomRotation(bad, day, 1, 7, [], eligible.slice(0, 4)).suggestedGoal, 1);
+  assert.equal(rotation.goal, 25);
+  assert.equal(roomRotation(bad, day, undefined, undefined, [], eligible.slice(0, 4)).suggestedGoal, 1);
 });

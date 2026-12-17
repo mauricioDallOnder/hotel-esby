@@ -28,36 +28,32 @@ test("default ordering prioritizes urgent older reports and the recent option br
   assert.deepEqual(source, [a, b, c, d, e]);
 });
 
-test("status, category, priority, inclusive date range and missing responsible filters combine", () => {
-  const a = issue({ reportedBy: " ", assignee: "  ", priority: "haute", status: "en_cours" });
-  const source = [a, issue({ ...a, id: createId(), assignee: "Technicien" }), issue({ ...a, id: createId(), reportedBy: "Marie" }), issue({ ...a, id: createId(), date: "2026-10-09" }), issue({ ...a, id: createId(), category: "Plomberie" }), issue({ ...a, id: createId(), status: "resolu" })];
-  const filters = { ...defaultIssueFilters, unassigned: true, priority: "haute" as const, category: "Électricité", status: "en_cours" as const, from: "2026-10-10", to: "2026-10-10" };
+test("status, category, priority and inclusive date range combine", () => {
+  const a = issue({ priority: "haute", status: "en_cours" });
+  const source = [a, issue({ ...a, id: createId(), priority: "normale" }), issue({ ...a, id: createId(), date: "2026-10-09" }), issue({ ...a, id: createId(), category: "Plomberie" }), issue({ ...a, id: createId(), status: "resolu" })];
+  const filters = { ...defaultIssueFilters, priority: "haute" as const, category: "Électricité", status: "en_cours" as const, from: "2026-10-10", to: "2026-10-10" };
   assert.deepEqual(selectIssues(source, filters).map(i => i.id), [a.id]);
   assert.equal(selectIssues(source, { ...filters, from: "2026-10-11" }).length, 0);
   assert.equal(selectIssues(source, { ...defaultIssueFilters, status: "resolu" }).length, 1);
 });
 
-test("the responsible filter uses the reporter and legacy fallback while searches retain previous assignments and intervention authors", () => {
-  const reported = issue({ reportedBy: "  Maurício  ", assignee: "Ancien responsable", history: [
-    { ...issue().history[0], actor: "Maurício", assignee: "Ancien responsable" },
-    { at: "2026-10-12T10:00:00Z", actor: "Salima", note: "Ampoule remplacée", status: "en_cours", priority: "normale", assignee: "Équipe de nuit" },
-  ] });
-  const legacy = issue({ reportedBy: " ", assignee: "  Jean  " });
-  const missing = issue({ reportedBy: "", assignee: " " });
-  const source = [reported, legacy, missing], original = structuredClone(source);
-  assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, unassigned: true }).map(item => item.id), [missing.id]);
-  assert.equal(issueShortcuts(source, defaultIssueFilters).find(shortcut => shortcut.id === "unassigned")?.count, 1);
-  for (const query of ["mauricio", "ancien responsable", "salima remplacee", "equipe nuit"])
-    assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, query }).map(item => item.id), [reported.id], query);
-  assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, query: "jean" }).map(item => item.id), [legacy.id]);
+test("searches find reporters and intervention authors without matching historical assignments", () => {
+  const reported = { ...issue({ reportedBy: "  Maurício  ", assignee: "Ancien responsable" }), technician: "Paul", history: [
+    { ...issue().history[0], actor: "Salima", note: "Ampoule remplacée", assignee: "Équipe de nuit", technician: "Jean" },
+  ] };
+  const source = [reported], original = structuredClone(source);
+  for (const query of ["mauricio", "salima remplacee"])
+    assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, query }), source, query);
+  for (const query of ["ancien responsable", "equipe nuit", "jean", "paul"])
+    assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, query }), [], query);
   assert.deepEqual(source, original);
 });
 
 test("shortcut counts match their results within the current search, dates and category, without changing the source", () => {
-  const assigned = issue({ id: "assigned", priority: "critique", assignee: "Technicien", status: "en_cours" });
-  const missing = issue({ id: "missing", date: "2026-10-12", priority: "normale", reportedBy: "" });
-  const criticalMissing = issue({ id: "critical-missing", date: "2026-10-11", priority: "critique", reportedBy: " ", assignee: "  " });
-  const source = [missing, assigned, criticalMissing,
+  const ongoing = issue({ id: "ongoing", priority: "critique", status: "en_cours" });
+  const normal = issue({ id: "normal", date: "2026-10-12", priority: "normale" });
+  const urgent = issue({ id: "urgent", date: "2026-10-11", priority: "critique" });
+  const source = [normal, ongoing, urgent,
     issue({ priority: "critique", status: "resolu" }),
     issue({ priority: "critique", location: "Chambre 1204" }),
     issue({ priority: "critique", date: "2026-10-09" }),
@@ -65,15 +61,15 @@ test("shortcut counts match their results within the current search, dates and c
     issue({ priority: "critique", category: "Plomberie" }),
     issue({ priority: "critique", title: "Prise cassée" }),
   ];
-  const filters: IssueFilters = { ...defaultIssueFilters, query: "204 eclairage", category: "Électricité", from: "2026-10-10", to: "2026-10-12", sort: "oldest", status: "resolu", priority: "haute", unassigned: true };
+  const filters: IssueFilters = { ...defaultIssueFilters, query: "204 eclairage", category: "Électricité", from: "2026-10-10", to: "2026-10-12", sort: "oldest", status: "resolu", priority: "haute" };
   const originalFilters = { ...filters }, originalSource = structuredClone(source);
   const shortcuts = issueShortcuts(source, filters);
   assert.deepEqual(shortcuts.map(s => ({ id: s.id, count: s.count, selected: s.selected })), [
     { id: "pending", count: 3, selected: false },
     { id: "critical", count: 2, selected: false },
-    { id: "unassigned", count: 2, selected: false },
+    { id: "ongoing", count: 1, selected: false },
   ]);
-  const expectedIds = [[assigned.id, criticalMissing.id, missing.id], [assigned.id, criticalMissing.id], [criticalMissing.id, missing.id]];
+  const expectedIds = [[ongoing.id, urgent.id, normal.id], [ongoing.id, urgent.id], [ongoing.id]];
   for (const [index, shortcut] of shortcuts.entries()) {
     assert.deepEqual(selectIssues(source, shortcut.filters).map(i => i.id), expectedIds[index]);
     const { query, from, to, category, sort } = shortcut.filters;
@@ -85,26 +81,26 @@ test("shortcut counts match their results within the current search, dates and c
 });
 
 test("switching shortcuts replaces the previous view and derives the selected state from the actual filters", () => {
-  const assigned = issue({ priority: "critique", assignee: "Technicien" });
-  const missing = issue({ priority: "normale", reportedBy: "" });
-  const source = [assigned, missing, issue({ priority: "critique", status: "resolu" })];
+  const urgent = issue({ priority: "critique" });
+  const inProgress = issue({ priority: "normale", status: "en_cours" });
+  const source = [urgent, inProgress, issue({ priority: "critique", status: "resolu" })];
   const filters = { ...defaultIssueFilters, query: "204", from: "2026-10-10", to: "2026-10-10" };
   const critical = issueShortcuts(source, filters)[1];
-  assert.deepEqual(selectIssues(source, critical.filters).map(i => i.id), [assigned.id]);
+  assert.deepEqual(selectIssues(source, critical.filters).map(i => i.id), [urgent.id]);
   const afterCritical = issueShortcuts(source, critical.filters);
   assert.deepEqual(afterCritical.filter(s => s.selected).map(s => s.id), ["critical"]);
   assert.deepEqual(afterCritical[1].filters, critical.filters);
 
-  const unassigned = afterCritical[2];
-  assert.deepEqual(selectIssues(source, unassigned.filters).map(i => i.id), [missing.id]);
-  const afterUnassigned = issueShortcuts(source, unassigned.filters);
-  assert.deepEqual(afterUnassigned.filter(s => s.selected).map(s => s.id), ["unassigned"]);
-  const pending = afterUnassigned[0];
+  const ongoing = afterCritical[2];
+  assert.deepEqual(selectIssues(source, ongoing.filters).map(i => i.id), [inProgress.id]);
+  const afterOngoing = issueShortcuts(source, ongoing.filters);
+  assert.deepEqual(afterOngoing.filter(s => s.selected).map(s => s.id), ["ongoing"]);
+  const pending = afterOngoing[0];
   assert.deepEqual(pending.filters, filters);
   assert.equal(selectIssues(source, pending.filters).length, 2);
   assert.deepEqual(issueShortcuts(source, pending.filters).filter(s => s.selected).map(s => s.id), ["pending"]);
   assert.deepEqual(issueShortcuts(source, { ...critical.filters, status: "resolu" }).filter(s => s.selected), []);
-  assert.deepEqual(issueShortcuts(source, { ...critical.filters, unassigned: true }).filter(s => s.selected), []);
+  assert.deepEqual(issueShortcuts(source, { ...critical.filters, status: "en_cours" }).filter(s => s.selected), []);
 });
 
 test("chronological sorting and last intervention use saved dates rather than array position", () => {
@@ -153,7 +149,7 @@ test("a mixed control appears once and shortcuts only count pending findings of 
   assert.deepEqual(issueShortcuts([mixed], clutterFilters).map(shortcut => shortcut.count), [0, 0, 0]);
   const repairs: IssueFilters = { ...defaultIssueFilters, kind: "technical" };
   assert.deepEqual(selectIssues([mixed], repairs), [mixed]);
-  assert.deepEqual(issueShortcuts([mixed], repairs).map(shortcut => shortcut.count), [1, 1, 0]);
+  assert.deepEqual(issueShortcuts([mixed], repairs).map(shortcut => shortcut.count), [1, 1, 1]);
   assert.deepEqual(selectIssues([mixed], { ...repairs, status: "resolu" }), []);
   assert.deepEqual(selectIssues([{ ...mixed, status: "resolu" }], { ...repairs, status: "resolu" }).map(record => record.id), [mixed.id]);
 });

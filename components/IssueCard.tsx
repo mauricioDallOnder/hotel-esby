@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 import { Box, Button, Chip, Collapse, Paper, Stack, Typography } from "@mui/material";
-import { displayDate, issueResponsible, statuses, type Issue } from "@/lib/domain";
+import { displayDate, statuses, type Issue } from "@/lib/domain";
 import { findingDetailsText, issueFindingProgress, issueFindingStatus } from "@/lib/issueFindings";
 import { issueAge, lastIntervention, occupancyLabels, occupancyOf } from "@/lib/issueView";
-import { maintenanceDetails } from "@/lib/maintenance";
 import type { ReportPhoto } from "@/lib/reportPhotos";
 import type { RoomAvailabilityState } from "@/lib/roomAvailabilityView";
 import { issueRoom } from "@/lib/roomIssueMatching";
@@ -15,21 +14,17 @@ import { IssuePhoto } from "./IssuePhoto";
 
 type Props = {
   issue: Issue; onOpen: () => void; direction: boolean; photos: ReportPhoto[];
-  roomType?: string; availability?: RoomAvailabilityState; day: string; recurrences: number; technical: boolean;
+  roomType?: string; availability?: RoomAvailabilityState; day: string; recurrences: number;
 };
 
-export function IssueCard({ issue, onOpen, direction, photos, roomType, availability, day, recurrences, technical }: Props) {
+export function IssueCard({ issue, onOpen, direction, photos, roomType, availability, day, recurrences }: Props) {
   const [photosOpen, setPhotosOpen] = useState(false);
-  const last = lastIntervention(issue), age = issueAge(issue, day), responsible = issueResponsible(issue);
+  const last = lastIntervention(issue), age = issueAge(issue, day);
   const room = issueRoom(issue), progress = issueFindingProgress(issue);
-  const { technician, repairBy } = maintenanceDetails(issue);
-  const done = issue.status === "resolu", overdue = !done && !!repairBy && repairBy < day;
+  const done = issue.status === "resolu";
   const urgent = !done && issue.priority === "critique";
   const border = done ? "success.main" : urgent ? "error.main" : issue.priority === "haute" ? "warning.main" : "info.main";
   const ageLabel = age === undefined ? "Date inconnue" : age === 0 ? "Signalée aujourd’hui" : "Signalée il y a " + age + " j";
-  const deadline = overdue ? "En retard depuis le " + displayDate(repairBy) : !done && repairBy === day
-    ? "Échéance aujourd’hui" : repairBy ? "Échéance du " + displayDate(repairBy) : "Sans échéance";
-  const next = !technician ? "Désigner un technicien" : issue.status === "en_cours" ? "Vérifier l’avancement" : "Intervenir";
   const grouped = issue.roomFindingsActive !== false && progress.total > 1;
   return <Paper component="article" aria-label={issue.location + " · " + issue.title} variant="outlined"
     sx={{ p: { xs: 1.5, sm: 2 }, minWidth: 0, borderLeft: "4px solid", borderLeftColor: border, overflowWrap: "anywhere" }}>
@@ -63,11 +58,7 @@ export function IssueCard({ issue, onOpen, direction, photos, roomType, availabi
         {issue.description !== issue.title && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{issue.description}</Typography>}
       </>}
       <Box sx={{ bgcolor: "action.hover", borderRadius: 1.5, py: 0.75, px: 1.25 }}>
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>{responsible ? "Responsable : " + responsible : "Responsable non renseigné"}</Typography>
-        {technical && <Typography variant="body2">{technician ? "Technicien · " + technician : "Technicien non renseigné"}</Typography>}
-        {technical && !done && <Typography variant="body2" color={overdue ? "error" : "text.primary"} sx={{ fontWeight: 600 }}>
-          {deadline} · {next}
-        </Typography>}
+        {issue.reportedBy?.trim() && <Typography variant="body2" sx={{ fontWeight: 600 }}>Signalé par · {issue.reportedBy.trim()}</Typography>}
         <Typography variant="caption" color="text.secondary">
           {last ? "Dernier suivi · " + new Date(last.at).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) + " · " + last.actor
             : "Aucune intervention enregistrée"}

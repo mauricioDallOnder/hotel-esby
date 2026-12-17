@@ -49,7 +49,7 @@ test("a free room leaves the tour, remains accessible manually and returns with 
   await expect(page.getByRole("article", { name: "Chambre 107", exact: true }).getByRole("checkbox")).toHaveAttribute("aria-checked", "mixed");
   await expect(page.getByRole("button", { name: "Libres : 1", exact: true })).toBeVisible();
   const manual = page.getByRole("region", { name: "Hors tournée" });
-  await expect(manual).toContainText("Mauvais état · suivi à faire");
+  await expect(manual.getByText("Mauvais état", { exact: true })).toBeVisible();
   await expect(manual.getByRole("button", { name: "Contrôle manuel de la chambre 106" })).toBeVisible();
   for (const filter of ["Tournée du jour", "À contrôler", "Problèmes techniques"]) {
     await page.getByRole("group", { name: "Filtrer les contrôles", exact: true }).getByRole("button", { name: filter, exact: true }).click();

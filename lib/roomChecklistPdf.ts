@@ -60,15 +60,15 @@ export function buildRoomChecklist(options: Options) {
     doc.setProperties({ title: "Tournée des chambres", author: options.hotelName });
     autoTable(doc, {
       margin: { top: 31, bottom: 18, left: margin, right: margin },
-      head: [["Ordre", "Étage", "Chambre", "Dernier contrôle complet", "Échéance", "Passage / observations"]],
+      head: [["Ordre", "Étage", "Chambre", "Dernier contrôle complet", "Date prévue", "Passage / observations"]],
       body: options.tour.map((item, i) => [
         i + 1, roomFloor.get(item.room)!, item.room, item.lastComplete ? displayDate(item.lastComplete) : "Premier contrôle",
         item.dueOn ? displayDate(item.dueOn) : "À effectuer", "",
       ]),
       theme: "grid",
-      styles: { fontSize: 10, cellPadding: 2, minCellHeight: 10, valign: "middle" },
+      styles: { fontSize: 10, cellPadding: 2, minCellHeight: 9, valign: "middle" },
       headStyles: { fillColor: [21, 63, 55] },
-      columnStyles: { 5: { cellWidth: 58 } },
+      columnStyles: { 0: { cellWidth: 16 }, 1: { cellWidth: 21 }, 2: { cellWidth: 21 }, 3: { cellWidth: 46 }, 4: { cellWidth: 27 } },
       willDrawPage: () => {
         doc.setFont("helvetica", "bold").setFontSize(16).text("Tournée des chambres", margin, 15);
         doc.setFont("helvetica", "normal").setFontSize(10).text(`${options.hotelName} · ${displayDate(date)}`, margin, 23);

@@ -1,4 +1,5 @@
 import jsPDF from "jspdf";
+import { buildCafardHistoryPdf } from "./cafardHistoryPdf";
 import { displayDate, type Issue, type State } from "./domain";
 import { loadPhotoData, photoSource } from "./photos";
 import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, reportSummary, type ReportPhoto, type ReportScope } from "./reportData";
@@ -15,7 +16,7 @@ type ReportOptions = {
 type PhotoLoader = (issue: Issue, index: number, photo: ReportPhoto) => Promise<string | null>;
 
 export async function buildReport(
-  { kind, period, state, scope = "all" }: ReportOptions,
+  { kind, period, state, scope = "all", hotelName }: ReportOptions,
   photoLoader: PhotoLoader = loadPhoto
 ): Promise<jsPDF> {
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
@@ -32,6 +33,8 @@ export async function buildReport(
   let y = 32;
 
   const end = reportPeriodEnd(kind, period);
+  const rows = reportRows(state, kind, period, scope);
+  if (scope === "cafards") return buildCafardHistoryPdf(doc, rows, end, hotelName);
   const subtitle = kind === "daily"
     ? `Rapport du ${displayDate(period)}`
     : `Rapport mensuel · ${period.split("-").reverse().join("/")}`;
@@ -97,7 +100,6 @@ export async function buildReport(
   doc.text(reportScopes[scope].heading, LEFT, y);
   y += 12;
 
-  const rows = reportRows(state, kind, period, scope);
   const getPhotos = indexReportPhotos(state, end);
   const overview = reportSummary(rows, scope, end);
   if (overview) {

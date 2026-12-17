@@ -1,7 +1,7 @@
-import { issueResponsible, today, type Issue, type Status } from "./domain";
+import type { Issue, Status } from "./domain";
 import { findingKind, standaloneIssueKind, type IssueKind } from "./issueCategory";
 import { aggregateFindingStatus, findingDetailsText, issueFindingStatus, type IssueFinding } from "./issueFindings";
-import { maintenanceDetails, recurrenceIndex } from "./maintenance";
+import { recurrenceIndex } from "./maintenance";
 import type { RoomAvailabilityState } from "./roomAvailabilityView";
 import { issueRoom, normalizeIssueText } from "./roomIssueMatching";
 import { daysSince } from "./roomRotation";
@@ -13,20 +13,19 @@ export function occupancyOf(state?: RoomAvailabilityState): keyof typeof occupan
 }
 export type IssueFilters = {
   query: string; status: "all" | "pending" | Status; priority: "all" | Issue["priority"];
-  kind: "all" | IssueKind; category: string; unassigned: boolean; from: string; to: string;
+  kind: "all" | IssueKind; category: string; from: string; to: string;
   sort: "priority" | "oldest" | "recent" | "updated";
   floor: string; room: string; occupancy: "all" | keyof typeof occupancyLabels;
-  deadline: "all" | "overdue" | "today" | "upcoming" | "none" | "queue";
-  recurring: boolean; technician: string;
+  recurring: boolean;
 };
 export const defaultIssueFilters: IssueFilters = {
-  query: "", status: "pending", priority: "all", kind: "all", category: "all", unassigned: false, from: "", to: "",
-  sort: "priority", floor: "", room: "", occupancy: "all", deadline: "all", recurring: false, technician: "",
+  query: "", status: "pending", priority: "all", kind: "all", category: "all", from: "", to: "",
+  sort: "priority", floor: "", room: "", occupancy: "all", recurring: false,
 };
 const presets = [
-  { id: "pending", label: "Non résolues", priority: "all", unassigned: false },
-  { id: "critical", label: "Critiques ouvertes", priority: "critique", unassigned: false },
-  { id: "unassigned", label: "Sans responsable", priority: "all", unassigned: true },
+  { id: "pending", label: "Non résolues", priority: "all", status: "pending" },
+  { id: "critical", label: "Critiques ouvertes", priority: "critique", status: "pending" },
+  { id: "ongoing", label: "En cours", priority: "all", status: "en_cours" },
 ] as const;
 export function issueAge(issue: Pick<Issue, "date">, day: string) {
   const age = daysSince(issue.date, day);
@@ -41,15 +40,13 @@ function matchesSearch(issue: Issue, words: string[], finding?: IssueFinding) {
   const individual = finding && issue.roomFindings!.length > 1;
   const detail = individual ? [finding.label, finding.description] : [issue.title, issue.description, finding?.label, finding?.description];
   const text = normalizeIssueText([issue.room, issue.location, ...detail, issue.category, finding?.inventoryItem?.number,
-    issueResponsible(issue), issue.assignee, issue.reportedBy, issue.technician,
-    ...issue.history.flatMap(e => [individual ? "" : e.note, e.actor, e.assignee, e.technician])].join(" "));
+    issue.reportedBy, ...issue.history.flatMap(e => [individual ? "" : e.note, e.actor])].join(" "));
   const tokens = new Set(text.split(" "));
   return words.every(word => /^\d+$/.test(word) ? tokens.has(word) : text.includes(word));
 }
 
 type Context = {
   availability?: ReadonlyMap<string, RoomAvailabilityState>;
-  day?: string;
   excludedCafards?: ReadonlySet<string>;
   recurrences?: ReturnType<typeof recurrenceIndex>;
 };
@@ -61,25 +58,12 @@ function scopeCard(issue: Issue, findings: IssueFinding[], status: Status) {
     description: findingDetailsText(findings) };
 }
 
-function matchesDeadline(issue: Issue, deadline: IssueFilters["deadline"], day: string) {
-  const by = issue.repairBy;
-  switch (deadline) {
-    case "queue": return issue.priority === "critique" || !!by && by <= day;
-    case "today": return by === day;
-    case "overdue": return !!by && by < day;
-    case "upcoming": return !!by && by > day;
-    case "none": return !by;
-    case "all": return true;
-  }
-}
-
 export function issueView(issues: readonly Issue[], filters: IssueFilters, context: Context = {}) {
   const words = normalizeIssueText(filters.query).split(" ").filter(Boolean);
-  const day = context.day || today();
   const floor = roomGroups.find(group => group.label === filters.floor);
   const recurring = filters.recurring ? context.recurrences || recurrenceIndex(issues) : undefined;
   const rank = { critique: 0, haute: 1, normale: 2 };
-  const counts = { pending: 0, critical: 0, unassigned: 0, queue: 0 };
+  const counts = { pending: 0, critical: 0, ongoing: 0 };
   const cards = new Map<string, Issue>();
   const filtered = issues.filter(issue => {
     if (filters.category !== "all" && issue.category !== filters.category) return false;
@@ -87,8 +71,6 @@ export function issueView(issues: readonly Issue[], filters: IssueFilters, conte
     const room = issueRoom(issue);
     if (filters.room && room !== filters.room || filters.floor === "shared" && room || floor && !floor.rooms.some(n => n === room)) return false;
     if (filters.occupancy !== "all" && (!room || occupancyOf(context.availability?.get(room)) !== filters.occupancy)) return false;
-    const { technician } = maintenanceDetails(issue);
-    if (filters.technician && (filters.technician === "missing" ? !!technician : technician !== filters.technician)) return false;
 
     const accepts = (kind: IssueKind) => (filters.kind === "all" || kind === filters.kind)
       && !(kind === "cafards" && context.excludedCafards?.has(issue.id));
@@ -99,21 +81,17 @@ export function issueView(issues: readonly Issue[], filters: IssueFilters, conte
     const states = findings.map(item => ({ status: issueFindingStatus(issue, item) }));
     const status = aggregateFindingStatus(states, issue.status);
     const pending = status !== "resolu";
-    const unassigned = !issueResponsible(issue);
-    if (pending && matchesDeadline(issue, "queue", day)) counts.queue++;
-    if (filters.deadline !== "all" && filters.deadline !== "queue" && (!pending || !matchesDeadline(issue, filters.deadline, day))) return false;
     if (pending) {
       counts.pending++;
       if (issue.priority === "critique") counts.critical++;
-      if (unassigned) counts.unassigned++;
+      if (status === "en_cours") counts.ongoing++;
     }
-    if (filters.deadline === "queue" && (!pending || !matchesDeadline(issue, "queue", day))) return false;
-    if (filters.priority !== "all" && issue.priority !== filters.priority || filters.unassigned && !unassigned) return false;
+    if (filters.priority !== "all" && issue.priority !== filters.priority) return false;
     const requested = filters.status;
     if (requested === "pending" && !pending) return false;
     if (requested !== "all" && requested !== "pending" && requested !== status) {
       const exact = findings.filter((_, index) => states[index].status === requested);
-      if (!exact.length || filters.deadline !== "all" && requested === "resolu") return false;
+      if (!exact.length) return false;
       cards.set(issue.id, scopeCard(issue, exact, requested));
     } else cards.set(issue.id, scopeCard(issue, findings, status));
     return true;
@@ -127,12 +105,11 @@ export function issueView(issues: readonly Issue[], filters: IssueFilters, conte
       rank[a.priority] - rank[b.priority] || byAge;
   });
   const shortcuts = presets.map(preset => {
-    const next: IssueFilters = { ...filters, status: "pending", priority: preset.priority, unassigned: preset.unassigned,
-      deadline: filters.deadline === "queue" ? "all" : filters.deadline };
+    const next: IssueFilters = { ...filters, status: preset.status, priority: preset.priority };
     return { id: preset.id, label: preset.label, filters: next, count: counts[preset.id],
-      selected: filters.deadline === next.deadline && filters.status === next.status && filters.priority === next.priority && filters.unassigned === next.unassigned };
+      selected: filters.status === next.status && filters.priority === next.priority };
   });
-  return { filtered, shortcuts, cards, queueCount: counts.queue };
+  return { filtered, shortcuts, cards };
 }
 
 export function selectIssues(issues: readonly Issue[], filters: IssueFilters) { return issueView(issues, filters).filtered; }
