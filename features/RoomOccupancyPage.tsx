@@ -17,14 +17,19 @@ import { latestRoomTypes } from "@/lib/work";
 export default function RoomOccupancyPage() {
   const { latest, pendingIds, day } = useRoomObservations();
   const { events } = useWorkEvents();
-  const controls = useRoomFilters<OccupancyFilter>();
-  const { search, group, filter } = controls;
+  const roomTypes = useMemo(() => latestRoomTypes(events), [events]);
+  const typeFor = (room: string) => roomTypes.get(room)?.roomType || "Non renseigné";
+  const typeOptions = [...new Set(rooms.map(typeFor))].sort((a, b) => a.localeCompare(b, "fr"));
+  const controls = useRoomFilters<OccupancyFilter>(typeOptions);
+  const { search, group, filter, roomType: selectedType } = controls;
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const availabilityStates = useMemo(() => roomAvailabilityView(events, latest), [events, latest]);
-  const roomTypes = useMemo(() => latestRoomTypes(events), [events]);
   const availability = useMemo(() => new Map([...availabilityStates].map(([room, state]) => [room, state.free])), [availabilityStates]);
-  const { groups: scopedGroups, exact, related } = searchRooms(availabilityStates, day, search, group);
+  const { groups: matchingGroups, exact, related } = searchRooms(availabilityStates, day, search, group);
+  const scopedGroups = selectedType ? matchingGroups.map(g => ({
+    ...g, rooms: g.rooms.filter(room => typeFor(room) === selectedType),
+  })) : matchingGroups;
   const scopedRooms = scopedGroups.flatMap(g => g.rooms);
   const counts = roomAvailabilityCounts(availabilityStates, scopedRooms);
   const visibleGroups = scopedGroups.map(g => ({ ...g, rooms: g.rooms.filter(room => {

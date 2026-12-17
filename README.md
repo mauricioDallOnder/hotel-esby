@@ -81,6 +81,8 @@ Dans **Chambres → Occupation**, cliquez sur **Importer la fiche de séjours** 
 
 Le type de chambre indiqué dans la première colonne du fichier Excel apparaît sous le numéro dans l’aperçu, puis sur la carte de chaque chambre dans **Occupation**. Par exemple, la fiche peut indiquer **Double**, **Triple** ou **Double PMR**. Le type reste visible après une correction manuelle ou si la fiche suivante indique seulement le numéro. Pour les anciennes importations, importez une fiche à jour qui précise les types.
 
+Dans **Type de chambre**, choisissez un type puis combinez-le avec la recherche, l’étage et l’occupation. Par exemple, sélectionnez **Triple** puis **Libres** pour trouver une chambre triple disponible. Les compteurs tiennent compte du type choisi. **Non renseigné** regroupe les chambres dont le type est inconnu. Choisissez **Tous les types** pour retirer ce filtre ou **Réinitialiser** pour effacer tous les filtres.
+
 Pour la journée importée, une case vide indique une chambre libre. Le rouge uni et le rouge pointillé indiquent des travaux. Pour chaque chambre occupée, la fiche indique le nom de l’occupant et le dernier jour couvert par sa barre de séjour. Le tableau de bord reprend les totaux des chambres libres, occupées et en travaux.
 
 Dans **Occupation** et **Checklist**, saisissez un nom ou un numéro. Le numéro exact apparaît en premier, suivi des chambres liées au séjour en cours, repérées par la mention **Liée à la…**. Les liens reposent sur le même groupe de numéros inscrit sur chaque ligne de la fiche de séjours. Un nom commun ne suffit pas. Pour les anciennes importations, réimportez une fiche à jour après vérification de l’aperçu. Une correction manuelle du séjour écarte le lien concerné jusqu’à la prochaine importation cohérente.

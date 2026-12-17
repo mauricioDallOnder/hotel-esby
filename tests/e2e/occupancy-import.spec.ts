@@ -35,6 +35,31 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   await expect(card("102")).toContainText("Libre");
   await expect(card("103")).toContainText("En travaux");
   await expect(card("104")).toContainText("En travaux");
+
+  await test.step("Combiner le type de chambre avec l’occupation et la recherche", async () => {
+    const type = page.getByRole("combobox", { name: "Type de chambre", exact: true });
+    const reset = page.getByRole("button", { name: "Réinitialiser les filtres" });
+    const numbers = page.getByRole("article").getByRole("heading");
+    for (const [label, room, status] of [["Double PMR", "101", "Occupées"], ["Double", "102", "Libres"], ["Triple", "103", "En travaux"]]) {
+      await type.selectOption({ label });
+      await expect(numbers).toHaveText([room]);
+      await expect(page.getByRole("button", { name: status + " : 1", exact: true })).toBeVisible();
+    }
+    await expect(reset).toBeEnabled();
+    await reset.click();
+    await expect(type.locator("option:checked")).toHaveText("Tous les types");
+    await expect(numbers).toHaveCount(85);
+
+    await type.selectOption({ label: "Non renseigné" });
+    await page.getByRole("button", { name: "En travaux : 1", exact: true }).click();
+    await expect(numbers).toHaveText(["104"]);
+    await page.getByLabel("Rechercher une chambre", { exact: true }).fill("103");
+    await expect(numbers).toHaveCount(0);
+    await type.selectOption({ label: "Tous les types" });
+    await expect(numbers).toHaveText(["103"]);
+    await reset.click();
+  });
+
   await card("101").getByRole("button", { name: "Modifier le séjour" }).click();
   const edit = page.getByRole("dialog", { name: "Séjour · chambre 101" });
   await edit.getByLabel("Nom de l’occupant").fill("Élodie Martin");
@@ -83,6 +108,7 @@ test("les chambres liées sont visibles dans l’occupation et la checklist sur 
     const articles = page.getByRole("article", { name: /^Chambre \d+$/ });
     await search.fill("202");
     await expect(articles).toHaveCount(3);
+    if (path === "/checklist") await expect(page.getByRole("combobox", { name: "Type de chambre" })).toHaveCount(0);
     await expect(articles.first()).toHaveAttribute("aria-label", "Chambre 202");
     await expect(articles.getByText("Liée à la 202")).toHaveCount(2);
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
