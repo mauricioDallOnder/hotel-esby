@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Box, Button, Chip, InputAdornment, Paper, Stack, TextField, Typography } from "@mui/material";
 import SearchRounded from "@mui/icons-material/SearchRounded";
@@ -14,7 +14,7 @@ const occupancy = {
   works: { label: "En travaux", color: "warning" },
   unknown: { label: "Non renseignées", color: "inherit" },
 } as const;
-export type OccupancyFilter = keyof typeof occupancy;
+type OccupancyFilter = keyof typeof occupancy;
 
 function showResults() {
   const results = document.getElementById("room-results");
@@ -23,7 +23,7 @@ function showResults() {
   if (top < 68 || top > window.innerHeight * 0.6) results.scrollIntoView({ block: "start" });
 }
 
-export function useRoomFilters<T extends string = never>(roomTypes?: string[]) {
+export function useRoomFilters(roomTypes: string[]) {
   const raw = useSearchParams().get("chambre")?.trim() || "";
   const requested = /^0?\d{3}$/.test(raw) ? raw.slice(-3) : "";
   const [previous, setPrevious] = useState(requested);
@@ -31,10 +31,9 @@ export function useRoomFilters<T extends string = never>(roomTypes?: string[]) {
   const [group, setGroup] = useState("all");
   const [roomType, setRoomType] = useState("");
   const [filter, setFilter] = useState<OccupancyFilter>("all");
-  const [task, setTask] = useState<T | "all">("all");
 
   // A new roster may remove the selected type, including the untyped group.
-  if (roomType && !roomTypes?.includes(roomType)) setRoomType("");
+  if (roomType && !roomTypes.includes(roomType)) setRoomType("");
   // A new room from the header must not inherit the previous filters.
   if (requested !== previous) {
     setPrevious(requested);
@@ -42,7 +41,6 @@ export function useRoomFilters<T extends string = never>(roomTypes?: string[]) {
       setGroup("all");
       setRoomType("");
       setFilter("all");
-      setTask("all");
       setTyped("");
     }
   }
@@ -61,14 +59,13 @@ export function useRoomFilters<T extends string = never>(roomTypes?: string[]) {
       window.history.replaceState(null, "", url);
     }
   }
-  function reset(next: T | "all" = "all") {
+  function reset() {
     setSearch("");
     setGroup("all");
     setRoomType("");
     setFilter("all");
-    setTask(next);
   }
-  return { search: requested || typed, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, task, setTask, reset };
+  return { search: requested || typed, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, reset };
 }
 
 type Props = {
@@ -80,15 +77,12 @@ type Props = {
   roomType: string;
   setRoomType: (value: string) => void;
   filter: OccupancyFilter;
-  task?: string;
   separateSearch?: boolean;
-  outsideTourCount?: number;
   setFilter: (value: OccupancyFilter) => void;
   reset: () => void;
   counts: Partial<Record<OccupancyFilter, number>>;
   total: number;
   visible: number;
-  children?: ReactNode;
 };
 
 export function RoomSearchField({ search, setSearch }: Pick<Props, "search" | "setSearch">) {
@@ -106,7 +100,7 @@ export function RoomSearchField({ search, setSearch }: Pick<Props, "search" | "s
     }} />;
 }
 
-export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, task = "all", separateSearch, outsideTourCount, reset, counts, total, visible, children }: Props) {
+export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, separateSearch, reset, counts, total, visible }: Props) {
   const keys = Object.keys(occupancy).filter(key => key in counts) as OccupancyFilter[];
   return <Paper variant="outlined" id="room-checklist-filters" sx={{ p: { xs: 1.5, sm: 2 }, scrollMarginTop: 88 }}>
     <Stack spacing={1.5}>
@@ -137,14 +131,12 @@ export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roo
           <Typography component="span" variant="h6" sx={{ fontVariantNumeric: "tabular-nums" }}>{counts[key]}</Typography>
         </Button>)}
       </Box>
-      {children}
       <Stack id="room-results" direction="row" useFlexGap sx={{ gap: 1, alignItems: "center", justifyContent: "space-between", borderTop: "1px solid", borderColor: "divider", pt: 1, scrollMarginTop: 88 }}>
         <Typography variant="body2" role="status" color="text.secondary">
           <strong>{visible}</strong> {visible === 1 ? "chambre" : "chambres"} sur {total}
-          {!!outsideTourCount && <> · {outsideTourCount} hors tournée</>}
         </Typography>
-        <Button size="small" startIcon={<RestartAltRounded />} disabled={!search && group === "all" && !roomType && filter === "all" && task === "all"}
-          onClick={() => reset()} aria-label="Réinitialiser les filtres">Réinitialiser</Button>
+        <Button size="small" startIcon={<RestartAltRounded />} disabled={!search && group === "all" && !roomType && filter === "all"}
+          onClick={reset} aria-label="Réinitialiser les filtres">Réinitialiser</Button>
       </Stack>
     </Stack>
   </Paper>;

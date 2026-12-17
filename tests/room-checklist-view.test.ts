@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createId, type Issue } from "../lib/domain";
 import { roomAvailabilityView } from "../lib/roomAvailabilityView";
-import { checklistIssues, checklistView } from "../lib/roomChecklistView";
+import { checklistIssues } from "../lib/roomChecklistView";
+import { filterRoomList } from "../lib/roomSearch";
 import { roomRotation } from "../lib/roomRotation";
 import { rooms, type WorkEntry } from "../lib/rooms";
 
@@ -18,43 +19,36 @@ function availability(room: string, vacancyReason?: "available" | "works"): Work
   return { type: "createWorkEvent", id: createId(), kind: "roomAvailability", targetId: room, room,
     expectedRevision: 0, expectedPreviousEventId: null, date, actor: "Test", notes: "", free: !!vacancyReason, vacancyReason, occurredAt: at };
 }
-function fixture(): Parameters<typeof checklistView>[0] {
+test("la liste par étage inclut toutes les chambres sans modifier la tournée", () => {
   const states = roomAvailabilityView([availability("101"), availability("102", "works"), availability("103", "available"), availability("201")], new Map());
-  const deferred = ["104"];
-  return {
-    day, states, latest: new Map(), deferred, search: "", group: "all", roomType: "", task: "all", filter: "all",
-    rotation: roomRotation([], day, 3, 7, deferred, rooms.filter(n => !states.get(n)?.free)),
-    typeFor: n => ["101", "102", "201"].includes(n) ? "Triple" : "Double",
-    activeCafards: new Set(["103"]), issues: checklistIssues([issue("101"), { ...issue("102"), priority: "critique" },
-      { ...issue("103"), priority: "haute", status: "resolu" }, issue("201")]),
-  };
-}
-
-test("les compteurs croisent les filtres sans modifier la tournée et les chambres hors tournée restent accessibles", () => {
-  const data = fixture();
-  const all = checklistView(data);
+  const rotation = roomRotation([], day, 3, 7, ["104"], rooms.filter(n => !states.get(n)?.free));
+  const typeFor = (n: string) => ["101", "102", "201"].includes(n) ? "Triple" : "Double";
+  const controls = { search: "", group: "all", roomType: "", filter: "all" } as const;
+  const all = filterRoomList(states, day, controls, typeFor);
   assert.equal(all.visibleCount, rooms.length);
-  assert.deepEqual(all.outsideTour, ["102", "103"]);
-  assert.equal(data.rotation.total, rooms.length - 2);
-  assert.deepEqual(data.rotation.plan, ["101", "105", "106"]);
-  const targeted = { ...data, roomType: "Triple", group: "1er étage", search: "10", task: "problems" as const };
-  const occupied = checklistView({ ...targeted, filter: "occupied" });
+  assert.deepEqual(all.visibleGroups.flatMap(floor => floor.rooms), rooms);
+  assert.equal(rotation.total, rooms.length - 2);
+  assert.deepEqual(rotation.plan, ["101", "105", "106"]);
+  assert.ok(!rotation.byRoom.has("102") && !rotation.byRoom.has("103"));
+
+  const targeted = { ...controls, roomType: "Triple", group: "1er étage", search: "10" };
+  const occupied = filterRoomList(states, day, { ...targeted, filter: "occupied" }, typeFor);
   assert.deepEqual(occupied.counts, { all: 2, free: 0, works: 1, occupied: 1, unknown: 0 });
   assert.equal(occupied.visibleCount, 1);
   assert.deepEqual(occupied.visibleGroups[0].rooms, ["101"]);
-  assert.deepEqual(occupied.outsideTour, []);
-  const works = checklistView({ ...targeted, filter: "works" });
-  assert.deepEqual(works.visibleGroups, []);
-  assert.deepEqual(works.outsideTour, ["102"]);
-  assert.equal(works.taskOptions.find(option => option.key === "priority")?.count, 1);
-  assert.equal(works.taskOptions.find(option => option.key === "target")?.count, 0);
-  assert.deepEqual(checklistView({ ...data, task: "priority" }).outsideTour, ["102"]);
-  assert.deepEqual(checklistView({ ...data, task: "cafards" }).outsideTour, ["103"]);
-  assert.deepEqual(checklistView({ ...data, task: "deferred" }).visibleGroups[0].rooms, ["104"]);
-  assert.deepEqual(data.rotation.plan, ["101", "105", "106"]);
+  const works = filterRoomList(states, day, { ...targeted, filter: "works" }, typeFor);
+  assert.deepEqual(works.visibleGroups[0].rooms, ["102"]);
+  const free = filterRoomList(states, day, { ...controls, filter: "free" }, typeFor);
+  assert.deepEqual(free.visibleGroups[0].rooms, ["103"]);
+  for (const filter of ["all", "occupied", "free", "works", "unknown"] as const) {
+    const list = filterRoomList(states, day, { ...controls, filter }, typeFor);
+    assert.deepEqual(list.counts, all.counts);
+    assert.equal(list.visibleGroups.flatMap(floor => floor.rooms).length, list.visibleCount);
+  }
+  assert.deepEqual(rotation.plan, ["101", "105", "106"]);
 });
 
-test("seuls les constats techniques encore ouverts apparaissent dans le filtre technique", () => {
+test("seuls les constats techniques encore ouverts apparaissent sur la carte de la chambre", () => {
   const flags = checklistIssues([{ ...issue("101"), roomFindings: [
     { key: "leaks", label: "Fuite", status: "resolu" }, { key: "room_clutter", label: "Chambre encombrée" },
   ] }]);

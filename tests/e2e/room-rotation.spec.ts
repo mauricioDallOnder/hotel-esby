@@ -84,9 +84,11 @@ test("les reprises suivent les premiers passages, même à un autre étage", asy
   await expect.poll(() => plannedRooms(page)).toEqual(["102", "104", "302", "101"]);
   await expect(page.getByRole("button", { name: "Continuer la tournée · chambre 102" })).toBeVisible();
   await expect(page.getByRole("group", { name: "À reprendre · 1er étage" })).toContainText("101");
-  await page.getByRole("button", { name: "Visites partielles du jour", exact: true }).click();
-  await expect(page.getByRole("article")).toHaveCount(1);
-  await expect(page.getByRole("article", { name: "Chambre 101" })).toContainText("Reprendre");
+  const partial = page.getByRole("article", { name: "Chambre 101", exact: true });
+  await expect(partial.getByText("À reprendre", { exact: true })).toBeVisible();
+  await expect(partial.getByText("Reprendre", { exact: true })).toBeVisible();
+  await expect(page.getByRole("article").getByText("À reprendre", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("article", { name: "Chambre 302", exact: true }).getByText("Tournée", { exact: true })).toBeVisible();
   expect(data.writes).toBe(0);
 });
 
@@ -138,11 +140,14 @@ test("a poor room waits seven days and manual visits remain possible without ext
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("999");
   await page.getByRole("group", { name: "Filtrer par étage", exact: true }).getByRole("button", { name: "3e étage", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(0);
-  await page.getByRole("button", { name: "Voir toutes les chambres à contrôler (3)", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Voir toutes les chambres à contrôler/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
   await expect(page.getByLabel("Rechercher une chambre", { exact: true })).toHaveValue("");
   await expect(page.getByRole("group", { name: "Filtrer par étage", exact: true }).getByRole("button", { name: "Tous les étages", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("article", { name: "Chambre 104", exact: true })).toBeVisible();
-  await expect(waiting).toHaveCount(0);
+  await expect(waiting).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(rooms.length);
+  await expect.poll(() => plannedRooms(page)).toEqual(["101", "102"]);
 
   // Other operators' confirmed full controls update coverage without a local write.
   data.records.push(control("101", day), control("102", day));

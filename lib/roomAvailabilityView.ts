@@ -3,15 +3,15 @@ import { latestWork, roomAvailability } from "./work";
 
 export type RoomAvailabilityState = ReturnType<typeof roomAvailability>;
 
+export function roomOccupancyKey(state?: RoomAvailabilityState) {
+  if (state?.free === undefined) return "unknown";
+  if (!state.free) return "occupied";
+  return state.vacancyReason === "works" ? "works" : "free";
+}
+
 export function roomAvailabilityCounts(states: ReadonlyMap<string, RoomAvailabilityState>, selectedRooms: readonly string[] = rooms) {
   const counts = { all: selectedRooms.length, occupied: 0, free: 0, works: 0, unknown: 0 };
-  for (const room of selectedRooms) {
-    const state = states.get(room);
-    if (state?.free === undefined) counts.unknown++;
-    else if (!state.free) counts.occupied++;
-    else if (state.vacancyReason === "works") counts.works++;
-    else counts.free++;
-  }
+  for (const room of selectedRooms) counts[roomOccupancyKey(states.get(room))]++;
   return counts;
 }
 
