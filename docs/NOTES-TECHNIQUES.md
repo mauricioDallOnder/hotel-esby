@@ -514,8 +514,8 @@ quartos sem controle completo e os controles atrasados. Os cartões distinguem
 um controle completo de uma visita parcial mais recente. Uma visita parcial
 mantém a data do último controle completo e permite retomar uma checklist pendente.
 
-**Voir toutes les chambres à contrôler** abre a fila inteira e limpa a pesquisa
-e o andar selecionados, para que nenhum quarto fique escondido por filtros.
+Os contadores da ronda são informativos. **Réinitialiser** limpa a pesquisa e os
+filtros de andar, tipo e ocupação para exibir todos os quartos.
 **Reporter à demain** conserva o rascunho e preenche a vaga do dia com o próximo
 quarto pendente. O quarto adiado continua visível e retorna à fila no dia seguinte.
 
@@ -533,19 +533,16 @@ adicional do Google Apps Script.
 
 ## Checklist conforme a ocupação dos quartos
 
-Os quartos marcados como **Libre** em **Occupation des chambres** ficam fora
-de **Contrôle des chambres**. A regra vale para a lista, a pesquisa, os filtros,
-a tournée, os atalhos para continuar ou retomar um controle e o PDF dos quartos
-exibidos. Mesmo um quarto em mau estado deixa a tournée enquanto estiver livre.
+**Checklist** e **Occupation** usam a mesma lista por andar e os mesmos filtros.
+Os quartos **Libres** e **En travaux** conservam o acesso ao histórico, aos
+alertas e ao **Contrôle manuel** na própria ficha. O PDF dos últimos controles
+inclui os quartos exibidos na lista, conforme os filtros aplicados.
 
-Ao marcar novamente **Occupée**, o quarto volta ao checklist e segue as regras
-normais da rotação. Quartos com ocupação **Non renseignée** continuam visíveis,
-pois ainda não foram confirmados como livres. O checklist oferece um atalho
-para atualizar a ocupação; os filtros **Libres** e **Ménage à faire** saem dessa tela.
-
-Os contadores e o cálculo da tournée usam somente os quartos incluídos. A meta
-efetiva é limitada à quantidade deles, mantendo a preferência diária salva.
-Quando todos estiverem livres, a página informa que não há quartos a controlar.
+A tournée automática, sua folha de visita e os contadores de progresso excluem
+os quartos livres ou em obras. Ao marcar **Occupée**, o quarto volta à rotação.
+Quartos com ocupação **Non renseignée** continuam incluídos. A meta efetiva
+é limitada à quantidade de quartos elegíveis, até 25 por dia.
+Quando todos estiverem livres, a lista permanece acessível para controle manual.
 As alterações aceitas na fila sem conexão também atualizam a lista imediatamente.
 
 O histórico, os rascunhos e o relatório específico **Chambres libres** continuam

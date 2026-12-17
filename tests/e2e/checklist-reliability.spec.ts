@@ -183,13 +183,20 @@ test("the dashboard keeps mixed and shared issues, and active cafard follow-ups 
   await expect(page.getByRole("heading", { name: legacy.title })).toHaveCount(0);
   for (const issue of [mixed, shared]) await expect(page.getByRole("heading", { name: issue.title })).toBeVisible();
   await page.goto("/checklist");
-  const followup = (room: string) => page.getByRole("link", { name: "Suivi cafards · chambre " + room });
-  await expect(followup("102")).toHaveText("102 · En travaux");
-  await expect(followup("103")).toHaveText("103 · Libre");
+  const card = (room: string) => page.getByRole("article", { name: "Chambre " + room, exact: true });
+  const followup = (room: string) => card(room).getByRole("link", { name: "Suivi cafards · chambre " + room, exact: true });
+  for (const [room, status] of [["102", "En travaux"], ["103", "Libre"]]) {
+    await expect(card(room).getByText(status, { exact: true })).toBeVisible();
+    await expect(followup(room)).toHaveText("Suivi cafards");
+    await expect(followup(room)).toHaveAttribute("href", "/cafards?chambre=" + room);
+    await expect(page.getByRole("button", { name: `Ouvrir la chambre ${room} dans la tournée`, exact: true })).toHaveCount(0);
+  }
+  await expect(card("101")).toBeVisible();
   await expect(followup("101")).toHaveCount(0);
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("103");
-  await expect(followup("102")).toHaveCount(0);
-  await page.getByRole("button", { name: "Contrôle manuel de la chambre 103" }).click();
+  await expect(card("102")).toHaveCount(0);
+  await expect(followup("103")).toBeVisible();
+  await card("103").getByRole("button", { name: "Contrôle manuel de la chambre 103", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("Dernière détection le 10/01/2026")).toBeVisible();
   await expect(dialog.getByText("Ancien traitement du 02/01/2026")).toBeVisible();

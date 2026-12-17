@@ -35,7 +35,10 @@ test("mobile room checklist opens cleaning for free rooms, exports PDF and share
   await page.getByRole("button", { name: "Enregistrer le contrôle" }).click();
   expect((await send).status()).toBe(200);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("article", { name: "Chambre 114", exact: true })).toHaveCount(0);
+  const manual = page.getByRole("article", { name: "Chambre 114", exact: true });
+  await expect(manual.getByText("Libre", { exact: true })).toBeVisible();
+  await expect(manual.getByRole("button", { name: "Contrôle manuel de la chambre 114", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ouvrir la chambre 114 dans la tournée", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Historique de tous les contrôles", exact: true }).click();
   await page.getByRole("button", { name: /Test mobile/ }).click();
   await expect(page.getByText(/Moquette sale : Boue près de la fenêtre/)).toBeVisible();

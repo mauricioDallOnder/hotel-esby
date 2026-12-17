@@ -89,12 +89,13 @@ for (const visitToday of [true, false]) {
       expect(added.id).not.toBe(draft.id);
       expect(today(new Date(added.inspectedAt!))).toBe(day);
       await expect(room.getByText("Fait", { exact: true })).toBeVisible();
-      await page.getByRole("group", { name: "Filtrer les contrôles" }).getByRole("button", { name: /À contrôler/ }).click();
-      await expect(room).toHaveCount(0);
+      await expect(room).toContainText("Contrôle complet · " + displayDate(day));
+      await expect(room).not.toContainText("Contrôle prévu aujourd’hui");
     } else {
       expect(added.id).toBe(draft.id);
       expect(added.inspectedAt).toBe(draft.inspectedAt);
-      await expect(room).toBeVisible();
+      await expect(room).toContainText("Contrôle complet · " + displayDate(priorDay));
+      await expect(room).toContainText("Contrôle prévu aujourd’hui");
       await expect(room.getByText("Fait", { exact: true })).toHaveCount(0);
     }
   });

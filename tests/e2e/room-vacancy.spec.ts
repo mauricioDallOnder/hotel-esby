@@ -116,7 +116,9 @@ test("mobile occupancy distinguishes works from available rooms, keeps the note 
 
   await page.goto("/checklist");
   for (const room of ["226", "227"]) {
-    await expect(page.getByRole("article", { name: `Chambre ${room}`, exact: true })).toHaveCount(0);
+    const listing = page.getByRole("article", { name: `Chambre ${room}`, exact: true });
+    await expect(listing.getByText(room === "226" ? "En travaux" : "Libre", { exact: true })).toBeVisible();
+    await expect(listing.getByRole("button", { name: `Contrôle manuel de la chambre ${room}`, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: `Ouvrir la chambre ${room} dans la tournée`, exact: true })).toHaveCount(0);
   }
   await page.goto("/occupation");

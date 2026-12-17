@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures";
 import { makeLinkedStayFixture, makeSejoursFixture } from "../fixtures/sejours";
 import { displayDate, today } from "../../lib/domain";
 
-test("preview a stay sheet, import it, then correct and search the occupant", async ({ page }) => {
+test("preview a stay sheet, import it, then correct and search the occupant", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
   await page.goto("/occupation");
@@ -78,15 +78,34 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   await search.fill("Famille Exemple");
   await expect(page.getByRole("article")).toHaveCount(0);
 
-  await test.step("La checklist combine l’étage, le type, l’occupation et la tâche", async () => {
+  await test.step("La checklist combine l’étage, le type, l’occupation et la recherche", async () => {
     await page.goto("/checklist");
+    const filters = page.locator("#room-checklist-filters");
     const type = page.getByRole("combobox", { name: "Type de chambre", exact: true });
-    const tasks = page.getByRole("group", { name: "Filtrer les contrôles" });
-    const due = tasks.getByRole("button", { name: "À contrôler", exact: true });
-    await page.getByRole("group", { name: "Filtrer par étage", exact: true }).getByRole("button", { name: "1er étage" }).click();
+    const floors = filters.getByRole("group", { name: "Filtrer par étage", exact: true });
+    const reset = filters.getByRole("button", { name: "Réinitialiser les filtres", exact: true });
+    const count = filters.getByRole("status");
+    await expect(count).toHaveText("85 chambres sur 85");
+    await expect(page.getByText(/sur 82 chambres contrôlées en 7 j/)).toBeVisible();
+    await expect(filters.getByRole("group", { name: "Filtrer les contrôles" })).toHaveCount(0);
+    await expect(filters.getByRole("button", { name: "À contrôler", exact: true })).toHaveCount(0);
+    await expect(page.getByText(/hors tournée/i)).toHaveCount(0);
+    await expect(card("102").getByRole("button", { name: "Contrôle manuel de la chambre 102" })).toBeVisible();
+    await expect(card("103").getByText("Triple", { exact: true })).toBeVisible();
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 960 });
+      if (width === 1440) await page.getByRole("button", { name: "Activer le mode sombre", exact: true }).click();
+      await page.mouse.move(0, 0);
+      await filters.evaluate(element => element.scrollIntoView({ block: "start", behavior: "instant" }));
+      await expect(card("101")).toBeInViewport();
+      await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+      await page.screenshot({ path: testInfo.outputPath(`checklist-filtres-${width}.png`), animations: "disabled" });
+    }
+
+    await floors.getByRole("button", { name: "1er étage" }).click();
+    await expect(count).toHaveText("23 chambres sur 85");
     await type.selectOption({ label: "Double PMR" });
     await page.getByRole("button", { name: "Occupées : 1", exact: true }).click();
-    await due.click();
     await expect(card("101").getByText("Double PMR", { exact: true })).toBeVisible();
     await expect(page.getByRole("article")).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Occupées : 1", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -94,15 +113,25 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
     await expect(card("101")).toBeVisible();
     await type.selectOption({ label: "Triple" });
     await expect(page.getByRole("article")).toHaveCount(0);
-    await expect(due).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Réinitialiser les filtres" }).click();
+    await expect(count).toHaveText("0 chambres sur 85");
+    await reset.click();
     await expect(search).toHaveValue("");
     await expect(type.locator("option:checked")).toHaveText("Tous les types");
-    await expect(due).toHaveAttribute("aria-pressed", "false");
+    await expect(floors.getByRole("button", { name: "Tous les étages" })).toHaveAttribute("aria-pressed", "true");
+    await expect(filters.getByRole("button", { name: "Toutes : 85" })).toHaveAttribute("aria-pressed", "true");
+    await expect(reset).toBeDisabled();
+    await expect(page.getByRole("article")).toHaveCount(85);
     await page.getByRole("button", { name: "En travaux : 2", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Hors tournée" })).toContainText("Triple");
-    await expect(page.getByRole("button", { name: "Contrôle manuel de la chambre 103" })).toBeVisible();
-    await expect(page.getByRole("article")).toHaveCount(0);
+    await expect(count).toHaveText("2 chambres sur 85");
+    await expect(page.getByRole("article").getByRole("heading")).toHaveText(["103", "104"]);
+    await expect(card("103").getByRole("button", { name: "Contrôle manuel de la chambre 103" })).toBeVisible();
+    await type.selectOption({ label: "Triple" });
+    await expect(count).toHaveText("1 chambre sur 85");
+    await expect(card("103")).toContainText("En travaux");
+    await expect(card("104")).toHaveCount(0);
+    await page.getByRole("button", { name: "Imprimer le checklist (PDF)", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "Derniers contrôles des chambres affichées (1)", exact: true })).toBeEnabled();
+    await page.getByRole("dialog").getByRole("button", { name: "Fermer", exact: true }).click();
   });
 
   await page.goto("/");

@@ -1,5 +1,5 @@
 import { roomGroups, rooms } from "./rooms";
-import type { RoomAvailabilityState } from "./roomAvailabilityView";
+import { roomAvailabilityCounts, roomOccupancyKey, type RoomAvailabilityState } from "./roomAvailabilityView";
 
 type Availability = ReadonlyMap<string, RoomAvailabilityState>;
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr").trim();
@@ -41,4 +41,20 @@ export function searchRooms(states: Availability, day: string, query: string, fl
     .filter(group => group.rooms.length)
     .sort((a, b) => first(a.rooms[0], b.rooms[0]));
   return { groups, exact, related };
+}
+
+/** Both room screens list every matching room by floor. Eligibility only affects the daily route. */
+export function filterRoomList(states: Availability, day: string, controls: {
+  search: string; group: string; roomType: string; filter: keyof ReturnType<typeof roomAvailabilityCounts>;
+}, typeFor: (room: string) => string) {
+  const { search, group, roomType, filter } = controls;
+  const { groups, exact, related } = searchRooms(states, day, search, group);
+  const scoped = roomType ? groups.map(floor => ({
+    ...floor, rooms: floor.rooms.filter(room => typeFor(room) === roomType),
+  })) : groups;
+  const counts = roomAvailabilityCounts(states, scoped.flatMap(floor => floor.rooms));
+  const visibleGroups = scoped.map(floor => ({
+    ...floor, rooms: floor.rooms.filter(room => filter === "all" || roomOccupancyKey(states.get(room)) === filter),
+  })).filter(floor => floor.rooms.length);
+  return { visibleGroups, counts, visibleCount: counts[filter], exact, related };
 }

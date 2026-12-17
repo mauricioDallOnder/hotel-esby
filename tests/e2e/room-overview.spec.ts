@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures";
 import { today, type State } from "../../lib/domain";
-import { rooms, type WorkEvent } from "../../lib/rooms";
+import { roomGroups, rooms, type WorkEvent } from "../../lib/rooms";
 import { workReceipt } from "./helpers/receipts";
 
 async function login(page: Page) {
@@ -61,7 +61,8 @@ test("the mobile occupancy menu keeps unknown rooms separate and synchronizes th
   await expect(card.getByText(/^Enregistré ·/)).toBeVisible();
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   await page.goto("/checklist");
-  await expect(page.getByRole("article", { name: "Chambre 101", exact: true })).toHaveCount(0);
+  await expect(card.getByText("Libre", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Contrôle manuel de la chambre 101", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Ouvrir la chambre 101 dans la tournée", exact: true })).toHaveCount(0);
   await expect(page.getByRole("article", { name: "Chambre 103", exact: true })).toBeVisible();
 
@@ -88,7 +89,8 @@ test("an unknown room can be marked free directly without recording a temporary 
   await expect(page.getByRole("article")).toHaveCount(1);
 });
 
-test("occupancy filter counts follow search and floor independently of the selected status, and reset restores all rooms", async ({ page }) => {
+test("occupancy and checklist share room filters and floor cards while the tour excludes free rooms", async ({ page }) => {
+  test.setTimeout(90_000);
   await login(page);
   const availability = (room: string, free: boolean, previous?: WorkEvent): WorkEvent => workReceipt({
     type: "createWorkEvent", id: crypto.randomUUID(), kind: "roomAvailability", targetId: room, room,
@@ -96,7 +98,8 @@ test("occupancy filter counts follow search and floor independently of the selec
     date: today(), actor: "Test occupation", notes: "", free, occurredAt: `${today()}T08:00:00.000Z`,
   });
   const data = { mode: "local", issues: [], inspections: [], roomInspections: [], workEvents: [
-    availability("101", false), availability("102", true), availability("201", false), availability("202", true), availability("302", true),
+    { ...availability("101", false), roomType: "Triple" }, { ...availability("102", true), roomType: "Double" },
+    availability("201", false), { ...availability("202", true), roomType: "Double" }, availability("302", true),
   ] };
   await page.route("**/api/hotel*", async route => {
     if (route.request().method() !== "GET") return route.continue();
@@ -110,12 +113,15 @@ test("occupancy filter counts follow search and floor independently of the selec
     const filters = page.getByRole("group", { name: "Filtrer par occupation", exact: true });
     const floors = page.getByRole("group", { name: "Filtrer par étage", exact: true });
     const search = page.getByLabel("Rechercher une chambre", { exact: true });
+    const type = page.getByRole("combobox", { name: "Type de chambre", exact: true });
     const reset = page.getByRole("button", { name: "Réinitialiser les filtres", exact: true });
     await expect(filters.getByRole("button", { name: `Toutes : ${total}`, exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(filters.getByRole("button", { name: "Occupées : 2", exact: true })).toBeVisible();
     await expect(filters.getByRole("button", { name: "Libres : 3", exact: true })).toBeVisible();
     await expect(filters.getByRole("button", { name: "Non renseignées : 80", exact: true })).toBeVisible();
     await expect(reset).toBeDisabled();
+    await expect(page.getByRole("region", { name: "Hors tournée", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Filtrer les contrôles", exact: true })).toHaveCount(0);
 
     await floors.getByRole("button", { name: "1er étage", exact: true }).click();
     await expect(filters.getByRole("button", { name: `Toutes : ${floorTotal}`, exact: true })).toBeVisible();
@@ -125,17 +131,25 @@ test("occupancy filter counts follow search and floor independently of the selec
     await expect(filters.getByRole("button", { name: "Libres : 1", exact: true })).toBeVisible();
     await expect(filters.getByRole("button", { name: "Non renseignées : 8", exact: true })).toBeVisible();
 
-    const selected = checklist ? "Occupées : 1" : "Libres : 1";
-    await filters.getByRole("button", { name: selected, exact: true }).click();
-    await expect(page.getByRole("article")).toHaveCount(1);
-    await expect(page.getByRole("article", { name: `Chambre ${checklist ? "101" : "102"}`, exact: true })).toBeVisible();
-    await expect(filters.getByRole("button", { name: `Toutes : ${searchTotal}`, exact: true })).toBeVisible();
-    await expect(filters.getByRole("button", { name: "Occupées : 1", exact: true })).toBeVisible();
-    await expect(filters.getByRole("button", { name: selected, exact: true })).toHaveAttribute("aria-pressed", "true");
+    for (const [selected, room] of [["Occupées : 1", "101"], ["Libres : 1", "102"]]) {
+      const option = filters.getByRole("button", { name: selected, exact: true });
+      await option.click();
+      await expect(option).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("article")).toHaveCount(1);
+      await expect(page.getByRole("article", { name: `Chambre ${room}`, exact: true })).toBeVisible();
+      await expect(filters.getByRole("button", { name: `Toutes : ${searchTotal}`, exact: true })).toBeVisible();
+    }
+    await type.selectOption({ label: "Double" });
+    await expect(filters.getByRole("button", { name: "Toutes : 1", exact: true })).toBeVisible();
+    const freeCard = page.getByRole("region", { name: "1er étage", exact: true }).getByRole("article", { name: "Chambre 102", exact: true });
+    await expect(freeCard.getByText("Double", { exact: true })).toBeVisible();
+    if (checklist) await expect(freeCard.getByRole("button", { name: "Contrôle manuel de la chambre 102", exact: true })).toBeVisible();
+    await type.selectOption({ label: "Tous les types" });
     await filters.getByRole("button", { name: "Non renseignées : 8", exact: true }).click();
     await expect(page.getByRole("article")).toHaveCount(8);
     await expect(filters.getByRole("button", { name: "Libres : 1", exact: true })).toBeVisible();
 
+    await type.selectOption({ label: "Triple" });
     await search.fill("999");
     await expect(filters.getByRole("button", { name: "Toutes : 0", exact: true })).toBeVisible();
     await expect(filters.getByRole("button", { name: "Occupées : 0", exact: true })).toBeVisible();
@@ -144,12 +158,18 @@ test("occupancy filter counts follow search and floor independently of the selec
     await expect(page.getByRole("article")).toHaveCount(0);
     await reset.click();
     await expect(search).toHaveValue("");
+    await expect(type).toHaveValue("");
     await expect(floors.getByRole("button", { name: "Tous les étages", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(filters.getByRole("button", { name: `Toutes : ${total}`, exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("article")).toHaveCount(checklist ? 82 : total);
+    await expect(page.getByRole("article")).toHaveCount(total);
+    for (const floor of roomGroups) {
+      const cards = page.getByRole("region", { name: floor.label, exact: true }).getByRole("article");
+      await expect(cards.getByRole("heading", { level: 3 })).toHaveText([...floor.rooms]);
+    }
     if (checklist) for (const room of ["102", "202", "302"]) {
-      await expect(page.getByRole("article", { name: `Chambre ${room}`, exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: `Ouvrir la chambre ${room} dans la tournée`, exact: true })).toHaveCount(0);
+      const card = page.getByRole("article", { name: `Chambre ${room}`, exact: true });
+      await expect(card.getByRole("button", { name: `Contrôle manuel de la chambre ${room}`, exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: `Ouvrir la chambre ${room} dans la tournée`, exact: true, includeHidden: true })).toHaveCount(0);
     }
     await expect(reset).toBeDisabled();
   }
@@ -157,10 +177,21 @@ test("occupancy filter counts follow search and floor independently of the selec
   data.workEvents = [...data.workEvents, ...rooms.map(room => availability(room, true, data.workEvents.find(event => event.room === room)))];
   await page.reload();
   await expect(page.getByText("Toutes les chambres sont marquées libres. Aucune tournée à prévoir.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("article")).toHaveCount(0);
+  await expect(page.getByRole("article")).toHaveCount(85);
+  await expect(page.getByRole("article").getByRole("button", { name: /^Contrôle manuel de la chambre \d+$/ })).toHaveCount(85);
+  await expect(page.getByText("0 / 0", { exact: true })).toBeVisible();
   await expect(page.getByRole("progressbar", { name: "Objectif du jour", exact: true })).toHaveAttribute("aria-valuenow", "0");
   await expect(page.getByRole("button", { name: /^Continuer la tournée/ })).toHaveCount(0);
   await expect(page.getByText(/NaN/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Imprimer le checklist (PDF)", exact: true }).click();
-  await expect(page.getByRole("radio", { name: "Derniers contrôles des chambres affichées (0)", exact: true })).toBeDisabled();
+  const print = page.getByRole("button", { name: "Imprimer le checklist (PDF)", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Imprimer le checklist des chambres", exact: true });
+  await print.click();
+  await expect(dialog.getByRole("radio", { name: "Feuille de tournée du jour (0)", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("radio", { name: "Derniers contrôles des chambres affichées (85)", exact: true })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByLabel("Rechercher une chambre", { exact: true }).fill("999");
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await print.click();
+  await expect(dialog.getByRole("radio", { name: "Derniers contrôles des chambres affichées (0)", exact: true })).toBeDisabled();
 });
