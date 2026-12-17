@@ -23,19 +23,23 @@ function showResults() {
   if (top < 68 || top > window.innerHeight * 0.6) results.scrollIntoView({ block: "start" });
 }
 
-export function useRoomFilters<T extends string>() {
+export function useRoomFilters<T extends string>(roomTypes?: string[]) {
   const raw = useSearchParams().get("chambre")?.trim() || "";
   const requested = /^0?\d{3}$/.test(raw) ? raw.slice(-3) : "";
   const [previous, setPrevious] = useState(requested);
   const [typed, setTyped] = useState("");
   const [group, setGroup] = useState("all");
+  const [roomType, setRoomType] = useState("");
   const [filter, setFilter] = useState<T | "all">("all");
 
-  // A new room from the header must not inherit the previous floor or status.
+  // A new roster may remove the selected type, including the untyped group.
+  if (roomType && !roomTypes?.includes(roomType)) setRoomType("");
+  // A new room from the header must not inherit the previous filters.
   if (requested !== previous) {
     setPrevious(requested);
     if (requested) {
       setGroup("all");
+      setRoomType("");
       setFilter("all");
       setTyped("");
     }
@@ -58,9 +62,10 @@ export function useRoomFilters<T extends string>() {
   function reset(next: T | "all" = "all") {
     setSearch("");
     setGroup("all");
+    setRoomType("");
     setFilter(next);
   }
-  return { search: requested || typed, setSearch, group, setGroup, filter, setFilter, reset };
+  return { search: requested || typed, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, reset };
 }
 
 type Props = {
@@ -68,6 +73,9 @@ type Props = {
   setSearch: (value: string) => void;
   group: string;
   setGroup: (value: string) => void;
+  roomTypes?: string[];
+  roomType: string;
+  setRoomType: (value: string) => void;
   filter: string;
   setFilter: (value: OccupancyFilter) => void;
   reset: () => void;
@@ -77,7 +85,7 @@ type Props = {
   children?: ReactNode;
 };
 
-export function RoomFilters({ search, setSearch, group, setGroup, filter, setFilter, reset, counts, total, visible, children }: Props) {
+export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, reset, counts, total, visible, children }: Props) {
   const keys = Object.keys(occupancy).filter(key => key in counts) as OccupancyFilter[];
   return <Paper variant="outlined" id="room-checklist-filters" sx={{ p: { xs: 1.5, sm: 2 }, scrollMarginTop: 88 }}>
     <Stack spacing={1.5}>
@@ -94,6 +102,12 @@ export function RoomFilters({ search, setSearch, group, setGroup, filter, setFil
             htmlInput: { enterKeyHint: "search" },
             input: { startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment> },
           }} />
+        {roomTypes && <TextField select label="Type de chambre" value={roomType} onChange={event => setRoomType(event.target.value)}
+          slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+          sx={{ flex: { xs: "1 1 190px", sm: "0 1 200px" }, minWidth: 0 }}>
+          <option value="">Tous les types</option>
+          {roomTypes.map(type => <option key={type} value={type}>{type}</option>)}
+        </TextField>}
         <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 0.75 }} role="group" aria-label="Filtrer par étage">
           {["all", ...roomGroups.map(g => g.label)].map(value =>
             <Chip key={value} label={value === "all" ? "Tous les étages" : value}
@@ -118,7 +132,7 @@ export function RoomFilters({ search, setSearch, group, setGroup, filter, setFil
         <Typography variant="body2" role="status" color="text.secondary">
           <strong>{visible}</strong> {visible === 1 ? "chambre" : "chambres"} sur {total}
         </Typography>
-        <Button size="small" startIcon={<RestartAltRounded />} disabled={!search && group === "all" && filter === "all"}
+        <Button size="small" startIcon={<RestartAltRounded />} disabled={!search && group === "all" && !roomType && filter === "all"}
           onClick={() => reset()} aria-label="Réinitialiser les filtres">Réinitialiser</Button>
       </Stack>
     </Stack>
