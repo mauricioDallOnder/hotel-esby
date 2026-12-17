@@ -498,6 +498,7 @@ export async function importOccupancy(input: unknown): Promise<{ records: WorkEv
   const records: WorkEvent[] = command.rows.map(row => ({
     type: "createWorkEvent", kind: "roomAvailability", id: crypto.randomUUID(), targetId: row.room, room: row.room,
     date: command.date, occurredAt: now, actor: command.actor, notes: "", free: row.status !== "occupied",
+    ...(row.roomType ? { roomType: row.roomType } : {}),
     ...(row.status === "occupied" ? { guestName: row.guestName, stayUntil: row.stayUntil } : { vacancyReason: row.status }),
     ...(row.linkedRooms ? { linkedRooms: row.linkedRooms } : {}),
     expectedPreviousEventId: row.expectedPreviousEventId, expectedRevision: 0,
@@ -509,7 +510,7 @@ export async function importOccupancy(input: unknown): Promise<{ records: WorkEv
       if (!Array.isArray(receipt?.records) || receipt.records.length !== records.length ||
           records.some(expected => !receipt.records.some(actual => actual.room === expected.room &&
             actual.occupancyImportId === command.id && actual.submissionHash === submissionHash &&
-            actual.free === expected.free && actual.vacancyReason === expected.vacancyReason &&
+            actual.roomType === expected.roomType && actual.free === expected.free && actual.vacancyReason === expected.vacancyReason &&
             actual.guestName === expected.guestName && actual.stayUntil === expected.stayUntil &&
             JSON.stringify(actual.linkedRooms) === JSON.stringify(expected.linkedRooms))))
         throw new DomainError("La confirmation de l’import est incomplète. Réessayez le même import.", 503);

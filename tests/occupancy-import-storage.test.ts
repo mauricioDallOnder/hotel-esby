@@ -6,10 +6,11 @@ import path from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 import { workEntrySchema, type WorkEvent } from "../lib/rooms";
-import { validateWorkEntry, visibleWorkEvents } from "../lib/work";
+import { latestRoomTypes, validateWorkEntry, visibleWorkEvents } from "../lib/work";
 import type { OccupancyImport } from "../lib/occupancyImport";
 import { executeEntry, importOccupancy, readState } from "../lib/storage";
 import { roomAvailabilityView } from "../lib/roomAvailabilityView";
+import { mergeHotel } from "../lib/mergeHotel";
 
 test("import is atomic, retries keep manual edits and a later roster clears expired stay details", async () => {
   process.env.STORAGE_DRIVER = "local";
@@ -57,6 +58,39 @@ test("import is atomic, retries keep manual edits and a later roster clears expi
   assert.equal(visible.length, 3);
   assert.ok(visible.some(event => event.id === manual.record.id));
   assert.equal(visibleWorkEvents(visible), visible);
+});
+
+test("le dernier type renseigné survit aux corrections et aux fiches sans type, sans conserver le séjour", async () => {
+  process.env.STORAGE_DRIVER = "local";
+  process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-room-type-"));
+  const date = "2026-12-15", actor = "Réception", room = "101";
+  const first = await importOccupancy({ id: randomUUID(), date, actor, rows: [
+    { room, status: "occupied", roomType: "Double PMR", guestName: "Exemple", stayUntil: date, expectedPreviousEventId: null },
+  ] });
+  const manual = await executeEntry({
+    type: "createWorkEvent", kind: "roomAvailability", id: randomUUID(), room, targetId: room, date, actor,
+    occurredAt: new Date().toISOString(), notes: "", expectedRevision: 1, expectedPreviousEventId: first.records[0].id,
+    free: true, vacancyReason: "available",
+  });
+  const snapshot = async () => visibleWorkEvents((await readState()).workEvents!);
+  const visible = await snapshot();
+  assert.equal(visible.length, 1);
+  assert.equal(visible[0].roomType, "Double PMR");
+  assert.equal(visible[0].guestName, undefined);
+  assert.equal(visible[0].occupancyImportId, undefined);
+  assert.equal(manual.collection, "workEvents");
+  const current = { mode: "local", issues: [], inspections: [], workEvents: visible };
+  const replay = mergeHotel(current, { ...current, workEvents: [manual.record] });
+  assert.equal(replay.workEvents[0].roomType, "Double PMR");
+  const second = await importOccupancy({ id: randomUUID(), date, actor, rows: [
+    { room, status: "works", expectedPreviousEventId: manual.record.id },
+  ] });
+  assert.equal(latestRoomTypes(await snapshot()).get(room)?.roomType, "Double PMR");
+  await importOccupancy({ id: randomUUID(), date, actor, rows: [
+    { room, status: "available", roomType: "Triple", expectedPreviousEventId: second.records[0].id },
+  ] });
+  assert.equal(latestRoomTypes((await readState()).workEvents!.reverse()).get(room)?.roomType, "Triple");
+  assert.equal(latestRoomTypes(await snapshot()).get(room)?.roomType, "Triple");
 });
 
 test("manual stay fields accept an occupied room and reject invalid or misplaced details", () => {
@@ -107,15 +141,16 @@ test("Apps Script atomically appends a complete roster under the write lock and 
     Response.json(sandbox.doPost({ postData: { contents: String(opts?.body) } })));
   const batch: OccupancyImport = { id: randomUUID(), actor: "Réception", date: "2026-11-20", rows: [
     ...["101", "102"].map(room => ({
-      room, status: "occupied" as const, guestName: "Exemple", stayUntil: "2026-11-21",
+      room, roomType: room === "101" ? "Double PMR" : "Double", status: "occupied" as const, guestName: "Exemple", stayUntil: "2026-11-21",
       linkedRooms: ["101", "102"], expectedPreviousEventId: null,
     })),
-    { room: "103", status: "works", expectedPreviousEventId: null },
+    { room: "103", roomType: "Triple", status: "works", expectedPreviousEventId: null },
   ] };
   await assert.rejects(importOccupancy({ ...batch, rows: [batch.rows[0]] }), /chambres liées/);
   assert.equal(batchCalls, 0);
   const first = await importOccupancy(batch);
   assert.equal(first.records[0].guestName, "Exemple");
+  assert.deepEqual(records.map(record => record.roomType), ["Double PMR", "Double", "Triple"]);
   assert.deepEqual(records.map(record => record.linkedRooms), [["101", "102"], ["101", "102"], undefined]);
   assert.equal(first.records[2].vacancyReason, "works");
   assert.deepEqual(await importOccupancy(batch), first);

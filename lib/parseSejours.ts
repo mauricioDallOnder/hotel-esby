@@ -71,6 +71,17 @@ function readStyles(styles: Document) {
   });
 }
 
+// Column A contains the room number alone or a label such as "101 - DBL - pmr".
+function roomLabel(label: string) {
+  const room = /^(\d{3})(?=\s|-|$)/.exec(label)?.[1];
+  if (!room) throw invalid();
+  const roomType = label.slice(room.length).replace(/[\s-]+/g, " ").trim()
+    .replace(/\b(?:dbl|double)\b/gi, "Double")
+    .replace(/\btriple\b/gi, "Triple")
+    .replace(/\bpmr\b/gi, "PMR");
+  return roomType ? { room, roomType } : { room };
+}
+
 // Preserve the explicit group printed after the name. A single room suffix
 // or an incomplete, ambiguous list is not a family identifier.
 function guestLabel(label: string, room: string) {
@@ -126,8 +137,8 @@ function readCalendar(sheet: Document, strings: string[], red: boolean[], day: s
   for (const [row,cells] of byRow) {
     const label = value(cells.get(1));
     if (!label || row === 1) continue;
-    const room = /^(\d{3})(?=\s|-|$)/.exec(label)?.[1];
-    if (!room) throw invalid();
+    const details = roomLabel(label);
+    const { room } = details;
     if (seen.has(room)) throw Error(`La chambre ${room} apparaît deux fois sur le planning.`);
     seen.add(room);
     if (!rooms.includes(room)) { ignoredRooms.push(room); continue; }
@@ -162,8 +173,8 @@ function readCalendar(sheet: Document, strings: string[], red: boolean[], day: s
     }
     if (stays.size > 1 || (stays.size && works)) throw Error(`Chambre ${room} : plusieurs états se chevauchent à cette date.`);
     const stay = stays.entries().next().value;
-    if (stay) rows.push({room, status:"occupied", ...guestLabel(stay[0], room), stayUntil:stay[1]});
-    else rows.push({room, status:works ? "works" : "available"});
+    if (stay) rows.push({...details, status:"occupied", ...guestLabel(stay[0], room), stayUntil:stay[1]});
+    else rows.push({...details, status:works ? "works" : "available"});
   }
   if (!rows.length) throw invalid();
   const unconfirmed = unconfirmedRoomLinks(rows);

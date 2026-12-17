@@ -4,6 +4,7 @@ import { unconfirmedRoomLinks } from "./work";
 
 const rowSchema = z.object({
   room: roomSchema, status: z.enum(["occupied", "available", "works"]),
+  roomType: z.string().trim().min(1).max(80).optional(),
   guestName: z.string().trim().min(1).max(200).optional(), stayUntil: z.iso.date().optional(),
   linkedRooms: z.array(roomSchema).min(2).max(rooms.length).optional(),
   expectedPreviousEventId: z.string().uuid().nullable(),
