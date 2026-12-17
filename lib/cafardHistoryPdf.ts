@@ -1,6 +1,6 @@
 import type jsPDF from "jspdf";
 import { displayDate } from "./domain";
-import { cafardOverview, cafardSection, reportScopes, type CafardReportFilter, type ReportRow } from "./reportData";
+import { cafardOverview, cafardSection, reportScopes, type ReportRow } from "./reportData";
 
 const margin = 14, width = 182, top = 25, bottom = 277;
 const lineHeight = 4.3, padding = 2.4;
@@ -15,8 +15,8 @@ const clean = (text: string) => text.replace(/[\u2018\u2019]/g, "'").replace(/[\
   .replace(/\s+/g, " ").trim();
 
 /** A4 log, grouped by room. Long records continue under a repeated room and column header. */
-export function buildCafardHistoryPdf(doc: jsPDF, rows: ReportRow[], end: string, hotelName: string, filter: CafardReportFilter = "all") {
-  const overview = cafardOverview(rows, end, filter);
+export function buildCafardHistoryPdf(doc: jsPDF, rows: ReportRow[], end: string, hotelName: string) {
+  const overview = cafardOverview(rows, end, "all");
   const title = reportScopes.cafards.heading;
   doc.setProperties({ title: title + " · " + overview.selection + " · " + displayDate(end) });
   let y = 0;

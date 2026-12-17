@@ -652,11 +652,21 @@ No menu **Rapports**, escolha **Suivi des cafards** em **Contenu**. O link diret
 `/relatorios?scope=cafards` continua válido. A prévia e o PDF usam dados confirmados
 até a data de referência. Em **État du suivi**, **Tous les suivis** inclui casos
 já resolvidos e **En cours (non résolus)** mostra os casos em aberto na data
-selecionada, preservando o histórico dos casos reabertos. Os quartos com
-verificação pendente aparecem em destaque no começo do documento.
-O PDF específico mostra por quarto a sequência de registros, datas, intervenções,
-autores e observações. As fotos continuam disponíveis nas fichas e ficam fora
-deste relatório. Os casos com pelo menos uma
+selecionada, preservando o histórico dos casos reabertos. O PDF completo em A4
+destaca os quartos com verificação pendente no início do documento.
+
+Em **En cours (non résolus)**, a prévia e o PDF usam a mesma ficha escura por
+quarto, com as intervenções mais recentes primeiro. O PDF usa páginas de 402
+pontos de largura e altura proporcional ao histórico. A fonte DM Sans é carregada
+localmente apenas para esse PDF, com a licença em `lib/fonts/OFL.txt`. O tipo
+e a ocupação vêm dos registros disponíveis até a data do relatório. O último
+tratamento conhecido pode pertencer a um episódio anterior, sem reativar
+o lembrete. A indicação **Cafards morts** requer uma observação explícita e
+não encerra o acompanhamento.
+
+Os dois formatos mostram datas, intervenções, autores e observações.
+As fotos continuam disponíveis nas fichas e ficam fora dos relatórios
+específicos de cafards. Os casos com pelo menos uma
 reincidência entram no indicador **Chambres avec récidive**. O filtro de
 reincidências frequentes na tela de visitas exige duas.
 

@@ -8,7 +8,10 @@ import { findingDetailsText } from "./issueFindings";
 import { issueSnapshotAt } from "./issueSnapshot";
 import type { CafardReportFilter, ReportRow, ReportScope } from "./reportData";
 import { indexReportPhotos, type ReportPhoto } from "./reportPhotos";
+import { roomAvailabilityView, roomOccupancyKey } from "./roomAvailabilityView";
 import { issueRoom } from "./roomIssueMatching";
+import { latestRoomRecords } from "./rooms";
+import { latestRoomTypes } from "./work";
 
 export type CafardReportDetail = {
   status: CafardStatus;
@@ -17,7 +20,42 @@ export type CafardReportDetail = {
   recurrent: boolean;
   needsReview?: boolean;
   history?: CafardReportEvent[];
+  lastDetectedOn?: string | null;
+  treatedOn?: string | null;
+  product?: string;
+  recurrenceCount?: number;
+  roomType?: string;
+  occupancy?: string;
 };
+
+/** Use every inspection for occupancy, including controls with no pests.
+ * The report takes only the room type and state from the available roster. */
+function roomDetailsAt(state: State, end: string) {
+  const updates = (state.workEvents || []).filter(event => event.kind === "roomAvailability" && event.date <= end);
+  const inspections = (state.roomInspections || []).filter(control => control.date <= end);
+  const types = latestRoomTypes(updates);
+  const availability = roomAvailabilityView(updates, latestRoomRecords(inspections));
+  const labels = { occupied: "Occupée", free: "Libre", works: "En travaux", unknown: "Occupation non renseignée" };
+  return (room: string) => ({
+    roomType: types.get(room)?.roomType,
+    occupancy: labels[roomOccupancyKey(availability.get(room))],
+  });
+}
+
+// A reopened visit can omit the application from the previous episode.
+// It still belongs in the report, without reactivating its reminder.
+function lastApplication(record: CafardCase, end: string) {
+  let treatedOn = record.treatedOn && record.treatedOn <= end ? record.treatedOn : null;
+  let product = treatedOn ? record.product : "";
+  for (const visit of record.history) {
+    if (!visit.treatedOn || visit.treatedOn > end) continue;
+    if (!treatedOn || visit.treatedOn > treatedOn || (visit.treatedOn === treatedOn && !product)) {
+      treatedOn = visit.treatedOn;
+      product = visit.product;
+    }
+  }
+  return { treatedOn, product: product || undefined };
+}
 
 /** The preview and PDF count rooms, never visits, tickets or photos. */
 export function cafardReportSummary(rows: readonly ReportRow[], filter: CafardReportFilter = "all") {
@@ -109,6 +147,7 @@ export function cafardReportRows(state: State, start: string, end: string, scope
   }
 
   const dedicated = scope === "cafards";
+  const roomDetails = dedicated && filter === "open" ? roomDetailsAt(state, end) : undefined;
   const photosByRoom = new Map<string, ReportPhoto[]>();
   for (const control of dedicated ? [] : controls) {
     const photos = photosByRoom.get(control.room) || [];
@@ -132,6 +171,10 @@ export function cafardReportRows(state: State, start: string, end: string, scope
       status: record.status, dueOn: reminder?.dueOn ?? null, due: reminder?.due ?? false,
       recurrent: (record.recurrenceCount ?? 0) > 0,
       ...(dedicated && { history: cafardReportHistory(record, sources, end), needsReview: record.needsReview }),
+      ...(roomDetails && {
+        ...roomDetails(record.room), lastDetectedOn: record.lastDetectedOn ?? record.detectedOn,
+        ...lastApplication(record, end), recurrenceCount: record.recurrenceCount ?? 0,
+      }),
     };
     const description = describeCase(record, cafard, sources, scope === "cafards");
     const title = `Cafards · Chambre ${record.room}`;

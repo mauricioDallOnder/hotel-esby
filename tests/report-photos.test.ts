@@ -55,6 +55,30 @@ function imageCount(content: ReturnType<typeof pages>) {
   return content.reduce((count, page) => count + [...page.stream.matchAll(/\/I\d+\s+Do\b/g)].length, 0);
 }
 
+// Embedded DM Sans uses two-byte glyph IDs instead of the literal strings in the A4 reports.
+function openCafardPages(doc: Report) {
+  const content = pages(doc);
+  const fonts = new Map<string, Record<number, number>>();
+  for (const style of ["normal", "bold"]) {
+    const font = doc.setFont("DMSans", style).getFont();
+    assert.equal(font.fontName, "DMSans");
+    assert.equal(font.fontStyle, style);
+    fonts.set(String(font.id), font.metadata.toUnicode);
+  }
+  return content.map(({ stream }, index) => {
+    const { topRightX: width, topRightY: height } = doc.getPageInfo(index + 1).pageContext.mediaBox;
+    const lines: string[] = [];
+    let active = "";
+    for (const [, font, hex] of stream.matchAll(/\/(F\d+)\s+[\d.]+\s+Tf|<([0-9a-f]+)>\s*Tj/gi)) {
+      if (font) { active = font; continue; }
+      const unicode = fonts.get(active);
+      assert.ok(unicode, "Missing DM Sans mapping for " + active);
+      lines.push(hex.replace(/.{4}/g, glyph => String.fromCodePoint(unicode[parseInt(glyph, 16)])));
+    }
+    return { stream, width, height, text: lines.join(" ").replace(/\s+/g, " ").trim() };
+  });
+}
+
 test("reports keep the reporter responsible and preserve the real author of each intervention", async () => {
   const legacy = issue({ reportedBy: "Marie", assignee: "Technicien", photoIds: [], history: [
     { ...historyEvent(`${date}T10:00:00Z`, "ouvert"), assignee: "Technicien" },
@@ -486,7 +510,7 @@ test("the Cafards PDF includes its room history, author and verification without
   assert.equal(imageCount(content), 0);
 });
 
-test("the open Cafards PDF identifies the selection, highlights rooms due and excludes resolved rooms", async () => {
+test("the open Cafards PDF highlights due visits and prints the latest entry first without resolved rooms", async () => {
   const state: State = { issues: [], inspections: [], workEvents: ["114", "205"].map((room, i) => ({
     id: createId(), type: "createWorkEvent", kind: "cafardFollowup", room, targetId: room, date: "2026-10-10",
     occurredAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z", expectedRevision: 0, version: 1,
@@ -496,19 +520,51 @@ test("the open Cafards PDF identifies the selection, highlights rooms due and ex
   for (const kind of ["daily", "monthly"] as const) {
     const config = { ...options([], kind), state, scope: "cafards" as const, cafardFilter: "open" as const };
     const report = await buildReport(config, async () => assert.fail("This report must not load photos"));
-    const content = pages(report);
+    const content = openCafardPages(report);
     assert.equal(content.length, 1);
+    assert.equal(content[0].width, 402);
     const text = content[0].text;
-    assert.match(text, /En cours \(non résolus\).*1 Suivis en cours 1 Vérifications à faire/);
-    assert.match(text, /Chambre à vérifier · 114.*Chambre 114.*Vérification à faire depuis le 17\/10\/2026/);
-    assert.match(text, /Date Intervention Intervenant Observations.*Produit appliqué · Gel Luc Sous le lavabo\./);
-    assert.doesNotMatch(text, /Suivis résolus|Chambre 205|CAS_CLOS|photo/i);
+    assert.match(text, /Suivi des cafards.*1 \/ 1.*\b114\b.*Produit appliqué/);
+    assert.match(text, /Dernier signalement 09\/10\/2026 Dernier traitement 10\/10\/2026 · Gel/);
+    assert.match(text, /Vérification à faire depuis le 17\/10\/2026/);
+    assert.match(text, /Historique \(2\).*10\/10\/2026 · Gel appliqué.*Suivi · Luc.*Sous le lavabo\..*09\/10\/2026/);
+    assert.match(text, /Hôtel test/);
+    assert.ok(text.includes(kind === "daily" ? "20/10/2026" : "31/10/2026"));
+    assert.doesNotMatch(text, /Suivis en cours|Vérifications à faire|Suivis résolus|Chambre 114|\b205\b|CAS_CLOS|photo/i);
     assert.equal(imageCount(content), 0);
     const closedOnly = { ...state, workEvents: state.workEvents!.slice(1) };
-    const empty = pages(await buildReport({ ...config, state: closedOnly }))[0].text;
-    assert.match(empty, /Aucun suivi en cours à cette date/);
-    assert.doesNotMatch(empty, /CAS_CLOS|Chambre 205|Chambre à vérifier/);
+    const empty = openCafardPages(await buildReport({ ...config, state: closedOnly }));
+    assert.equal(empty.length, 1);
+    assert.match(empty[0].text, /Aucun suivi en cours à cette date\./);
+    assert.doesNotMatch(empty[0].text, /CAS_CLOS|\b205\b|Historique \(/);
   }
+});
+
+test("the open Cafards PDF gives each room a separate page sized for its observations", async () => {
+  const state: State = { issues: [], inspections: [], roomInspections: [
+    roomControl(createId(), ["photo-305"], { room: "305", bugs: "oui", actor: "Léa",
+      notes: "DÉBUT " + "Vérifier derrière le réfrigérateur et sous l’évier. ".repeat(20) + "FIN305" }),
+    roomControl(createId(), ["photo-114"], { room: "114", bugs: "oui", actor: "Marie", notes: "" }),
+  ], workEvents: [{
+    id: createId(), type: "createWorkEvent", kind: "roomAvailability", room: "114", targetId: "114", date,
+    occurredAt: date + "T09:00:00Z", updatedAt: date + "T09:00:00Z", expectedRevision: 0, version: 1,
+    free: false, roomType: "Double PMR", guestName: "Identité confidentielle", actor: "Accueil", notes: "", submissionHash: "test",
+  }] };
+  const report = await buildReport({ ...options([]), state, scope: "cafards", cafardFilter: "open" },
+    async () => assert.fail("This report must not load inspection photos"));
+  const content = openCafardPages(report);
+  assert.equal(content.length, 2);
+  assert.equal(imageCount(content), 0);
+  const [short, long] = content;
+  assert.equal(short.width, 402);
+  assert.equal(short.height, 339);
+  assert.equal(long.width, 402);
+  assert.ok(long.height > short.height);
+  assert.match(short.text, /Suivi des cafards.*1 \/ 2.*\b114\b.*Cafards présents.*Historique \(1\).*Marie/);
+  assert.match(short.text, /1er étage · Double PMR Occupée/);
+  assert.doesNotMatch(short.text, /305|Léa|DÉBUT|Cafards détectés lors du contrôle|Identité confidentielle/);
+  assert.match(long.text, /Suivi des cafards.*2 \/ 2.*\b305\b.*Historique \(1\).*Léa.*DÉBUT.*FIN305/);
+  assert.doesNotMatch(long.text, /\b114\b|Marie|Double PMR|Identité confidentielle/);
 });
 
 test("a later correction preserves the historical location and priority without showing legacy assignments", async () => {

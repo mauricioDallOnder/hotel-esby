@@ -26,6 +26,7 @@ import {
   today,
 } from "@/lib/domain";
 import { PageTitle } from "@/components/HotelUI";
+import { cafardCard, cardColors } from "@/lib/cafardCard";
 import { issueSnapshotAt } from "@/lib/issueSnapshot";
 import {
   cafardReportFilters, cafardSection, indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes,
@@ -65,6 +66,44 @@ function CafardHistoryPreview({ row }: { row: ReportRow }) {
         {event.notes && <Typography variant="body2" color="text.secondary">{event.notes}</Typography>}
       </Box>
     </Box>)}
+  </Box>;
+}
+
+function OpenCafardPreview({ row }: { row: ReportRow }) {
+  const card = cafardCard(row);
+  return <Box component="article" aria-label={card.location} sx={{
+    color: cardColors.ink, bgcolor: cardColors.panel, borderRadius: "16px", border: "1px solid " + cardColors.rule,
+    borderLeft: "5px solid " + card.accent, px: 2, py: 2.5, minWidth: 0, overflowWrap: "anywhere",
+  }}>
+    <Stack direction="row" sx={{ alignItems: "center", gap: 2 }}>
+      {card.room && <Typography component="h3" sx={{ fontWeight: 800, fontSize: 36 }}>{card.room}</Typography>}
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 700 }}>{card.description}</Typography>
+        <Typography variant="body2" sx={{ color: cardColors.secondary }}>{card.occupancy}</Typography>
+      </Box>
+    </Stack>
+    <Stack direction="row" sx={{ flexWrap: "wrap", gap: 1, mt: 1.25 }}>
+      <Typography variant="body2" sx={{ bgcolor: card.accent, color: cardColors.background, px: 1.25, py: 0.3, borderRadius: 6, fontWeight: 700 }}>{card.status}</Typography>
+      {card.recurrence && <Typography variant="body2" sx={{ color: cardColors.a_verifier, border: "1px solid", px: 1, py: 0.25, borderRadius: 6 }}>{card.recurrence}</Typography>}
+    </Stack>
+    <Box component="dl" sx={{ m: 0, mt: 1.75, display: "grid", gap: 1, gridTemplateColumns: "repeat(auto-fit, minmax(min(126px, 100%), 1fr))" }}>
+      {[["Dernier signalement", card.detection], ["Dernier traitement", card.treatment]].map(([label, value]) => <Box key={label}>
+        <Typography component="dt" variant="body2" sx={{ color: cardColors.secondary }}>{label}</Typography>
+        <Typography component="dd" sx={{ m: 0, fontWeight: 700 }}>{value}</Typography>
+      </Box>)}
+    </Box>
+    {card.reminder && <Typography variant="body2" sx={{ color: cardColors.a_verifier, mt: 1 }}>{card.reminder}</Typography>}
+    <Typography sx={{ color: cardColors.mint, fontWeight: 700, borderTop: "1px solid " + cardColors.rule, pt: 1.25, mt: 1.5 }}>
+      Historique ({card.history.length})
+    </Typography>
+    <Stack component="ol" spacing={2} sx={{ listStyle: "none", my: 0, mt: 1, ml: "5px", pl: 2, borderLeft: "2px solid " + cardColors.rule }}>
+      {card.history.map((item, index) => <Box component="li" key={index} sx={{ position: "relative",
+        "&::before": { content: '""', position: "absolute", left: -22, top: 6, width: 10, height: 10, borderRadius: "50%", bgcolor: item.color } }}>
+        <Typography variant="body2" sx={{ fontWeight: 700 }}>{item.title}</Typography>
+        <Typography variant="body2" sx={{ color: cardColors.secondary }}>{item.byline}</Typography>
+        {item.notes && <Typography variant="body2" sx={{ mt: 0.5 }}>{item.notes}</Typography>}
+      </Box>)}
+    </Stack>
   </Box>;
 }
 
@@ -216,7 +255,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
                 : scope === "complete" ? "Regroupe par fiche les problèmes en attente en fin de période et les résolutions de la période."
                 : scope === "maintenance" ? "Chaque réparation compte séparément, même sur une fiche groupée. Les problèmes en attente sont classés par priorité et ancienneté."
                 : scope === "cafards" ? cafardFilter === "open"
-                  ? "Historique des suivis encore ouverts à la date du bilan, y compris les cas rouverts. PDF sans photos."
+                  ? "Une fiche par chambre encore suivie à la date du bilan, avec les interventions les plus récentes en premier. PDF sans photos."
                   : "Historique par chambre jusqu’à la date du bilan, y compris les suivis déjà résolus. PDF sans photos."
                 : "Problèmes en attente en fin de période, avec les photos enregistrées jusqu’à cette date."}
             </Typography>
@@ -276,6 +315,10 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
                     Pour voir d’autres fiches, changez la période ou le contenu.
                   </Typography>
+                </Box>
+              ) : scope === "cafards" && cafardFilter === "open" ? (
+                <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 330px), 1fr))", p: 1.5, gap: 1.5, alignItems: "start" }}>
+                  {preview.map(row => <OpenCafardPreview key={row.issue.id} row={row} />)}
                 </Box>
               ) : preview.map(row => scope === "cafards" ? <CafardHistoryPreview key={row.issue.id} row={row} /> : (
                 <Box key={row.issue.id} component="article" sx={{ p: { xs: 2, sm: 2.5 }, "& + article": { borderTop: 1, borderColor: "divider" } }}>
