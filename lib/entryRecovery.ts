@@ -1,6 +1,7 @@
 import type { State } from "./domain";
+import { cafardStatusLabels } from "./cafards";
 import { parseEntry, workEntrySchema, type Entry, type EntryChange, type RoomInspection, type WorkEntry, type WorkEvent } from "./rooms";
-import { dependsOnEntry, sameWorkTarget, type PendingEntry } from "./entryQueue";
+import { dependsOnPending, pendingRevision, sameWorkTarget, type PendingEntry } from "./entryQueue";
 import { latestCafardObservationId, latestWork, validateWorkEntry, validateWorkPredecessor } from "./work";
 import { submissionHash } from "./submissionHash";
 import { hasInspectionCreations, hasInspectionUpdates } from "./roomInspectionReceipt";
@@ -37,7 +38,7 @@ export async function isCompleteEntryReceipt(item: PendingEntry, receipt: EntryC
 export async function inspectEntryRecovery(item: PendingEntry, state: State, pending: readonly PendingEntry[]): Promise<EntryRecoveryReview> {
   const collection = item.entry.type === "createWorkEvent" ? "workEvents" : item.entry.type === "createRoomInspection" ? "roomInspections" : "familyEvents";
   const sameId = (state[collection] || []).filter(record => record.id === item.entry.id);
-  const dependentIds = pending.filter(value => dependsOnEntry(value.entry, item.entry)).map(value => value.entry.id);
+  const dependentIds = pending.filter(value => dependsOnPending(value, item)).map(value => value.entry.id);
   const current = item.entry.type === "createWorkEvent"
     ? latestWork(state.workEvents || [], item.entry.kind).get(item.entry.targetId) as WorkEvent | undefined : undefined;
   const base = { original: item, state, current, dependentIds };
@@ -98,7 +99,11 @@ export function canReplaceWorkRequest(review: EntryRecoveryReview, pending: read
 export function workRecoveryBlockReason(review: EntryRecoveryReview, pending: readonly PendingEntry[]) {
   const entry = review.original.entry;
   if (entry.type !== "createWorkEvent") return undefined;
-  if (pending.some(item => item.entry.id !== entry.id && sameWorkTarget(item.entry, entry)))
+  const others = pending.filter(item => item.entry.id !== entry.id && sameWorkTarget(item.entry, entry));
+  if (entry.kind === "cafardFollowup") {
+    if (others.some(item => !item.blocked || item.blockedReason !== "dependency" || !review.dependentIds.includes(item.entry.id)))
+      return "Vérifiez d’abord le premier envoi de cette chambre dans la liste des envois et attendez sa confirmation.";
+  } else if (others.length)
     return "D’autres demandes concernent ce suivi. Vérifiez-les avant de confirmer une nouvelle modification.";
   if (review.current?.deleted) return "Cette tâche a été supprimée. Cette demande ne peut pas la rétablir.";
   if (entry.kind === "familyComment" && (!(review.state.familyEvents || []).some(record => record.id === entry.familyEventId) ||
@@ -113,9 +118,11 @@ export function buildRecoveredWorkEntry(review: EntryRecoveryReview, pending: re
   if (!canReplaceWorkRequest(review, pending) || review.original.entry.type !== "createWorkEvent")
     throw new Error("Vérifiez les autres demandes de ce suivi avant de confirmer une nouvelle action.");
   const original = review.original.entry;
-  if (id === original.id || (review.state.workEvents || []).some(event => event.id === id))
+  if (id === original.id || pending.some(item => item.entry.id === id) || (review.state.workEvents || []).some(event => event.id === id))
     throw new Error("La nouvelle confirmation doit avoir un nouvel identifiant.");
-  const entry = workEntrySchema.parse({ ...original, id, date: ["dailyTask", "familyComment"].includes(original.kind) ? original.date : date, occurredAt: at,
+  // Reconfirming an offline visit is not a new inspection on the sync date.
+  const entry = workEntrySchema.parse({ ...original, id, date: ["dailyTask", "familyComment", "cafardFollowup"].includes(original.kind) ? original.date : date,
+    occurredAt: original.kind === "cafardFollowup" ? original.occurredAt : at,
     expectedRevision: review.current ? review.current.expectedRevision + 1 : 0,
     expectedPreviousEventId: review.current?.id || null,
     ...(original.kind === "cafardFollowup" ? { cafardObservationId: latestCafardObservationId(review.state.roomInspections || [], original.room) } : {}),
@@ -126,10 +133,23 @@ export function buildRecoveredWorkEntry(review: EntryRecoveryReview, pending: re
   return entry;
 }
 
-export function pendingEntryLabel(entry: Entry) {
+export function recoveredWorkRequest(review: EntryRecoveryReview, pending: readonly PendingEntry[], meta: { id: string; at: string; date: string }): PendingEntry {
+  const entry = buildRecoveredWorkEntry(review, pending, meta);
+  const replacement: PendingEntry = { entry, protocol: 2, attempted: false, queuedAt: Date.now() };
+  if (entry.kind === "cafardFollowup" && review.dependentIds.length)
+    replacement.cafardRecovery = { originalRevision: pendingRevision(review.original), heldIds: review.dependentIds };
+  return replacement;
+}
+
+export function pendingEntryLabel(entry: Entry, pending?: readonly PendingEntry[]) {
   if (entry.type === "createRoomInspection") return `Contrôle · Ch. ${entry.room} · ${entry.date.split("-").reverse().join("/")}`;
   if (entry.type === "createFamilyEvent") return `${entry.kind === "absence" ? "Absence" : "Départ"} · Ch. ${entry.room} · ${entry.family}`;
   const labels = { roomAvailability: "Occupation", familyComment: "Commentaire", dailyTask: "Tâche", cafardFollowup: "Cafards", collectedItem: "Objet récupéré", laundryCycle: "Lingerie" };
+  if (entry.kind === "cafardFollowup" && pending) {
+    const updates = pending.filter(item => sameWorkTarget(entry, item.entry));
+    if (updates.length > 1)
+      return `Cafards · Ch. ${entry.room} · Mise à jour ${updates.findIndex(item => item.entry.id === entry.id) + 1} sur ${updates.length}`;
+  }
   return `${labels[entry.kind]}${entry.room ? ` · Ch. ${entry.room}` : ""}${entry.kind === "collectedItem" ? ` · ${entry.itemName}` : ""}`;
 }
 
@@ -148,8 +168,7 @@ export function workRequestDetails(entry: WorkEntry) {
     if (entry.photosData?.length) lines.push(`Photos ajoutées : ${entry.photosData.length}`);
   }
   if (entry.kind === "cafardFollowup") {
-    const labels = { a_verifier: "À vérifier", signale: "Signalé", traite: "Produit appliqué", resolu: "Résolu" };
-    lines.push(entry.cafardStatus ? labels[entry.cafardStatus] : "État non renseigné");
+    lines.push(entry.cafardStatus ? cafardStatusLabels[entry.cafardStatus] : "État non renseigné");
     lines.push(`Détection : ${entry.detectedOn || "inconnue"} · Application : ${entry.treatedOn || "aucune"} · Résolution : ${entry.resolvedOn || "non résolu"}`);
     if (entry.product) lines.push(`Produit : ${entry.product}`);
   }

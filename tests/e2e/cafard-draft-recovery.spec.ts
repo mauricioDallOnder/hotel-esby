@@ -49,7 +49,7 @@ async function seedTreatmentAndDetection(page: Page) {
 }
 
 async function openFollowup(page: Page) {
-  await page.getByRole("article", { name: `Chambre ${room}`, exact: true }).getByRole("button", { name: "Mettre à jour", exact: true }).click();
+  await page.getByRole("article", { name: `Chambre ${room}`, exact: true }).getByRole("button", { name: /^(Mettre à jour|Vérifier)$/ }).click();
   const dialog = page.getByRole("dialog", { name: `Cafards · chambre ${room}`, exact: true });
   await expect(dialog.getByLabel("Observations", { exact: true })).toBeVisible();
   return dialog;
@@ -62,6 +62,7 @@ async function expectTreatment(dialog: Locator, application = treatedOn, product
 }
 
 async function saveFollowup(page: Page, dialog: Locator) {
+  await dialog.getByLabel(/^Intervenant/).fill("Camille");
   const sent = page.waitForResponse(response => response.url().endsWith("/api/entries") && response.request().method() === "POST");
   await dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true }).click();
   const response = await sent;
@@ -134,7 +135,7 @@ test("mobile cafards follow-up after a newer positive checklist keeps its treatm
   expect(saved.detectedOn).toBe(detectedOn);
   expect(saved.treatedOn).toBe(treatedOn);
   expect(saved.product).toBe("Gel");
-  expect(saved.actor).toBe("Direction");
+  expect(saved.actor).toBe("Camille");
   const after = await state(page);
   expect(after.issues).toHaveLength(0);
   expect(after.workEvents).toHaveLength(2);
@@ -268,12 +269,13 @@ test("a blocked cafard request cannot be rewritten through draft reload or dupli
   let submissions = 0;
   page.on("request", request => { if (new URL(request.url()).pathname === "/api/entries" && request.method() === "POST") submissions++; });
   await page.reload();
-  const dialog = await openFollowup(page);
-  await expect(dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true })).toBeDisabled();
-  await dialog.getByRole("button", { name: reloadLabel, exact: true }).click();
-  await expect(dialog.getByRole("alert").filter({ hasText: "Cette demande est déjà dans les envois en attente." })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true })).toBeDisabled();
-  await expect(dialog.getByLabel("Observations", { exact: true })).toHaveValue(brokenDraft.notes);
+  await expect(page.getByRole("button", { name: "Comparer les versions" })).toBeVisible();
+  await page.getByRole("article", { name: `Chambre ${room}`, exact: true }).getByRole("button", { name: "Vérifier", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /Vérifier l’envoi · Cafards/ });
+  await expect(dialog).toContainText(brokenDraft.notes);
+  await expect(dialog.getByRole("button", { name: "Confirmer une nouvelle modification" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: reloadLabel, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true })).toHaveCount(0);
   expect(await storedDraft(page)).toEqual(brokenDraft);
   const stored = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {

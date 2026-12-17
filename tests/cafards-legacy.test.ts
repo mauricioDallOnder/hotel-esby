@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createId, type Event, type Issue } from "../lib/domain";
+import { cafardCases, cafardTreatmentReminder } from "../lib/cafards";
 import { cafardSeedsFromIssues } from "../lib/cafardsLegacy";
 
 const event = (note: string, at = "2025-06-02T10:00:00.000Z"): Event => ({
@@ -66,11 +67,17 @@ test("only an explicit negative cafard check resolves a case and later persisten
   assert.equal(present.resolvedOn, null);
   assert.equal(present.updatedOn, "2025-06-04");
   assert.equal(present.treatedOn, "2025-06-02");
+  assert.equal(present.recurrenceCount, 1);
+  assert.equal(present.historicalTreatedOn, true);
+  assert.equal(present.episodeStartedOn, "2025-06-04");
 });
 
 test("planned or explicitly unperformed applications remain unknown", () => {
   for (const note of ["Application du produit prévue demain.", "Application de gel non réalisée.",
-    "Pas d’application de gel.", "Gel non appliqué."]) {
+    "Pas d’application de gel.", "Gel non appliqué.", "Gel jamais appliqué.", "Application de gel annulée.",
+    "Le produit n’a jamais été pulvérisé.", "Aucune application de gel.", "Application de gel reportée.",
+    "Application de gel impossible.", "En attente d’application du produit.", "Prévoir une application de gel.",
+    "Le produit sera appliqué.", "L’application du produit n’a pas eu lieu.", "Gel jamais appliqué contre les cafards."]) {
     const [record] = cafardSeedsFromIssues([issue({ history: [event(note)] })]);
     assert.equal(record.treatedOn, null, note);
     assert.equal(record.product, "", note);
@@ -81,6 +88,57 @@ test("planned or explicitly unperformed applications remain unknown", () => {
   const [unknownProduct] = cafardSeedsFromIssues([issue({ history: [event("Produit appliqué.")] })]);
   assert.equal(unknownProduct.treatedOn, "2025-06-02");
   assert.equal(unknownProduct.product, "");
+  const [confirmed] = cafardSeedsFromIssues([issue({ history: [event("On a appliqué le gel.")] })]);
+  assert.equal(confirmed.treatedOn, "2025-06-02");
+});
+
+test("les observations contradictoires restent à vérifier jusqu’à une décision explicite", () => {
+  for (const note of [
+    "Aucun cafard dans la salle de bains, mais des cafards sont toujours présents près du frigo.",
+    "Aucun cafard dans la salle de bains et des cafards sont présents près du frigo.",
+    "Application de gel à confirmer.",
+    "Blattes près du frigo. Pas de blattes dans le couloir.",
+    "Aucun cafard détecté ?",
+    "Gel appliqué ?",
+  ]) {
+    const source = issue({ history: [event(note)] }), before = structuredClone(source);
+    const seeds = cafardSeedsFromIssues([source]);
+    const record = cafardCases([], [], seeds)[0];
+    assert.equal(record.status, "a_verifier");
+    assert.equal(record.needsReview, true);
+    assert.equal(record.resolvedOn, null);
+    assert.equal(record.lastDetectedOn, source.date);
+    assert.equal(record.notes, note);
+    assert.equal(cafardTreatmentReminder(record, "2026-12-01"), null);
+    const [reviewed] = cafardCases([], [{
+      type: "createWorkEvent", id: createId(), kind: "cafardFollowup", room: "101", targetId: "101",
+      cafardStatus: "resolu", resolvedOn: "2026-12-01", date: "2026-12-01", occurredAt: "2026-12-01T10:00:00Z",
+      expectedRevision: 0, actor: "Test", notes: "Contrôle terminé.",
+    }], seeds);
+    assert.equal(reviewed.needsReview, false);
+    assert.equal(reviewed.status, "resolu");
+    assert.deepEqual(source, before);
+  }
+});
+
+test("les résultats opposés le même jour demandent une vérification quand l’ordre est inconnu", () => {
+  const positive = event("Cafards encore présents.", "2025-06-02T11:00:00Z");
+  for (const at of ["2025-06-02", positive.at]) {
+    const negative = event("Aucun cafard.", at);
+    for (const history of [[negative, positive], [positive, negative]]) {
+      const [record] = cafardSeedsFromIssues([issue({ history })]);
+      assert.equal(record.needsReview, true);
+      assert.equal(record.resolvedOn, null);
+      assert.equal(record.recurrenceCount, 0);
+      assert.ok(record.notes.includes(positive.note) && record.notes.includes(negative.note));
+    }
+  }
+  const [timed] = cafardSeedsFromIssues([issue({ history: [positive, event("Aucun cafard.", "2025-06-02T10:00:00Z")] })]);
+  assert.equal(timed.recurrenceCount, 1);
+  assert.equal(timed.needsReview, false);
+  const [mixed] = cafardSeedsFromIssues([issue({ history: [positive, event("Aucun cafard. Robinet réparé.", "2025-06-02")] })]);
+  assert.ok(mixed.notes.includes(positive.note) && mixed.notes.includes("Aucun cafard."));
+  assert.doesNotMatch(mixed.notes, /Robinet/);
 });
 
 test("unknown dates and conditional absence stay unknown without a fabricated detection or resolution", () => {

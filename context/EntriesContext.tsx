@@ -11,7 +11,7 @@ import { buildRecoveredLaundryEntry, inspectLaundryRecovery, sameLaundryRecovery
 import { LaundryRecoveryDialog } from "@/components/LaundryRecoveryDialog";
 import { EntryRecoveryDialog, type EntryRecoveryAction } from "@/components/EntryRecoveryDialog";
 import { RoomInspectionDialog } from "@/components/RoomInspectionDialog";
-import { buildRecoveredWorkEntry, inspectEntryRecovery, isCompleteEntryReceipt, pendingEntryLabel, recoveryStateIdentity, type EntryRecoveryReview } from "@/lib/entryRecovery";
+import { recoveredWorkRequest, inspectEntryRecovery, isCompleteEntryReceipt, pendingEntryLabel, recoveryStateIdentity, type EntryRecoveryReview } from "@/lib/entryRecovery";
 import { validateRoomIssuePlan } from "@/lib/roomIssueMatching";
 
 type Context = { pending: Pending[]; ready: boolean; online: boolean; working: boolean; storageError: string; enqueue: (entry: Entry) => Promise<void>; retry: () => void; reviewLaundry: (id: string) => void; reviewPending: (id: string) => void; removeAbsence: (id: string) => Promise<void>; status: React.ReactNode };
@@ -77,7 +77,7 @@ export function EntriesProvider({ children, onSaved, onDelete, readRecoveryState
               await holdBranch(item, "legacy");
               continue;
             }
-            const blocker = pendingBlocker(item.entry, await deviceStore<Pending[]>("all"));
+            const blocker = pendingBlocker(item.entry, await deviceStore<Pending[]>("all"), item.cafardRecovery);
             if (blocker) {
               await holdBranch({ ...item, blockedBy: blocker.entry.id, error: "Une demande précédente doit être vérifiée avant cet envoi." }, "dependency");
               continue;
@@ -287,9 +287,9 @@ export function EntriesProvider({ children, onSaved, onDelete, readRecoveryState
         if (recoveryStateIdentity(lockedReview) !== recoveryStateIdentity(review))
           throw new Error("Une autre demande de ce suivi a changé. Vérifiez à nouveau la liste.");
         if (action === "replace") {
-          const entry = buildRecoveredWorkEntry(review, items, { id: createId(), at: new Date().toISOString(), date: today() });
+          const replacement = recoveredWorkRequest(lockedReview, items, { id: createId(), at: new Date().toISOString(), date: today() });
           await deviceStoreBatch([
-            { action: "put", key: "queue:" + entry.id, value: { entry, protocol: 2, attempted: false, queuedAt: Date.now() } satisfies Pending },
+            { action: "put", key: "queue:" + replacement.entry.id, value: replacement },
             { action: "delete", key: "queue:" + id },
           ]);
           setNotice("Nouvelle modification conservée, en attente d’envoi.");
@@ -365,7 +365,7 @@ export function EntriesProvider({ children, onSaved, onDelete, readRecoveryState
       <DialogContent dividers><Stack spacing={2}>
         {!pending.length && <Typography>Tous les envois ont été confirmés.</Typography>}
         {pending.map(item => <Stack key={item.entry.id} spacing={0.75} sx={{ p: 1.5, border: "1px solid", borderColor: "divider", borderRadius: 2, overflowWrap: "anywhere" }}>
-          <Typography variant="subtitle2">{pendingEntryLabel(item.entry)}</Typography>
+          <Typography variant="subtitle2">{pendingEntryLabel(item.entry, pending)}</Typography>
           <Typography variant="body2" color={item.blocked ? "warning.main" : "text.secondary"}>{item.blocked ? "Envoi à vérifier" : "En attente de confirmation"}</Typography>
           {item.error && <Typography variant="body2">{item.error}</Typography>}
           {item.blocked && <Button variant="outlined" onClick={() => reviewPending(item.entry.id)} sx={{ minHeight: 44, alignSelf: "flex-start" }}>Vérifier et résoudre</Button>}

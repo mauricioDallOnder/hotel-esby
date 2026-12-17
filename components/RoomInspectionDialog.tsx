@@ -6,8 +6,9 @@ import { useEntries } from "@/context/EntriesContext";
 import { createId, displayDate, issueResponsible, statuses, today, type Issue } from "@/lib/domain";
 import { cafardCases, cafardStatusLabels, cafardTreatmentReminder } from "@/lib/cafards";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
+import { isCafardOnlyIssue } from "@/lib/issueCategory";
 import { microwaveFunctionCheck as microwaveCheck, normalizeRoomDraft, roomCheckResultLabel, roomChecks, roomEntrySchema, roomFindings, roomIssue, roomProblems, type ExtraProblem, type RoomCheckKey, type RoomEntry } from "@/lib/rooms";
-import { canLinkRoomIssue, inspectionFindingItem, isCafardTechnicalReport, linkableRoomIssueFindings, matchesRoomFinding, openRoomIssues, planRoomIssue } from "@/lib/roomIssueMatching";
+import { canLinkRoomIssue, inspectionFindingItem, linkableRoomIssueFindings, matchesRoomFinding, openRoomIssues, planRoomIssue } from "@/lib/roomIssueMatching";
 import type { InventoryKind } from "@/lib/inventory";
 import { extraProblemPresets, problemPresetsForCheck } from "@/lib/problemPresets";
 import { preparePhotos } from "@/lib/photos";
@@ -106,9 +107,10 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
   const [repairKey, setRepairKey] = useState("");
   const [showMetadata, setShowMetadata] = useState(false);
   const [inventoryNotice, setInventoryNotice] = useState("");
-  const known = useMemo(() => openRoomIssues(issues, room).filter(issue => !isCafardTechnicalReport(issue, "historical")), [issues, room]);
+  const known = useMemo(() => openRoomIssues(issues, room).filter(issue => !isCafardOnlyIssue(issue)), [issues, room]);
   const cafardCase = useMemo(() => cafardCases(history.filter(record => record.room === room), events.filter(event => event.room === room), cafardSeedsFromIssues(issues).filter(seed => seed.room === room))[0], [history, events, issues, room]);
   const cafardReminder = cafardCase ? cafardTreatmentReminder(cafardCase, day) : null;
+  const lastDetection = cafardCase?.lastDetectedOn ?? cafardCase?.detectedOn;
   const review: RoomEntry | undefined = value ? { ...value, condition: value.condition || "bon", carpet: value.carpet || "ok" } : undefined;
   const findings = review ? roomFindings(review) : [];
   const findingLabels = new Set(findings.flatMap(finding => {
@@ -345,12 +347,13 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
           </Box>}
           {cafardCase && <Alert severity={cafardCase.status === "resolu" ? "success" : cafardReminder?.due ? "warning" : "info"}>
             <Typography variant="subtitle2">Suivi des cafards déjà existant · {cafardStatusLabels[cafardCase.status]}</Typography>
-            {cafardCase.detectedOn && <Typography variant="body2">Détection : {displayDate(cafardCase.detectedOn)}</Typography>}
-            {cafardCase.treatedOn && <Typography variant="body2">Dernière application : {displayDate(cafardCase.treatedOn)}</Typography>}
-            {cafardReminder?.due && <Typography variant="body2" sx={{ fontWeight: 700 }}>Vérification après traitement à faire depuis le {displayDate(cafardReminder.dueOn)}.</Typography>}
+            {lastDetection && <Typography variant="body2">Dernière détection le {displayDate(lastDetection)}</Typography>}
+            {cafardCase.treatedOn && <Typography variant="body2">{cafardCase.historicalTreatedOn ? "Ancien traitement du" : "Dernière application le"} {displayDate(cafardCase.treatedOn)}</Typography>}
+            {cafardReminder && <Typography variant="body2" sx={{ fontWeight: cafardReminder.due ? 700 : 400 }}>
+              Vérification après traitement {cafardReminder.due ? "à faire depuis le" : "prévue le"} {displayDate(cafardReminder.dueOn)}.
+            </Typography>}
             <Typography variant="body2">{cafardCase.status === "resolu" ? "Une nouvelle détection rouvrira ce même suivi, en conservant son historique." : "Une nouvelle détection complétera ce même suivi, sans créer de doublon."}</Typography>
-            {cafardCase.treatedOn && cafardCase.status !== "resolu" && <Typography variant="body2">L’application du produit et l’étape du suivi seront conservées. La vérification après traitement reste à effectuer.</Typography>}
-            <Typography variant="caption">« Aucun » ne clôture pas le suivi : confirmez la résolution dans « Suivi des cafards ».</Typography>
+            {cafardCase.status !== "resolu" && <Typography variant="caption">Si vous choisissez « Aucun », confirmez aussi la résolution dans « Suivi des cafards » pour clore le suivi.</Typography>}
           </Alert>}
           {step === 0 && <>
             <InspectionInventory snapshot={snapshot} selected={value.inventoryEquipment} loading={!lookup} onChoose={chooseItem}

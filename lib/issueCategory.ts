@@ -26,3 +26,9 @@ export function findingKind(finding: FindingDetail): IssueKind {
   }
   return "technical";
 }
+
+export function isCafardOnlyIssue(issue: Issue): boolean {
+  return issue.roomFindingsActive !== false && issue.roomFindings?.length
+    ? issue.roomFindings.every(finding => findingKind(finding) === "cafards")
+    : standaloneIssueKind(issue) === "cafards";
+}

@@ -3,11 +3,12 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Alert, Box, Button, LinearProgress, Paper, Stack, Typography } from "@mui/material";
-import { AddRounded, ArrowForwardRounded, ChevronRightRounded, DescriptionOutlined, MeetingRoomOutlined } from "@mui/icons-material";
+import { AddRounded, ArrowForwardRounded, ChevronRightRounded, DescriptionOutlined, MeetingRoomOutlined, PestControlOutlined } from "@mui/icons-material";
 import { useAppContext } from "@/context/AppContext";
 import { issueResponsible, type Issue } from "@/lib/domain";
 import { cafardCases, cafardTreatmentReminder } from "@/lib/cafards";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
+import { isCafardOnlyIssue } from "@/lib/issueCategory";
 import { IssueBadges } from "@/components/HotelUI";
 import { IssueDialog } from "@/components/IssueDialog";
 import { RoomPriorities } from "@/components/RoomPriorities";
@@ -30,9 +31,11 @@ export default function DashboardPage() {
   const [view, setView] = useState<typeof filters[number]["id"]>("pending");
   const [limit, setLimit] = useState(6);
   const { rotation, day: date, availabilityStates, currentHistory, workEvents, hasPendingControls } = useRoomTour();
-  const cafardChecks = cafardCases(currentHistory, workEvents, cafardSeedsFromIssues(issues))
-    .filter(record => cafardTreatmentReminder(record, date)?.due);
-  const pending = issues.filter(issue => issue.status !== "resolu");
+  const seeds = cafardSeedsFromIssues(issues);
+  const linkedIssues = new Set(seeds.flatMap(seed => seed.sourceIssueIds));
+  const activeCafards = cafardCases(currentHistory, workEvents, seeds).filter(record => record.status !== "resolu");
+  const cafardChecks = activeCafards.filter(record => cafardTreatmentReminder(record, date)?.due);
+  const pending = issues.filter(issue => issue.status !== "resolu" && !(linkedIssues.has(issue.id) && isCafardOnlyIssue(issue)));
   const focus = pending.filter(filters.find(item => item.id === view)!.matches)
     .sort((a, b) => rank[a.priority] - rank[b.priority] || a.date.localeCompare(b.date));
   const counts = roomAvailabilityCounts(availabilityStates);
@@ -66,7 +69,7 @@ export default function DashboardPage() {
           <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
             Le produit a été appliqué il y a au moins 7 jours. Chambre{cafardChecks.length > 1 ? "s" : ""} : {cafardChecks.map(record => record.room).join(", ")}.
           </Typography>
-          <Button component={Link} href="/cafards" color="inherit" variant="outlined" sx={{ minHeight: 44 }}>
+          <Button component={Link} href="/cafards?etat=due" color="inherit" variant="outlined" sx={{ minHeight: 44 }}>
             Ouvrir le suivi des cafards
           </Button>
         </Stack>
@@ -114,6 +117,7 @@ export default function DashboardPage() {
       <Box component="nav" aria-label="Accès rapides" sx={{ display: "flex", flexWrap: "wrap", gap: { xs: 0, sm: 2 }, my: 1, justifyContent: { xs: "space-between", sm: "flex-start" } }}>
         {[
           { path: "/checklist", label: "Contrôler une chambre", icon: MeetingRoomOutlined },
+          { path: "/cafards", label: `Cafards · ${activeCafards.length} suivi${activeCafards.length > 1 ? "s" : ""} en cours`, icon: PestControlOutlined },
           { path: "/relatorios", label: "Préparer un rapport", icon: DescriptionOutlined },
         ].map(({ path, label, icon: Icon }) => <Button key={path} component={Link} href={path} startIcon={<Icon />} sx={{ fontSize: { xs: 13, sm: 14 }, px: { xs: 0.75, sm: 1.5 }, display: "inline-flex" }}>{label}</Button>)}
       </Box>

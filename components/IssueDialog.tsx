@@ -517,6 +517,6 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
       onSaved={() => { setEmbeddedIssue(null); setFeedback("Le suivi existant a été mis à jour. Votre nouvelle saisie est conservée."); }} />}
     {cafardDialog && <CafardFollowupDialog key={cafardDialog.room} record={cafardDialog}
       onClose={() => { setCafardDialog(null); setCafardMode(false); }}
-      onSaved={() => { setFeedback(`Suivi des cafards enregistré pour la chambre ${cafardDialog.room}.`); setCafardDialog(null); setCafardMode(false); }} />}
+      onSaved={() => { setFeedback(`Suivi des cafards conservé pour la chambre ${cafardDialog.room}. Vérifiez l’état des envois pour confirmer la synchronisation.`); setCafardDialog(null); setCafardMode(false); }} />}
   </>;
 }
