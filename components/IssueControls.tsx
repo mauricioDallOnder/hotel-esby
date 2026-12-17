@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Alert, Box, Button, Chip, Collapse, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { categories, priorities, statuses } from "@/lib/domain";
-import { occupancyLabels, type IssueFilters, type issueView } from "@/lib/issueView";
+import { issueSortOrder, occupancyLabels, type IssueFilters, type issueView } from "@/lib/issueView";
 import { roomGroups, rooms } from "@/lib/rooms";
 
 type Props = {
@@ -13,6 +13,10 @@ type Props = {
 const native = { select: { native: true }, inputLabel: { shrink: true } } as const;
 const grid = { display: "grid", gap: 1.25, gridTemplateColumns: { xs: "repeat(2,minmax(0,1fr))", md: "repeat(4,minmax(0,1fr))" } };
 const statusChoices = { ouvert: statuses.ouvert, en_cours: statuses.en_cours, resolu: statuses.resolu, all: "Toutes" };
+const sortLabels = {
+  recent: "Plus récentes d’abord", priority: "Priorité, puis ancienneté",
+  oldest: "Plus anciennes d’abord", updated: "Dernières interventions",
+};
 export function IssueControls({ filters, view, changed, onChange, onReset }: Props) {
   const [advanced, setAdvanced] = useState(false);
   const { shortcuts, filtered } = view;
@@ -85,8 +89,7 @@ export function IssueControls({ filters, view, changed, onChange, onReset }: Pro
     <Stack direction="row" spacing={1} sx={{ justifyContent: "space-between", alignItems: "center", py: 0.5 }}>
       <Typography variant="body2" role="status">{filtered.length} {filtered.length === 1 ? "anomalie" : "anomalies"}</Typography>
       <TextField select size="small" label="Trier par" value={filters.sort} onChange={event => onChange({ sort: event.target.value as IssueFilters["sort"] })} sx={{ minWidth: 0, maxWidth: { xs: "62%", sm: "100%" } }}>
-        <MenuItem value="priority">Priorité, puis ancienneté</MenuItem><MenuItem value="oldest">Plus anciennes d’abord</MenuItem>
-        <MenuItem value="recent">Plus récentes d’abord</MenuItem><MenuItem value="updated">Dernières interventions</MenuItem>
+        {issueSortOrder(filters.kind).map(sort => <MenuItem key={sort} value={sort}>{sortLabels[sort]}</MenuItem>)}
       </TextField>
     </Stack>
   </Stack>;

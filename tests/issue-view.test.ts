@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createId, today, type Issue } from "../lib/domain";
-import { defaultIssueFilters, issueAge, issueShortcuts, lastIntervention, selectIssues, type IssueFilters } from "../lib/issueView";
+import { defaultIssueFilters, issueAge, issueFiltersFor, issueShortcuts, lastIntervention, selectIssues, type IssueFilters } from "../lib/issueView";
 
 const issue = (patch: Partial<Issue> = {}): Issue => ({ id: createId(), version: 1, title: "Éclairage défectueux", location: "Chambre 204", description: "Ampoule de la salle de bain", category: "Électricité", priority: "normale", status: "ouvert", assignee: "", reportedBy: "Marie", date: "2026-10-10", createdAt: "2026-10-10T10:00:00Z", updatedAt: "2026-10-10T10:00:00Z", photoId: null,
   history: [{ at: "2026-10-10T10:00:00Z", actor: "Marie", note: "Anomalie signalée.", status: "ouvert", priority: "normale", assignee: "" }], ...patch });
@@ -14,13 +14,15 @@ test("anomaly search ignores accents and word order, includes interventions and 
   assert.deepEqual(selectIssues([a, b], { ...defaultIssueFilters, query: "eclairage introuvable" }), []);
 });
 
-test("default ordering prioritizes urgent older reports and the recent option breaks ties by creation time", () => {
+test("technical issues start with the newest reports, while the general and clutter lists retain priority order", () => {
   const a = issue({ priority: "haute", date: "2026-10-16", createdAt: "2026-10-16T09:00:00Z" });
   const b = issue({ priority: "haute", date: "2026-10-01", createdAt: "2026-10-01T10:00:00Z" });
   const c = issue({ priority: "critique" });
   const d = issue({ priority: "critique", status: "resolu", date: "2026-10-17", createdAt: "2026-10-17T10:00:00Z" });
   const e = issue({ priority: "normale", date: "2026-10-16", createdAt: "2026-10-16T15:00:00Z" });
   const source = [a, b, c, d, e];
+  assert.deepEqual(selectIssues(source, issueFiltersFor("technical")).map(i => i.id), [e.id, a.id, c.id, b.id]);
+  assert.equal(issueFiltersFor("room_clutter").sort, "priority");
   assert.deepEqual(selectIssues(source, defaultIssueFilters).map(i => i.id), [c.id, b.id, a.id, e.id]);
   assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, status: "all", sort: "recent" }).map(i => i.id), [d.id, e.id, a.id, c.id, b.id]);
   assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, sort: "priority" }).map(i => i.id), [c.id, b.id, a.id, e.id]);

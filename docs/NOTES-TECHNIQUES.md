@@ -813,11 +813,11 @@ atualização do Apps Script e preserva a exportação existente de quartos livr
 - Filtros por estado e prioridade em um toque, atalhos para pendências críticas
   e sem responsável, busca sem acentos que também encontra notas das intervenções.
   Números de quarto são pesquisados por inteiro: `204` não encontra `1204`.
-- Anomalias ordenadas por padrão da data do constat mais recente à mais antiga;
-  no mesmo dia, o registro criado por último aparece primeiro. O filtro de período
-  fica sempre visível e inclui as datas de início e fim, ambas opcionais.
-  Categoria e responsável não atribuído continuam nos filtros avançados; também
-  é possível escolher a ordenação por antiguidade, prioridade ou última atualização.
+- Em **Problèmes techniques**, a primeira opção de **Trier par** é **Plus récentes
+  d’abord**. Ela vale ao abrir a lista e ao limpar os filtros. No mesmo dia, o
+  registro criado por último aparece primeiro. A segunda opção, **Priorité, puis
+  ancienneté**, continua sendo o padrão de **Interventions** e **Chambres
+  encombrées**. As datas de início e fim ficam em **Filtres avancés**.
 - Cartões compactos com local, idade do signalement, responsável e último acompanhamento.
   Fotos são carregadas ao abrir a galeria; a lista mostra 24 registros por vez.
 - Ao abrir um acompanhamento como Direction, estado, autor da intervenção e nota ficam

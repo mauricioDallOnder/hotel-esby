@@ -7,7 +7,7 @@ import Add from "@mui/icons-material/Add";
 import { useAppContext } from "@/context/AppContext";
 import { statuses, type Issue } from "@/lib/domain";
 import { indexReportPhotos } from "@/lib/reportPhotos";
-import { defaultIssueFilters, issueView, type IssueFilters } from "@/lib/issueView";
+import { issueFiltersFor, issueSortOrder, issueView, type IssueFilters } from "@/lib/issueView";
 import { issueKindLabels } from "@/lib/issueCategory";
 import { EmptyState } from "@/components/HotelUI";
 import { IssueCard } from "@/components/IssueCard";
@@ -35,7 +35,7 @@ function IssueSelection({ roomCondition }: { roomCondition: boolean }) {
   const room = rooms.find(number => number === params.get("chambre")) || "";
   const view = params.get("vue");
   const dashboard = !roomCondition && (view === "pending" || view === "critical" || view === "ongoing");
-  const start: IssueFilters = { ...defaultIssueFilters, kind: roomCondition ? "room_clutter" : dashboard ? "all" : "technical", room,
+  const start: IssueFilters = { ...issueFiltersFor(roomCondition ? "room_clutter" : dashboard ? "all" : "technical"), room,
     ...(dashboard && view === "critical" && { priority: "critique" }),
     ...(dashboard && view === "ongoing" && { status: "en_cours" }) };
   return <IssueList key={JSON.stringify(start)} start={start} roomCondition={roomCondition} />;
@@ -50,7 +50,7 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
   const recurrences = useMemo(() => recurrenceIndex(issues), [issues]);
   const excludedCafards = useMemo(() => new Set(cafardSeedsFromIssues(issues).flatMap(seed => seed.sourceIssueIds)), [issues]);
   const photosFor = useMemo(() => indexReportPhotos({ roomInspections }, day), [roomInspections, day]);
-  const initialFilters: IssueFilters = { ...defaultIssueFilters, kind: roomCondition ? "room_clutter" : "technical" };
+  const initialFilters = issueFiltersFor(roomCondition ? "room_clutter" : "technical");
   const [filters, setFilters] = useState<IssueFilters>(start);
   const [limit, setLimit] = useState(24);
   const [dialog, setDialog] = useState<{ issue?: Issue; draft?: ActiveIssueDraft } | null>(null);
@@ -90,6 +90,9 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
     setDialog({ issue: record, draft });
   }
   function change(patch: Partial<IssueFilters>) { setFilters(current => ({ ...current, ...patch })); setLimit(24); }
+  function changeKind(kind: "all" | "technical") {
+    if (kind !== filters.kind) change({ kind, sort: issueSortOrder(kind)[0] });
+  }
   function reset() { setFilters(initialFilters); setLimit(24); }
   const view = useMemo(() => issueView(issues, filters, { availability, excludedCafards, recurrences }),
     [issues, filters, availability, excludedCafards, recurrences]);
@@ -115,9 +118,9 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
         <Button color="inherit" onClick={() => resumeDraft(draft)}>Reprendre le brouillon</Button>
       </Alert>)}
       {start.kind === "all" && <Stack direction="row" useFlexGap role="group" aria-label="Filtrer par type de problème" sx={{ flexWrap: "wrap", gap: 1 }}>
-        <Chip label="Interventions" onClick={() => change({ kind: "all" })}
+        <Chip label="Interventions" onClick={() => changeKind("all")}
           aria-pressed={filters.kind === "all"} color={filters.kind === "all" ? "primary" : "default"} />
-        <Chip label={issueKindLabels.technical} onClick={() => change({ kind: "technical" })}
+        <Chip label={issueKindLabels.technical} onClick={() => changeKind("technical")}
           aria-pressed={filters.kind === "technical"} color={filters.kind === "technical" ? "primary" : "default"} />
       </Stack>}
       <IssueControls filters={filters} view={view} onChange={change} onReset={reset} changed={changed} />
