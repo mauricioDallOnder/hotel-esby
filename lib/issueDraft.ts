@@ -1,4 +1,4 @@
-import { createId, issueResponsible, today, type Command, type Issue, type IssueFields, type Status } from "./domain";
+import { activeIssueFields, createId, issueResponsible, today, type Command, type Issue, type IssueFields, type Status } from "./domain";
 import { issueFindingStates, type FindingDetail, type FindingState } from "./issueFindings";
 
 export type IssueDefaults = { title?: string; location?: string; actor?: string; priority?: IssueFields["priority"]; date?: string };
@@ -43,8 +43,6 @@ export function freshIssueDraft(issue?: Issue, defaults?: IssueDefaults): IssueD
   const fields: IssueFields = { title: issue?.title || defaults?.title || "", location: issue?.location || defaults?.location || "",
     category: issue?.category || "Plomberie", priority: issue?.priority || defaults?.priority || "normale",
     description: issue?.description || "", assignee: issue ? issueResponsible(issue) : "",
-    ...(issue?.technician && { technician: issue.technician }),
-    ...(issue?.repairBy && { repairBy: issue.repairBy }),
     ...(issue?.problemType ? { problemType: issue.problemType } : {}) };
   const date = defaults?.date || today(), actor = issue ? "" : defaults?.actor || "";
   return { id: issue?.id || createId(), commandId: createId(), expectedVersion: issue?.version,
@@ -65,7 +63,7 @@ export function issueDraftIsStale(draft: IssueDraft, issue?: Issue) {
 /** An uncertain request is retried byte-for-byte, never rebuilt from later form edits. */
 export function issueDraftCommand(draft: IssueDraft, issue?: Issue): Command {
   if (draft.attempt) return draft.attempt;
-  const fields = { ...draft.fields, description: draft.fields.problemType && draft.fields.problemType !== "other" && !draft.fields.description.trim() ? draft.fields.title : draft.fields.description,
+  const fields = { ...activeIssueFields(draft.fields), description: draft.fields.problemType && draft.fields.problemType !== "other" && !draft.fields.description.trim() ? draft.fields.title : draft.fields.description,
     assignee: issue ? issueResponsible(issue) : draft.actor.trim() };
   const distinction = draft.distinctFromIssueIds.length ? { distinctFromIssueIds: draft.distinctFromIssueIds, distinctReason: draft.distinctReason } : {};
   if (draft.expectedVersion !== undefined) return { type: "updateIssue", id: draft.id, commandId: draft.commandId, version: draft.expectedVersion,

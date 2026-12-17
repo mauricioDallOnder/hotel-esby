@@ -22,7 +22,7 @@ test("without the coverage panel the tour, floor filters and PDF still work on m
   const save = await page.request.post("/api/entries", { headers: { "X-Entry-Schema": "2" }, data: inspection });
   expect(save.status(), await save.text()).toBe(200);
   await page.goto("/checklist");
-  await expect(page.getByText("1 / 20", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 / 25", { exact: true })).toBeVisible();
   await expect(page.getByText("Couverture par étage")).toHaveCount(0);
   const floor = page.getByRole("region", { name: "1er étage", exact: true });
   const card = floor.getByRole("article", { name: "Chambre 114", exact: true });
@@ -36,7 +36,7 @@ test("without the coverage panel the tour, floor filters and PDF still work on m
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   await page.getByRole("button", {name: "Imprimer le checklist (PDF)"}).click();
   const print = page.getByRole("dialog", {name: "Imprimer le checklist des chambres"});
-  await print.getByRole("radio", {name: "Feuille de tournée du jour (19)"}).check();
+  await print.getByRole("radio", {name: "Feuille de tournée du jour (24)"}).check();
   const download = page.waitForEvent("download");
   await print.getByRole("button", {name: "Télécharger le PDF"}).click();
   expect((await download).suggestedFilename()).toBe(`tournee-chambres-${inspection.date}.pdf`);

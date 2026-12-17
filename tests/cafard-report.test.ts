@@ -106,7 +106,7 @@ test("the pending list and management report use the actual room status of a leg
   assert.equal(reportRows(state, "daily", "2026-11-18", "all").length, 0);
   const [resolved] = reportRows(state, "monthly", "2026-11", "cafards");
   assert.match(resolved.description, /Résolu le 18\/11\/2026 · Camille/);
-  assert.equal(reportRows(state, "monthly", "2026-12", "cafards").length, 0);
+  assert.equal(reportRows(state, "monthly", "2026-12", "cafards")[0].cafard?.status, "resolu");
   assert.equal(reportPeriodEnd("monthly", "2026-11", "2026-11-12"), "2026-11-12");
 });
 
@@ -123,7 +123,7 @@ test("a recurrence uses the new detection date and photos, including after a sam
     assert.equal(row.cafard?.dueOn, null);
     assert.match(row.description, /Récidive le 09\/11\/2026/);
     assert.match(row.description, /Application antérieure le 07\/11\/2026 · Gel/);
-    assert.deepEqual(row.photos?.map(photo => photo.photoId), ["new"]);
+    assert.deepEqual(row.photos?.map(photo => photo.photoId), scope === "cafards" ? [] : ["new"]);
   }
 });
 
@@ -134,7 +134,7 @@ test("management reports separate rooms from shared areas and keep unrelated rep
   const treatment = followup({ targetId: "205", room: "205", cafardStatus: "traite", resolvedOn: null, notes: "Gel." });
   const state = { issues: [mixed, common], inspections: [], workEvents: [followup(), treatment] };
   const rows = reportRows(state, "monthly", "2026-11", "cafards");
-  assert.deepEqual(rows.map(row => row.issue.location), ["Chambre 205", "Chambre 202", "Chambre 203", "Hall"]);
+  assert.deepEqual(rows.map(row => row.issue.location), ["Chambre 202", "Chambre 203", "Chambre 205", "Hall"]);
   assert.doesNotMatch(rows.map(row => row.description).join("\n"), /Robinet/);
   assert.deepEqual(cafardReportSummary(rows).metrics.map(metric => metric.count), [2, 1, 0, 1]);
   assert.equal(cafardReportSummary(rows).other, 1);

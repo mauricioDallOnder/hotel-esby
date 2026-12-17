@@ -3,10 +3,6 @@ import { findingKind, standaloneIssueKind } from "./issueCategory";
 import type { IssueFinding } from "./issueFindings";
 import { issueRoom, normalizeIssueText } from "./roomIssueMatching";
 
-export function maintenanceDetails(issue: Issue) {
-  return { technician: issue.technician?.trim() || "", repairBy: issue.repairBy || "" };
-}
-
 export function eventStatus(event: Event, key?: string): Status {
   return event.status === "resolu" || !key ? event.status :
     event.findingStates?.find(state => state.key === key)?.status || event.status;

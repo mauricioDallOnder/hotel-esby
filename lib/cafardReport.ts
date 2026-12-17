@@ -1,5 +1,6 @@
 import { cafardCases, cafardStatusLabels, type CafardCase, type CafardStatus } from "./cafards";
-import { cafardVisit, compareVisits } from "./cafardVisits";
+import { cafardVisit } from "./cafardVisits";
+import { cafardReportHistory, type CafardReportEvent } from "./cafardHistory";
 import { cafardSeedsFromIssues } from "./cafardsLegacy";
 import { displayDate, issuePhotoIds, today, type Issue, type State, type Status } from "./domain";
 import { findingKind, isCafardOnlyIssue } from "./issueCategory";
@@ -14,6 +15,8 @@ export type CafardReportDetail = {
   dueOn: string | null;
   due: boolean;
   recurrent: boolean;
+  needsReview?: boolean;
+  history?: CafardReportEvent[];
 };
 
 /** The preview and PDF count rooms, never visits, tickets or photos. */
@@ -25,7 +28,7 @@ export function cafardReportSummary(rows: readonly ReportRow[]) {
       { label: "Suivis en cours", count: rooms.length - resolved },
       { label: "Vérifications à faire", count: rooms.filter(item => item.due).length },
       { label: "Chambres avec récidive", count: rooms.filter(item => item.recurrent).length },
-      { label: "Résolus sur la période", count: resolved },
+      { label: "Suivis résolus", count: resolved },
     ],
     other: rows.length - rooms.length,
   };
@@ -104,26 +107,28 @@ export function cafardReportRows(state: State, start: string, end: string, scope
     }
   }
 
+  const dedicated = scope === "cafards";
   const photosByRoom = new Map<string, ReportPhoto[]>();
-  for (const control of controls) {
+  for (const control of dedicated ? [] : controls) {
     const photos = photosByRoom.get(control.room) || [];
     issuePhotoIds(control).forEach((photoId, index) => photos.push({
       photoId, sourceId: control.id, index, collection: "roomInspections", date: control.date,
     }));
     photosByRoom.set(control.room, photos);
   }
-  const legacyPhotos = replacedIssueIds.size || mixedIssueIds.size ? indexReportPhotos(state, end) : undefined;
+  const legacyPhotos = !dedicated && replacedIssueIds.size ? indexReportPhotos(state, end) : undefined;
+  // cafardCases already returns one record per room in room-number order.
   const cases = cafardCases(controls, events, seeds).map(record => cafardVisit(record, end));
-  if (scope === "cafards") cases.sort(compareVisits);
   for (const { record, reminder } of cases) {
     const resolved = record.status === "resolu";
-    if (resolved && (scope === "all" || !record.resolvedOn || record.resolvedOn < start || record.resolvedOn > end)) continue;
+    if (!dedicated && resolved && (scope === "all" || !record.resolvedOn || record.resolvedOn < start || record.resolvedOn > end)) continue;
     if (!resolved && scope === "resolved") continue;
     const latest = record.history.find(item => item.id === record.lastEventId);
     const sources = sourcesByRoom.get(record.room) || [];
     const cafard: CafardReportDetail = {
       status: record.status, dueOn: reminder?.dueOn ?? null, due: reminder?.due ?? false,
       recurrent: (record.recurrenceCount ?? 0) > 0,
+      ...(dedicated && { history: cafardReportHistory(record, sources, end), needsReview: record.needsReview }),
     };
     const description = describeCase(record, cafard, sources, scope === "cafards");
     const title = `Cafards · Chambre ${record.room}`;
@@ -149,10 +154,8 @@ export function cafardReportRows(state: State, start: string, end: string, scope
       if (episode && (photo.date < episode || prior.has(photo.sourceId))) return;
       if (!photos.has(photo.photoId)) photos.set(photo.photoId, photo);
     }
-    for (const original of sources) {
-      // The mixed issue keeps its own gallery in the general report.
-      if (!replacedIssueIds.has(original.id) && !(scope === "cafards" && mixedIssueIds.has(original.id))) continue;
-      legacyPhotos!(original).forEach(attach);
+    if (legacyPhotos) for (const original of sources) {
+      if (replacedIssueIds.has(original.id)) legacyPhotos(original).forEach(attach);
     }
     photosByRoom.get(record.room)?.forEach(attach);
     rows.push({ issue, title, description, status, photos: [...photos.values()], cafard,

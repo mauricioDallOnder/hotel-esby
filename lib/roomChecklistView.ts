@@ -2,7 +2,7 @@ import type { Issue } from "./domain";
 import { defaultIssueFilters, selectIssues } from "./issueView";
 import { roomAvailabilityCounts, type RoomAvailabilityState } from "./roomAvailabilityView";
 import { hasObstructedHeater, issueRoom } from "./roomIssueMatching";
-import { daysSince, poorConditionFollowUpDays, type roomRotation } from "./roomRotation";
+import type { roomRotation } from "./roomRotation";
 import { searchRooms } from "./roomSearch";
 import { rooms, type RoomEntry, type RoomInspection } from "./rooms";
 
@@ -42,15 +42,14 @@ export function checklistView(input: {
   const { states, day, latest, rotation, issues, task, filter, roomType, typeFor } = input;
   const { groups, exact, related } = searchRooms(states, day, input.search, input.group);
   // Keep the alerts of vacant rooms visible without adding them to the progress or quota.
-  const followUps = new Set(rotation.priorityRooms);
+  const poorRooms = new Set(rotation.priorityRooms);
   for (const [room, observation] of latest) {
-    if (states.get(room)?.free && observation.condition === "mauvais" && daysSince(observation.date, day) >= poorConditionFollowUpDays)
-      followUps.add(room);
+    if (states.get(room)?.free && observation.condition === "mauvais" && observation.date <= day) poorRooms.add(room);
   }
   const tasks: Record<ChecklistTask, Set<string>> = {
     target: new Set(rotation.plan), due: new Set(rotation.due), partial: new Set(rotation.partialToday),
     done: new Set(rotation.done), deferred: new Set(input.deferred), cafards: input.activeCafards,
-    priority: new Set(rooms.filter(n => issues.get(n)?.urgency || followUps.has(n))),
+    priority: new Set(rooms.filter(n => issues.get(n)?.urgency || poorRooms.has(n))),
     problems: new Set(rooms.filter(n => issues.get(n)?.technical)),
     never: new Set(rotation.neverRooms), overdue: new Set(rotation.overdueRooms),
     uncovered: new Set([...rotation.neverRooms, ...rotation.overdueRooms, ...rotation.dueToday]),
@@ -73,5 +72,5 @@ export function checklistView(input: {
   const outsideTour = [...visible].filter(n => states.get(n)?.free);
   const visibleGroups = groups.map(group => ({ ...group, rooms: group.rooms.filter(n => visible.has(n) && !states.get(n)?.free) }))
     .filter(group => group.rooms.length);
-  return { visibleGroups, outsideTour, taskOptions, tasks, counts, visibleCount: visible.size, exact, related, followUps };
+  return { visibleGroups, outsideTour, taskOptions, tasks, counts, visibleCount: visible.size, exact, related, poorRooms };
 }

@@ -247,7 +247,7 @@ preservando o histórico sem reativar o lembrete do tratamento anterior.
 
 Os casos de cafards são acompanhados no menu próprio. Uma pane no teste de funcionamento
 de um refrigerador ou micro-ondas vinculado ao inventário abre ou atualiza o problema
-do aparelho identificado na visita. Mau estado afeta a rotação com o intervalo de quatro dias.
+do aparelho identificado na visita. Mesmo em mau estado, o quarto segue o intervalo de sete dias.
 
 ### Publicação desta atualização
 
@@ -502,35 +502,30 @@ O GitHub/Vercel não atualiza o Apps Script automaticamente. No modo local, os
 registros usam `data/hotel.json` e as inscrições usam o arquivo privado separado
 `data/laundry-notifications.json`; não há agendador automático nesse modo.
 
-## Rotação de quartos com cobertura e retorno em quatro dias
+## Rotação de 25 quartos por dia com intervalo de sete dias
 
 Em **Contrôle des chambres**, a tournée acompanha o último **controle completo**
-de cada quarto. Quartos sem um controle completo vêm primeiro; os demais seguem
-a data de controle pendente mais antiga. Um acompanhamento por **Mauvais état**
-recebe data de retorno quatro dias corridos após a última observação. Assim, os
-retornos frequentes não deixam os outros quartos permanentemente no fim da fila.
+de cada quarto. Quartos sem um controle completo vêm primeiro. Os demais voltam à
+fila sete dias corridos após o último controle completo, por ordem de vencimento.
+Em caso de empate, **Mauvais état** dá prioridade ao quarto.
 
-A tela mostra a cobertura no intervalo escolhido, o total a controlar, os
+A tela mostra a cobertura dos últimos sete dias, o total a controlar, os
 quartos sem controle completo e os controles atrasados. Os cartões distinguem
-um controle completo de uma visita parcial mais recente. **Suivis de mauvais état
-à venir** mostra os quartos que aguardam o prazo e a data de retorno de cada um.
-Uma visita parcial não renova a cobertura nem impede completar um checklist
-faltante ou vencido durante essa espera.
+um controle completo de uma visita parcial mais recente. Uma visita parcial
+mantém a data do último controle completo e permite retomar uma checklist pendente.
 
 **Voir toutes les chambres à contrôler** abre a fila inteira e limpa a pesquisa
 e o andar selecionados, para que nenhum quarto fique escondido por filtros.
 **Reporter à demain** conserva o rascunho e preenche a vaga do dia com o próximo
 quarto pendente. O quarto adiado continua visível e retorna à fila no dia seguinte.
 
-Ao atingir a meta, **Ajouter 5 chambres à la tournée** permite continuar com até
-cinco quartos adicionais; o botão ajusta essa quantidade se restarem menos quartos.
-A extensão vale somente para o dia atual, fica salva no aparelho e preserva a meta
-habitual. Em **Régler**, uma meta baixa recebe uma sugestão de ritmo que considera
-o intervalo normal e os retornos de quatro dias. É uma média por dia corrido;
-folgas, adiamentos e uma fila inicialmente atrasada podem exigir mais controles
-nos dias trabalhados.
+A meta fixa é de 25 quartos por dia. Quando há menos quartos pendentes, a lista
+mostra apenas esses quartos. Após a meta, é possível abrir outros quartos
+manualmente. O painel e a checklist ignoram antigos ajustes locais da meta,
+do intervalo e das visitas adicionais. Os adiamentos do dia são preservados.
+A folha de visita comporta a lista de 25 quartos em uma página A4.
 
-Quartos livres ficam fora da rotação; quartos com ocupação desconhecida continuam
+Quartos livres e em obras ficam fora da rotação. Quartos com ocupação desconhecida continuam
 incluídos. Controles completos aguardando envio contam provisoriamente e são
 identificados; envios bloqueados não contam como concluídos. Esta melhoria usa o
 histórico existente e não exige nova aba, migração da planilha ou atualização
@@ -657,7 +652,10 @@ estados preserva a data original. Uma aplicação de um episódio encerrado fica
 no histórico sem gerar prazo para uma nova detecção.
 
 O botão **Rapport** abre `/relatorios?scope=cafards`. A prévia e o PDF usam
-dados confirmados até a data de referência. Os casos com pelo menos uma
+dados confirmados até a data de referência, incluindo os casos já resolvidos.
+O PDF específico mostra por quarto a sequência de registros, datas, intervenções,
+autores e observações. As fotos continuam disponíveis nas fichas e ficam fora
+deste relatório. Os casos com pelo menos uma
 reincidência entram no indicador **Chambres avec récidive**. O filtro de
 reincidências frequentes na tela de visitas exige duas.
 
@@ -693,12 +691,13 @@ A versão do Apps Script que oferece `commitCafardFollowupV2` também confere
 se houve nova detecção desde a abertura do formulário. A tela de visitas e o
 relatório reutilizam esse contrato, as abas e o campo `actor` existentes.
 
-## Responsável pela anomalia
+## Registro das intervenções da equipe do hotel
 
-Ao sinalizar uma anomalia, preencha apenas **Signalé par**: essa pessoa passa a
-ser automaticamente a responsável. O campo separado **Responsable de
-l’intervention** foi retirado. Nas anomalias criadas pelo controle de quartos,
-o responsável é o inspetor que registrou o controle.
+Ao sinalizar uma anomalia, preencha **Signalé par**. Nas anomalias criadas pelo
+controle de quartos, o autor é o inspetor que registrou o controle. A equipe
+do hotel cuida dos reparos. A interface e o relatório de manutenção dispensam
+a atribuição de técnico e o prazo de reparo. Os campos antigos são preservados
+para compatibilidade. Os casos de cafards ficam no menu **Suivi des cafards**.
 
 Ao acrescentar um acompanhamento, **Intervention saisie par** identifica quem
 registrou aquela intervenção. Esse nome fica no histórico, sem substituir o
@@ -760,22 +759,10 @@ poignée de porte, estado geral, ménage, moquette, limpeza dos equipamentos,
 observações e fotos ficam no controle; isoladamente não geram anomalias.
 As observações e fotos podem complementar um dos problemas elegíveis.
 
-Um quarto cuja última observação indique **Mauvais état** recebe um retorno de
-acompanhamento **quatro dias corridos depois dessa observação**. Um controle em
-11/11, por exemplo, volta a ter prioridade por mau estado em 15/11. A fila começa
-pelos quartos sem controle completo e segue a data de vencimento mais antiga,
-considerando tanto o intervalo habitual quanto os retornos de quatro dias. Assim,
-um retorno recente não passa continuamente à frente de quartos há mais tempo
-atrasados. Em um empate de vencimento, o retorno por mau estado passa primeiro.
-
-Uma observação posterior em **Bon** ou **À revoir** retira o retorno por mau estado;
-uma nova observação em mau estado reinicia sua espera de quatro dias. Uma visita
-parcial não conclui o checklist nem apaga a necessidade de completar um controle
-já vencido. O intervalo habitual continua valendo, inclusive se configurado abaixo
-de quatro dias. A meta diária, os quartos já concluídos hoje, os adiamentos e a
-exclusão de envios bloqueados são respeitados. A cobertura mede controles completos
-dentro do intervalo, e os cartões distinguem o último controle completo de uma
-visita parcial mais recente.
+Um controle completo feito em 11/11 volta à fila em 18/11, inclusive quando a
+última observação indica **Mauvais état**. Uma observação posterior em **Bon**
+ou **À revoir** retira a indicação de prioridade. Se a visita for parcial, ela
+mantém a data prevista e deixa pendente qualquer controle ainda por concluir.
 
 **Implantação com Google Sheets:** além de publicar o aplicativo, copie o arquivo
 completo `google-apps-script/Code.gs` no projeto existente e publique uma nova
@@ -892,19 +879,17 @@ Le champ **État du mobilier et des équipements** utilise toujours la clé `dam
 - **Ferme-porte:** verificar presença e fechamento automático. Defeito ou ausência
   ficam registrados no controle, sem gerar anomalia automática. Quartos antigos mostram
   este campo como não informado; rascunhos antigos o recebem como não verificado.
-- **Rotação contínua** com meta inicial de 20 quartos por dia e intervalo alvo de 7 dias,
-  ambos ajustáveis em **Régler**. A seleção prioriza quartos sem controle completo
+- **Rotação contínua** com meta fixa de 25 quartos por dia e intervalo de 7 dias.
+  A seleção prioriza quartos sem controle completo
   e depois as datas de vencimento mais antigas. A tela e a folha de visita agrupam
-  os quartos selecionados por andar. Mau estado gera retorno após
-  quatro dias, sem monopolizar a fila à frente de controles mais atrasados. Os
-  empates respeitam o retorno por mau estado, a data do controle completo e o número
-  do quarto.
+  os quartos selecionados por andar. Mau estado serve de desempate entre quartos
+  com a mesma data de vencimento.
   Quartos com anomalias continuam na rotação. Controles completos aguardando envio
   contam provisoriamente; envios bloqueados e datas futuras não entram na rotação.
   Controles parciais não contam como concluídos, mas podem indicar mau estado.
   A meta diária conta quartos únicos. **Reporter à demain** mantém o rascunho sem
-  registrar uma inspeção e oferece o próximo quarto da fila. Preferências e reports
-  pertencem ao navegador/aparelho.
+  registrar uma inspeção e oferece o próximo quarto da fila. Os adiamentos ficam
+  no navegador do aparelho.
 - **Histórico:** consulta individual ou global, busca por quarto/inspector/texto,
   período, filtros, resumo dos constats, diferenças entre equipamentos, fotos sob
   demanda e estado real de sincronização. Horário da visita é preservado na fila.

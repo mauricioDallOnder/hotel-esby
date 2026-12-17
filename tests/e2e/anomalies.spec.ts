@@ -62,8 +62,8 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
   await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   const issues = [
     sample({ title: "Éclairage plafond", date: "2026-10-10", priority: "critique", assignee: "Technicien" }),
-    sample({ title: "Éclairage couloir", date: "2026-10-11", priority: "critique", reportedBy: "" }),
-    sample({ title: "Éclairage salle de bain", date: "2026-10-12", priority: "normale", reportedBy: "" }),
+    sample({ title: "Éclairage couloir", date: "2026-10-11", priority: "critique", status: "en_cours" }),
+    sample({ title: "Éclairage salle de bain", date: "2026-10-12", priority: "normale", status: "en_cours" }),
     sample({ priority: "critique", date: "2026-10-09" }),
     sample({ priority: "critique", date: "2026-10-13" }),
     sample({ priority: "critique", date: "2026-10-10", location: "Chambre 1204" }),
@@ -86,18 +86,18 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
   const shortcuts = page.getByRole("group", { name: "Vues rapides des anomalies" });
   const pending = shortcuts.getByRole("button", { name: /Non résolues/ });
   const critical = shortcuts.getByRole("button", { name: /Critiques ouvertes/ });
-  const unassigned = page.getByRole("button", { name: /Sans responsable/ });
+  const ongoing = shortcuts.getByRole("button", { name: /En cours/ });
   await expect(pending).toHaveText(/Non résolues\s*3$/);
   await expect(critical).toHaveText(/Critiques ouvertes\s*2$/);
-  await expect(unassigned).toHaveText(/Sans responsable\s*2$/);
+  await expect(ongoing).toHaveText(/En cours\s*2$/);
   await expect(shortcuts.getByRole("button", { pressed: true })).toHaveCount(0);
   await critical.click();
   await expect(critical).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("article")).toHaveCount(2);
   await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage plafond");
-  await unassigned.click();
+  await ongoing.click();
   await expect(critical).toHaveAttribute("aria-pressed", "false");
-  await expect(unassigned).toHaveAttribute("aria-pressed", "true");
+  await expect(ongoing).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("article")).toHaveCount(2);
   await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage couloir");
   await expect(page.getByRole("article").last()).toHaveAccessibleName("Chambre 204 · Éclairage salle de bain");
@@ -121,12 +121,14 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
 
 test("employee creates an anomaly with only the reporter name and keeps the consultation read-only", async ({ page }) => {
   expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
-  const title = `Responsable automatique ${crypto.randomUUID().slice(0, 8)}`;
+  const title = `Signalement ${crypto.randomUUID().slice(0, 8)}`;
   const location = "Chambre 231", reporter = "Élodie test";
   await page.goto("/anomalies");
   await page.getByRole("button", { name: "Signaler une anomalie", exact: true }).click();
   const creation = page.getByRole("dialog", { name: "Signaler une anomalie", exact: true });
   await expect(creation.getByLabel("Responsable de l’intervention")).toHaveCount(0);
+  await expect(creation.getByLabel(/Technicien|Réparation prévue/)).toHaveCount(0);
+  await expect(creation).not.toContainText(/responsable/i);
   await expect(creation.getByLabel(/^Signalé par\s*\*?$/)).toHaveCount(1);
   await creation.getByLabel(/^Titre\s*\*?$/).fill(title);
   await creation.getByLabel(/^Lieu précis\s*\*?$/).fill(location);
@@ -141,16 +143,15 @@ test("employee creates an anomaly with only the reporter name and keeps the cons
   const saved = state.issues.find((item: Issue) => item.title === title);
   expect(saved).toBeDefined();
   expect(saved.reportedBy).toBe(reporter);
-  expect(saved.assignee).toBe(reporter);
   expect(saved.history).toHaveLength(1);
   expect(saved.history[0].actor).toBe(reporter);
-  expect(saved.history[0].assignee).toBe(reporter);
 
   const card = page.getByRole("article", { name: `${location} · ${title}`, exact: true });
-  await expect(card.getByText(`Responsable : ${reporter}`, { exact: true })).toBeVisible();
+  await expect(card.getByText(`Signalé par · ${reporter}`, { exact: true })).toBeVisible();
   await card.getByRole("button", { name: "Consulter", exact: true }).click();
   const consultation = page.getByRole("dialog", { name: /Consulter l’anomalie/ });
-  await expect(consultation.getByText(`Responsable : ${reporter}`, { exact: true })).toBeVisible();
+  await expect(consultation.getByText(`Signalé par · ${reporter}`, { exact: true })).toBeVisible();
+  await expect(consultation).not.toContainText(/technicien|échéance|responsable/i);
   await expect(consultation.getByLabel(/^Titre\s*\*?$/)).toBeDisabled();
   await expect(consultation.getByLabel(/^Description du problème\s*\*?$/)).toBeDisabled();
   await expect(consultation.getByLabel("Responsable de l’intervention")).toHaveCount(0);
@@ -160,7 +161,7 @@ test("employee creates an anomaly with only the reporter name and keeps the cons
   await expect(consultation.getByText("La direction gère les interventions et les changements d’état.", { exact: true })).toBeVisible();
 });
 
-test("direction records an intervention under its author while the original reporter remains responsible", async ({ page }) => {
+test("direction records an intervention under its author and keeps the original reporter", async ({ page }) => {
   await page.request.post("/api/session", { data: { role: "direction", password: "test-direction" } });
   const id = crypto.randomUUID(), title = "Suivi rapide test";
   expect((await page.request.post("/api/hotel", { data: { type: "createIssue", id, date: today(), actor: "Marie", fields: { title, location: "Chambre 230", category: "Équipements", priority: "normale", description: "Store bloqué", assignee: "" } } })).ok()).toBeTruthy();
@@ -169,13 +170,12 @@ test("direction records an intervention under its author while the original repo
   await page.getByRole("button", { name: "Ouvrir le suivi", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /Suivi de l’anomalie/ });
   await expect(dialog.getByLabel(/^Titre\s*\*?$/)).toHaveCount(0);
-  await expect(dialog.getByText("Responsable : Marie", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Signalé par · Marie", { exact: true })).toBeVisible();
   await dialog.getByRole("radiogroup", { name: "État de résolution" }).getByRole("radio", { name: "Résolu", exact: true }).click();
   await expect(dialog.getByLabel("Votre nom")).toHaveCount(0);
   await expect(dialog.getByLabel("Responsable de l’intervention")).toHaveCount(0);
   await expect(dialog.getByLabel(/^Intervention saisie par\s*\*?$/)).toHaveValue("");
-  await dialog.getByLabel("Technicien chargé du suivi").fill("Paul");
-  await dialog.getByLabel("Réparation prévue le").fill(today());
+  await expect(dialog.getByLabel(/Technicien|Réparation prévue/)).toHaveCount(0);
   await dialog.getByLabel(/^Intervention saisie par\s*\*?$/).fill("Salima");
   await dialog.getByLabel(/^Travaux effectués \/ résolution\s*\*?$/).fill("Store réparé et testé");
   await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
@@ -186,31 +186,30 @@ test("direction records an intervention under its author while the original repo
   const state = await (await page.request.get("/api/hotel")).json();
   const saved = state.issues.find((item: Issue) => item.id === id);
   expect(saved.reportedBy).toBe("Marie");
-  expect(saved.assignee).toBe("Marie");
   expect(saved.history.at(-1).actor).toBe("Salima");
-  expect(saved.technician).toBe("Paul");
-  expect(saved.repairBy).toBe(today());
-  expect(saved.history.at(-1).assignee).toBe("Marie");
+  expect(saved.technician).toBeUndefined();
+  expect(saved.repairBy).toBeUndefined();
   expect(saved.history[0].actor).toBe("Marie");
   await expect(page.getByText(/Retrouvez-la avec le filtre Résolu/)).toBeVisible();
   await page.getByRole("group", { name: "Filtrer par état" }).getByRole("button", { name: "Résolu", exact: true }).click();
   await expect(page.getByRole("article").getByText("Store réparé et testé", { exact: true })).toBeVisible();
-  await expect(page.getByRole("article").getByText("Responsable : Marie", { exact: true })).toBeVisible();
+  await expect(page.getByRole("article").getByText("Signalé par · Marie", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Ouvrir le suivi", exact: true }).click();
   await expect(dialog.getByLabel(/^Intervention saisie par\s*\*?$/)).toHaveValue("");
   await dialog.getByRole("button", { name: "Historique (2)", exact: true }).click();
   await expect(dialog.getByText("Store réparé et testé", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Salima · Résolu", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Marie · À traiter", { exact: true })).toBeVisible();
-  await expect(dialog.getByText(/Responsable indiqué à cette date : Marie/)).toHaveCount(1);
+  await expect(dialog).not.toContainText(/technicien|échéance|responsable/i);
 });
 
 test("maintenance shows room type and occupation, combines filters and follows room and dashboard links", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.request.post("/api/session", { data: { role: "direction", password: "test-direction" } });
   const date = today();
-  const urgent = sample({ title: "Fuite sous le lavabo", location: "Chambre 305", priority: "critique", category: "Plomberie",
-    description: "Écoulement sous le siphon", technician: "Paul", repairBy: date });
+  const urgent = { ...sample({ title: "Fuite sous le lavabo", location: "Chambre 305", priority: "critique", category: "Plomberie",
+    description: "Écoulement sous le siphon" }), technician: "Paul", repairBy: date };
+  urgent.history = urgent.history.map(event => ({ ...event, technician: "Paul", repairBy: date, assignee: "Équipe de nuit" }));
   const other = sample({ location: "Chambre 201", title: "Éclairage du chevet", status: "en_cours" });
   const hall = sample({ location: "Accueil", title: "Prise murale", priority: "normale" });
   const works = { ...workReceipt({ type: "createWorkEvent", id: crypto.randomUUID(), kind: "roomAvailability", room: "305", targetId: "305",
@@ -224,15 +223,26 @@ test("maintenance shows room type and occupation, combines filters and follows r
   await expect(cards.first()).toHaveAccessibleName(urgent.location + " · " + urgent.title);
   await expect(cards.first()).toContainText("Double PMR");
   await expect(cards.first()).toContainText("En travaux");
-  await expect(cards.first()).toContainText("Échéance aujourd’hui");
+  await expect(cards.first()).toContainText("Signalé par · Marie");
+  await expect(cards.first()).not.toContainText(/Paul|technicien|échéance|responsable/i);
+  await expect(page.getByRole("group", { name: "Filtrer par type de problème" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /À voir aujourd’hui|Sans responsable/ })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Bilan PDF" })).toHaveAttribute("href", "/relatorios?scope=maintenance");
+  await cards.first().getByRole("button", { name: "Ouvrir le suivi" }).click();
+  const legacy = page.getByRole("dialog", { name: /Suivi de l’anomalie/ });
+  await legacy.getByRole("button", { name: "Historique (1)", exact: true }).click();
+  await expect(legacy.getByText("Marie · À traiter", { exact: true })).toBeVisible();
+  await expect(legacy).not.toContainText(/Paul|Équipe de nuit|technicien|échéance|responsable/i);
+  await legacy.getByRole("button", { name: "Annuler", exact: true }).click();
+  await expect(legacy).toHaveCount(0);
   for (const width of [1440, 320, 390]) {
     await page.setViewportSize({ width, height: 960 });
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
     await page.screenshot({ path: testInfo.outputPath("interventions-" + width + ".png") });
   }
-  await page.getByRole("button", { name: /À voir aujourd’hui/ }).click();
+  await page.getByRole("group", { name: "Vues rapides des anomalies" }).getByRole("button", { name: /En cours/ }).click();
   await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAccessibleName(other.location + " · " + other.title);
   await page.getByRole("button", { name: "Réinitialiser les filtres" }).click();
   const floor = page.getByRole("combobox", { name: "Étage", exact: true });
   await floor.selectOption("shared");
@@ -243,8 +253,8 @@ test("maintenance shows room type and occupation, combines filters and follows r
   await floor.selectOption({ label: "3e étage" });
   await expect(cards).toHaveCount(1);
   await page.getByRole("button", { name: "Filtres avancés" }).click();
-  await page.getByRole("combobox", { name: "Technicien" }).selectOption("Paul");
-  await page.getByRole("combobox", { name: "Échéance" }).selectOption("today");
+  await expect(page.getByRole("combobox", { name: /Technicien|Échéance/ })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Chambre", exact: true }).selectOption("305");
   await expect(cards).toHaveCount(1);
   await page.goto("/anomalies?chambre=201");
   await expect(cards).toHaveCount(1);

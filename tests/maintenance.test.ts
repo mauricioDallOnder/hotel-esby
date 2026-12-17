@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyCommand, authorizeCommand, createId, type Command, type Issue, type Status } from "../lib/domain";
+import { freshIssueDraft, issueDraftCommand } from "../lib/issueDraft";
 import { issueSnapshotAt } from "../lib/issueSnapshot";
 import { hasPendingRoomProblem } from "../lib/issueCategory";
 import { defaultIssueFilters, issueView, type IssueFilters } from "../lib/issueView";
@@ -21,21 +22,19 @@ function update(issue: Issue, date: string, status: Status, patch: Partial<Issue
 }
 const filters: IssueFilters = { ...defaultIssueFilters, kind: "technical" };
 
-test("manual corrections restore earlier room, wording, type, priority and assignment across multiple saved versions", () => {
+test("manual corrections restore earlier room, wording, type, priority and intervention author across multiple saved versions", () => {
   const first = create();
   const second = update(first, "2026-12-12", "en_cours", {
-    technician: "Karim", repairBy: day, priority: "critique", title: "Joint du lavabo",
+    priority: "critique", title: "Joint du lavabo",
   });
   const third = update(second, day, "resolu", {
-    location: "Chambre 202", description: "Joint réparé le 17", problemType: "other", technician: "Nina", repairBy: "",
+    location: "Chambre 202", description: "Joint réparé le 17", problemType: "other",
   });
   const saved = JSON.parse(JSON.stringify(third)) as Issue;
   const snapshot = issueSnapshotAt(saved, "2026-12-12");
   assert.equal(snapshot.unavailable, false);
-  assert.equal(snapshot.issue.technician, "Karim");
   assert.equal(snapshot.issue.title, second.title);
   assert.equal(snapshot.issue.priority, "critique");
-  assert.equal(snapshot.issue.repairBy, day);
   assert.equal(snapshot.issue.status, "en_cours");
   assert.equal(snapshot.issue.history.length, 2);
   const old = reportRows({ inspections: [], issues: [saved] }, "daily", start, "technical")[0];
@@ -50,9 +49,7 @@ test("manual corrections restore earlier room, wording, type, priority and assig
   assert.equal(saved.location, "Chambre 202");
   assert.equal(saved.reportedBy, "Alice");
   assert.equal(saved.assignee, "Alice");
-  assert.equal(saved.technician, "Nina");
   assert.equal(saved.history.at(-1)?.actor, "Luc");
-  assert.equal(saved.history.at(-1)?.technician, "Nina");
   const imported = update({ ...first, history: [], status: "en_cours" }, day, "resolu",
     { location: "Chambre 202", description: "Joint réparé le 17", priority: "normale" });
   const before = issueSnapshotAt(imported, start).issue;
@@ -62,14 +59,23 @@ test("manual corrections restore earlier room, wording, type, priority and assig
   assert.equal(before.description, first.description);
 });
 
-test("only management schedules repairs and an explicit deadline cannot predate the finding", () => {
+test("old assignment fields are ignored in edits and drafts while an exact retry keeps its original receipt", () => {
   const command: Command = { type: "createIssue", id: createId(), date: day, actor: "Alice",
     fields: { ...fields, technician: "Nina", repairBy: start } };
-  assert.throws(() => authorizeCommand("employe", command), /direction/);
-  assert.doesNotThrow(() => authorizeCommand("direction", command));
-  assert.throws(() => applyCommand({ issues: [], inspections: [] }, command, day + "T10:00:00Z"), /précéder/);
-  assert.throws(() => update(create(), day, "ouvert", { repairBy: "2026-10-01" }), /précéder/);
-  assert.throws(() => update(create(), day, "ouvert", { repairBy: "2026-12-32" }));
+  assert.doesNotThrow(() => authorizeCommand("employe", command));
+  const created = applyCommand({ issues: [], inspections: [] }, command, day + "T10:00:00Z").record as Issue;
+  assert.equal(created.technician, undefined);
+  assert.equal(created.repairBy, undefined);
+  const updated = update(created, day, "en_cours", { technician: "Luc", repairBy: start });
+  assert.equal(updated.technician, undefined);
+  assert.equal(updated.history.at(-1)?.repairBy, undefined);
+  assert.equal(updated.history.at(-1)?.actor, "Luc");
+  const draft = { ...freshIssueDraft(), fields: command.fields };
+  const clean = issueDraftCommand(draft);
+  assert.ok(clean.type === "createIssue");
+  assert.equal(clean.fields.technician, undefined);
+  assert.equal(clean.fields.repairBy, undefined);
+  assert.deepEqual(issueDraftCommand({ ...draft, attempt: command }), command);
 });
 
 test("a grouped card and its shortcut counts search within the same defect and show the actual selected status", () => {
@@ -108,22 +114,18 @@ test("dashboard excludes the mapped pest portion without hiding a pending room r
   assert.deepEqual(issueView([mixed, hall], defaultIssueFilters, context).filtered, [mixed, hall]);
 });
 
-test("queue keeps critical or due repairs, skips closed cases and combines floor, room, assignment and dates", () => {
-  const old = { ...create(), technician: "Nina", repairBy: start };
+test("floor, room, status and priority filters still combine for older records", () => {
+  const normal = { ...create(), technician: "Nina", repairBy: start };
   const urgent = { ...create(), priority: "critique" as const, location: "Chambre 305" };
-  const due = { ...create(), technician: "Nina", repairBy: day };
-  const later = { ...create(), repairBy: "2026-12-18" };
-  const source = [old, urgent, due, later, create(), { ...old, id: createId(), status: "resolu" as const }];
-  const select = (patch: Partial<IssueFilters>) => issueView(source, { ...filters, ...patch }, { day }).filtered;
-  assert.equal(select({ deadline: "queue" }).length, 3);
-  const queue = issueView(source, { ...filters, deadline: "queue" }, { day });
-  for (const shortcut of queue.shortcuts)
+  const ongoing = { ...create(), status: "en_cours" as const };
+  const source = [normal, urgent, ongoing, { ...normal, id: createId(), status: "resolu" as const }];
+  const select = (patch: Partial<IssueFilters>) => issueView(source, { ...filters, ...patch }).filtered;
+  for (const shortcut of issueView(source, filters).shortcuts)
     assert.equal(shortcut.count, select(shortcut.filters).length);
-  assert.deepEqual(select({ deadline: "overdue", technician: "Nina" }), [old]);
-  assert.deepEqual(select({ deadline: "today", floor: "2e étage", room: "201" }), [due]);
-  assert.deepEqual(select({ deadline: "upcoming" }), [later]);
-  assert.deepEqual(select({ floor: "3e étage", deadline: "none" }), [urgent]);
+  assert.deepEqual(select({ status: "en_cours", floor: "2e étage", room: "201" }), [ongoing]);
+  assert.deepEqual(select({ floor: "3e étage", priority: "critique" }), [urgent]);
   assert.equal(select({ floor: "3e étage", room: "201" }).length, 0);
+  assert.equal(select({ query: "Nina" }).length, 0);
 });
 
 test("repeated observations are not recurrences, reopening or reporting the same repaired item is", () => {

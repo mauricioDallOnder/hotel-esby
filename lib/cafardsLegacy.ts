@@ -66,6 +66,17 @@ function observationsIn(value = "", flagged = false) {
   };
 }
 
+/** Interpret a saved note consistently in the initial room state and its report history. */
+export function legacyCafardAssessment(note: string, flagged = false, title = "") {
+  const parts = clauses(note);
+  const assessment = observationsIn(title && !parts.some(text => pests.test(text)) ? title : note, flagged);
+  const treatments = assessment.needsReview ? [] : parts.filter(applied);
+  return {
+    ...assessment, applied: treatments.length > 0,
+    product: treatments.some(text => /\bgel\b/.test(text)) ? "Gel" : "",
+  };
+}
+
 type Observation = {
   date: string | null;
   at: string | null;
@@ -129,12 +140,10 @@ export function cafardSeedsFromIssues(issues: readonly Issue[]): CafardSeed[] {
       const at = instant(event.at);
       const observedOn = at ? today(new Date(at)) : day(event.at);
       if (!observedOn) continue;
-      const assessment = observationsIn(event.note);
-      const text = clauses(event.note), treatment = !assessment.needsReview && text.some(applied);
-      if (!treatment && !assessment.detected && !assessment.absent && !assessment.needsReview) continue;
+      const assessment = legacyCafardAssessment(event.note);
+      if (!assessment.applied && !assessment.detected && !assessment.absent && !assessment.needsReview) continue;
       group.observations.push({
         date: observedOn, at, sourceIssueId: issue.id, notes: event.note, ...assessment,
-        applied: treatment, product: treatment && text.some(value => applied(value) && /\bgel\b/.test(value)) ? "Gel" : "",
       });
     }
   }

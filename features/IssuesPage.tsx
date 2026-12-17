@@ -1,6 +1,5 @@
 "use client";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Alert, Box, Button, Chip, Stack, Typography } from "@mui/material";
@@ -24,10 +23,6 @@ import { rooms } from "@/lib/rooms";
 import { issueRoom } from "@/lib/roomIssueMatching";
 import { recurrenceIndex } from "@/lib/maintenance";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
-
-const CafardsPage = dynamic(() => import("@/features/CafardsPage"), {
-  loading: () => <Typography role="status">Chargement du suivi des cafards…</Typography>,
-});
 
 export default function IssuesPage({ roomCondition = false }: { roomCondition?: boolean }) {
   return <Suspense fallback={<Typography role="status">Chargement des interventions…</Typography>}>
@@ -53,7 +48,6 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
   const availability = useMemo(() => roomAvailabilityView(events, latest), [events, latest]);
   const types = useMemo(() => latestRoomTypes(events), [events]);
   const recurrences = useMemo(() => recurrenceIndex(issues), [issues]);
-  const technicians = useMemo(() => [...new Set(issues.flatMap(issue => issue.technician ? [issue.technician] : []))].sort(), [issues]);
   const excludedCafards = useMemo(() => new Set(cafardSeedsFromIssues(issues).flatMap(seed => seed.sourceIssueIds)), [issues]);
   const photosFor = useMemo(() => indexReportPhotos({ roomInspections }, day), [roomInspections, day]);
   const initialFilters: IssueFilters = { ...defaultIssueFilters, kind: roomCondition ? "room_clutter" : "technical" };
@@ -97,9 +91,8 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
   }
   function change(patch: Partial<IssueFilters>) { setFilters(current => ({ ...current, ...patch })); setLimit(24); }
   function reset() { setFilters(initialFilters); setLimit(24); }
-  const cafards = filters.kind === "cafards";
-  const view = useMemo(() => issueView(issues, filters, { availability, day, excludedCafards, recurrences }),
-    [issues, filters, availability, day, excludedCafards, recurrences]);
+  const view = useMemo(() => issueView(issues, filters, { availability, excludedCafards, recurrences }),
+    [issues, filters, availability, excludedCafards, recurrences]);
   const { filtered, cards } = view;
   const showDraft = activeDraft && (!activeDraft.issueId || role === "direction") &&
     (!roomCondition || filtered.some(issue => issue.id === activeDraft.issueId) ||
@@ -110,7 +103,10 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
     <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 1.5 }}>
       <Typography component="h1" sx={{ fontSize: { xs: 22, sm: 30 }, fontWeight: 800, letterSpacing: "-0.03em" }}>{title}</Typography>
       {roomCondition ? <Button component={Link} href="/checklist" variant="contained">Contrôler une chambre</Button> :
-        !cafards && <Button variant="contained" size="small" startIcon={<Add />} onClick={() => openDialog("new")}>Signaler une anomalie</Button>}
+        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+          <Button variant="contained" size="small" startIcon={<Add />} onClick={() => openDialog("new")}>Signaler une anomalie</Button>
+          <Button component={Link} href="/relatorios?scope=maintenance" size="small">Bilan PDF</Button>
+        </Stack>}
     </Stack>
     <Stack spacing={1.5}>
       {message && <Alert severity="success" onClose={() => setMessage("")}>{message}</Alert>}
@@ -121,32 +117,27 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
         Intervention conservée sur cet appareil · {draft.label}
         <Button color="inherit" onClick={() => resumeDraft(draft)}>Reprendre le brouillon</Button>
       </Alert>)}
-      {!roomCondition && <Stack direction="row" useFlexGap role="group" aria-label="Filtrer par type de problème" sx={{ flexWrap: "wrap", gap: 1 }}>
-        {start.kind === "all" && <Chip label="Interventions" onClick={() => change({ kind: "all" })}
-          aria-pressed={filters.kind === "all"} color={filters.kind === "all" ? "primary" : "default"} />}
-        {(["technical", "cafards"] as const).map(kind =>
-          <Chip key={kind} label={issueKindLabels[kind]} onClick={() => change({ kind })}
-            color={filters.kind === kind ? "primary" : "default"} variant={filters.kind === kind ? "filled" : "outlined"}
-            aria-pressed={filters.kind === kind} />)}
-        {!cafards && <Button component={Link} href="/relatorios?scope=maintenance" size="small" sx={{ ml: "auto" }}>Bilan PDF</Button>}
+      {start.kind === "all" && <Stack direction="row" useFlexGap role="group" aria-label="Filtrer par type de problème" sx={{ flexWrap: "wrap", gap: 1 }}>
+        <Chip label="Interventions" onClick={() => change({ kind: "all" })}
+          aria-pressed={filters.kind === "all"} color={filters.kind === "all" ? "primary" : "default"} />
+        <Chip label={issueKindLabels.technical} onClick={() => change({ kind: "technical" })}
+          aria-pressed={filters.kind === "technical"} color={filters.kind === "technical" ? "primary" : "default"} />
       </Stack>}
-      {cafards ? <CafardsPage onOpenLegacyIssue={openDialog} /> : <>
-      <IssueControls filters={filters} view={view} technicians={technicians} onChange={change} onReset={reset} changed={changed} />
+      <IssueControls filters={filters} view={view} onChange={change} onReset={reset} changed={changed} />
       {!filtered.length ? <EmptyState title={roomCondition ? "Aucune chambre encombrée dans cette sélection" : "Aucune anomalie dans cette sélection"}
         detail={roomCondition ? "Pour signaler un encombrement, cochez « Oui » lors du contrôle de la chambre." : "Modifiez les filtres pour retrouver un signalement, ou signalez un nouveau problème."} /> : <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2, alignItems: "start" }}>
         {filtered.slice(0, limit).map(original => {
           const card = cards.get(original.id)!;
           const room = issueRoom(card);
           return <IssueCard key={card.id} issue={card} photos={photosFor(original)} direction={role === "direction"}
-            technical={!roomCondition} day={day} recurrences={recurrences(card)} roomType={room ? types.get(room)?.roomType : undefined}
+            day={day} recurrences={recurrences(card)} roomType={room ? types.get(room)?.roomType : undefined}
             availability={room ? availability.get(room) : undefined} onOpen={() => openDialog(original)} />;
         })}
       </Box>}
       {filtered.length > limit && <Button variant="outlined" onClick={() => setLimit(n => n + 24)}>Afficher plus · {filtered.length - limit} restante(s)</Button>}
-      </>}
     </Stack>
     {dialog && <IssueDialog key={dialog.draft?.key || dialog.issue?.id || "new"} draftKey={dialog.draft?.key} draftIssueId={dialog.draft?.issueId}
       issue={dialog.issue} onOpenExisting={openDialog} onClose={() => setDialog(null)} onSaved={saved => setMessage(dialog.issue || dialog.draft?.issueId
-        ? `Suivi enregistré · ${statuses[saved.status]}.${saved.status === "resolu" && filters.status === "pending" ? " Retrouvez-la avec le filtre Résolu." : ""}` : "Anomalie enregistrée.")} />}
+        ? `Suivi enregistré · ${statuses[saved.status]}.${saved.status === "resolu" && filters.status !== "resolu" && filters.status !== "all" ? " Retrouvez-la avec le filtre Résolu." : ""}` : "Anomalie enregistrée.")} />}
   </>;
 }
