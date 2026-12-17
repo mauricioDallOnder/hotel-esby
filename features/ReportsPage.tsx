@@ -27,7 +27,10 @@ import {
 } from "@/lib/domain";
 import { PageTitle } from "@/components/HotelUI";
 import { issueSnapshotAt } from "@/lib/issueSnapshot";
-import { cafardSection, indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, reportSummary, type ReportRow, type ReportScope } from "@/lib/reportData";
+import {
+  cafardReportFilters, cafardSection, indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes,
+  reportSummary, type CafardReportFilter, type ReportRow, type ReportScope,
+} from "@/lib/reportData";
 
 // Use the Paris calendar date directly, including at a change of month or year.
 function previousPeriod(day: string, daily: boolean) {
@@ -47,12 +50,14 @@ function ReportSelection() {
 }
 
 function CafardHistoryPreview({ row }: { row: ReportRow }) {
-  const { location, summary, events } = cafardSection(row);
+  const { location, state, reminder, flags, events } = cafardSection(row);
   return <Box component="article" aria-label={location} sx={{ px: { xs: 2, sm: 2.5 }, py: 2, "& + article": { borderTop: 1, borderColor: "divider" } }}>
     <Stack direction="row" useFlexGap sx={{ alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 0.5 }}>
       <Typography component="h3" color="primary" sx={{ fontWeight: 800 }}>{location}</Typography>
-      <Typography variant="body2" color={row.cafard?.due ? "warning.main" : "text.secondary"}>{summary}</Typography>
+      <Typography variant="body2" sx={{ fontWeight: 700 }}>{state}</Typography>
     </Stack>
+    {flags && <Typography variant="body2" color="text.secondary">{flags}</Typography>}
+    {reminder && <Typography variant="body2" color={row.cafard?.due ? "warning.main" : "text.secondary"}>{reminder}</Typography>}
     {events.map((event, index) => <Box key={index} sx={{ display: "grid", gap: 1, gridTemplateColumns: "auto minmax(0,1fr)", mt: 1.25 }}>
       <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>{displayDate(event.date)}</Typography>
       <Box>
@@ -67,6 +72,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
   const { issues, inspections, roomInspections, workEvents, hotelName } = useAppContext();
   const [kind, setKind] = useState<"daily" | "monthly">("daily");
   const [scope, setScope] = useState<ReportScope>(initialScope);
+  const [cafardFilter, setCafardFilter] = useState<CafardReportFilter>("all");
   const currentDay = today();
   const [date, setDate] = useState(currentDay);
   const [month, setMonth] = useState(currentDay.slice(0, 7));
@@ -104,11 +110,12 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
       ? inspections.filter((i) => i.date === date)
       : summary?.inspections || [];
   const getPhotos = useMemo(() => scope === "cafards" ? undefined : indexReportPhotos(reportState, end), [reportState, end, scope]);
-  const preview = useMemo(() => valid ? reportRows(reportState, kind, period, scope).map(row => ({
+  const preview = useMemo(() => valid ? reportRows(reportState, kind, period, scope, cafardFilter).map(row => ({
     ...row, photoCount: (row.photos ?? getPhotos?.(row.issue) ?? []).length,
-  })) : [], [valid, reportState, kind, period, scope, getPhotos]);
+  })) : [], [valid, reportState, kind, period, scope, cafardFilter, getPhotos]);
   const photoTotal = preview.reduce((sum, row) => sum + row.photoCount, 0);
-  const overview = reportSummary(preview, scope, end);
+  const overview = reportSummary(preview, scope, end, cafardFilter);
+  const cafardInfo = overview && "selection" in overview ? overview : null;
   const activity = summary ? [
     { label: "Anomalies reportées du mois précédent", value: summary.pendingStart.length },
     { label: "Anomalies créées dans le mois", value: summary.newIssues.length },
@@ -128,6 +135,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
         hotelName,
         state: reportState,
         scope,
+        cafardFilter,
       });
     } catch (e) {
       setError((e as Error).message);
@@ -195,12 +203,21 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
               }} sx={{ gridColumn: "1 / -1", "& .MuiSelect-select": { whiteSpace: "normal" } }}>
                 {Object.entries(reportScopes).map(([value, { label }]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
               </TextField>
+              {scope === "cafards" && (
+                <TextField select label="État du suivi" value={cafardFilter} disabled={exporting}
+                  onChange={event => { setError(""); setCafardFilter(event.target.value as CafardReportFilter); }}
+                  sx={{ gridColumn: "1 / -1", "& .MuiSelect-select": { whiteSpace: "normal" } }}>
+                  {Object.entries(cafardReportFilters).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+                </TextField>
+              )}
             </Box>
             <Typography variant="body2" color="text.secondary">
               {scope === "resolved" ? "Inclut les réparations des fiches encore ouvertes. Exclut les éléments rouverts avant la fin de la période."
                 : scope === "complete" ? "Regroupe par fiche les problèmes en attente en fin de période et les résolutions de la période."
                 : scope === "maintenance" ? "Chaque réparation compte séparément, même sur une fiche groupée. Les problèmes en attente sont classés par priorité et ancienneté."
-                : scope === "cafards" ? "Historique par chambre jusqu’à la fin de la période choisie, y compris les suivis déjà résolus. PDF sans photos."
+                : scope === "cafards" ? cafardFilter === "open"
+                  ? "Historique des suivis encore ouverts à la date du bilan, y compris les cas rouverts. PDF sans photos."
+                  : "Historique par chambre jusqu’à la date du bilan, y compris les suivis déjà résolus. PDF sans photos."
                 : "Problèmes en attente en fin de période, avec les photos enregistrées jusqu’à cette date."}
             </Typography>
             {valid ? (
@@ -237,23 +254,25 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
                 <Typography variant="body2" color="primary" sx={{ fontWeight: 700 }}>
                   Aperçu du PDF · {periodLabel}
                 </Typography>
-                <Typography variant="h6" component="h2">{reportScopes[scope].heading}</Typography>
+                <Typography variant="h6" component="h2">{reportScopes[scope].heading}{cafardInfo && " · " + cafardInfo.selection}</Typography>
                 {overview && <>
                   <Typography variant="body2" color="text.secondary">{overview.title}</Typography>
-                  <Box component="dl" sx={{ m: 0, mt: 2, display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))" } }}>
+                  <Box component="dl" sx={{ m: 0, mt: 2, display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: `repeat(${overview.metrics.length}, minmax(0, 1fr))` } }}>
                     {overview.metrics.map(({ label, count }) => (
-                      <Box key={label} sx={{ p: 1.25, borderRadius: 2, bgcolor: "action.hover", display: "flex", flexDirection: "column-reverse", justifyContent: "flex-end" }}>
+                      <Box key={label} sx={{ p: 1.25, borderRadius: 2, bgcolor: "action.hover", display: "flex", flexDirection: "column-reverse", justifyContent: "flex-end",
+                        ...(overview.metrics.length === 3 && { "&:first-of-type": { gridColumn: { xs: "1 / -1", md: "auto" } } }) }}>
                         <Typography component="dt" variant="body2">{label}</Typography>
                         <Typography component="dd" variant="h5" sx={{ m: 0, fontWeight: 700, color: "primary.main" }}>{count}</Typography>
                       </Box>
                     ))}
                   </Box>
+                  {cafardInfo?.dueRooms && <Alert severity="warning" sx={{ mt: 1.5 }}>{cafardInfo.dueRooms}</Alert>}
                   {overview.notes.map(note => <Typography key={note} variant="body2" sx={{ mt: 1 }}>{note}</Typography>)}
                 </>}
               </Box>
               {!preview.length ? (
                 <Box sx={{ px: 2, py: 4, textAlign: "center" }}>
-                  <Typography sx={{ fontWeight: 700 }}>{reportScopes[scope].empty}</Typography>
+                  <Typography sx={{ fontWeight: 700 }}>{cafardInfo?.empty ?? reportScopes[scope].empty}</Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
                     Pour voir d’autres fiches, changez la période ou le contenu.
                   </Typography>

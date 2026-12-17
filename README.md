@@ -137,11 +137,16 @@ Le filtre **Récidives** repère les réouvertures et les nouveaux constats du m
 
 Dans **Rapports**, choisissez un jour ou un mois, puis le contenu du PDF. Vous pouvez isoler les **problèmes techniques**, les **chambres encombrées** ou les **problèmes résolus**. Le **rapport complet** réunit les problèmes encore à traiter à la fin de la période et ceux résolus pendant celle-ci. Les photos des visites liées à un même signalement sont regroupées.
 
-Dans **Problèmes techniques**, **Bilan PDF** ouvre **Suivi de la maintenance**. Le bilan journalier ou mensuel présente les problèmes en attente par priorité, les récidives et les réparations terminées sur la période. Le contenu **Problèmes techniques** reste disponible pour la liste des problèmes en attente.
+Pour préparer le bilan des réparations, ouvrez **Rapports** et sélectionnez **Suivi de la maintenance** dans **Contenu**. Le bilan journalier ou mensuel présente les problèmes en attente par priorité, les récidives et les réparations terminées sur la période. Le contenu **Problèmes techniques** reste disponible pour la liste des problèmes en attente.
 
 Les rapports utilisent le lieu, le titre, la description et les états à la date de clôture. Un avertissement identifie les anciennes fiches dont le contenu à cette date ne peut pas être reconstitué entièrement.
 
-Dans **Suivi des cafards**, ouvrez **Rapport** et choisissez la date du bilan. Le PDF sans photos regroupe l’historique par numéro de chambre, y compris les suivis déjà résolus. Il présente les détections, applications, vérifications et résolutions dans l’ordre chronologique, avec les intervenants et leurs observations. Seules les données confirmées à la date du bilan sont prises en compte. Vérifiez les envois en attente avant l’export.
+Pour les cafards, ouvrez **Rapports**, choisissez la date ou le mois, puis sélectionnez **Suivi des cafards** dans **Contenu**. Le champ **État du suivi** permet de choisir ce qui apparaît dans l’aperçu et le PDF.
+
+- **Tous les suivis** inclut les cas déjà résolus. C’est la sélection par défaut.
+- **En cours (non résolus)** conserve uniquement les cas ouverts à la date du bilan. Si une chambre a fait l’objet d’un nouveau signalement après une résolution, son historique reste complet.
+
+Le PDF sans photos indique la sélection et la date du bilan sur chaque page. En tête du document, repérez les numéros des chambres à vérifier. Pour chaque chambre, le bandeau indique l’état actuel et la date de vérification prévue lorsqu’elle est connue. Le tableau présente les interventions par ordre chronologique avec leur date, leur auteur et les observations. Vérifiez les envois en attente avant l’export. Seuls les enregistrements confirmés sont pris en compte.
 
 ---
 

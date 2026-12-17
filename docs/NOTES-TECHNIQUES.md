@@ -651,8 +651,12 @@ tratamento, use **Nouvelle application** e confirme os dados. Alternar entre
 estados preserva a data original. Uma aplicação de um episódio encerrado fica
 no histórico sem gerar prazo para uma nova detecção.
 
-O botão **Rapport** abre `/relatorios?scope=cafards`. A prévia e o PDF usam
-dados confirmados até a data de referência, incluindo os casos já resolvidos.
+No menu **Rapports**, escolha **Suivi des cafards** em **Contenu**. O link direto
+`/relatorios?scope=cafards` continua válido. A prévia e o PDF usam dados confirmados
+até a data de referência. Em **État du suivi**, **Tous les suivis** inclui casos
+já resolvidos e **En cours (non résolus)** mostra os casos em aberto na data
+selecionada, preservando o histórico dos casos reabertos. Os quartos com
+verificação pendente aparecem em destaque no começo do documento.
 O PDF específico mostra por quarto a sequência de registros, datas, intervenções,
 autores e observações. As fotos continuam disponíveis nas fichas e ficam fora
 deste relatório. Os casos com pelo menos uma

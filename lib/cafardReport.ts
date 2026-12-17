@@ -6,7 +6,7 @@ import { displayDate, issuePhotoIds, today, type Issue, type State, type Status 
 import { findingKind, isCafardOnlyIssue } from "./issueCategory";
 import { findingDetailsText } from "./issueFindings";
 import { issueSnapshotAt } from "./issueSnapshot";
-import type { ReportRow, ReportScope } from "./reportData";
+import type { CafardReportFilter, ReportRow, ReportScope } from "./reportData";
 import { indexReportPhotos, type ReportPhoto } from "./reportPhotos";
 import { issueRoom } from "./roomIssueMatching";
 
@@ -20,7 +20,7 @@ export type CafardReportDetail = {
 };
 
 /** The preview and PDF count rooms, never visits, tickets or photos. */
-export function cafardReportSummary(rows: readonly ReportRow[]) {
+export function cafardReportSummary(rows: readonly ReportRow[], filter: CafardReportFilter = "all") {
   const rooms = rows.flatMap(row => row.cafard ? [row.cafard] : []);
   const resolved = rooms.filter(item => item.status === "resolu").length;
   return {
@@ -28,7 +28,7 @@ export function cafardReportSummary(rows: readonly ReportRow[]) {
       { label: "Suivis en cours", count: rooms.length - resolved },
       { label: "Vérifications à faire", count: rooms.filter(item => item.due).length },
       { label: "Chambres avec récidive", count: rooms.filter(item => item.recurrent).length },
-      { label: "Suivis résolus", count: resolved },
+      ...(filter === "open" ? [] : [{ label: "Suivis résolus", count: resolved }]),
     ],
     other: rows.length - rooms.length,
   };
@@ -81,7 +81,8 @@ function describeCase(record: CafardCase, detail: CafardReportDetail, sources: I
 
 /** Project saved room follow-ups as they stood on the report's last day. */
 export function cafardReportRows(state: State, start: string, end: string, scope: ReportScope,
-  snapshots = state.issues.filter(issue => issue.date <= end).map(issue => issueSnapshotAt(issue, end))) {
+  snapshots = state.issues.filter(issue => issue.date <= end).map(issue => issueSnapshotAt(issue, end)),
+  filter: CafardReportFilter = "all") {
   const rows: ReportRow[] = [];
   const replacedIssueIds = new Set<string>();
   const mixedIssueIds = new Set<string>();
@@ -121,6 +122,8 @@ export function cafardReportRows(state: State, start: string, end: string, scope
   const cases = cafardCases(controls, events, seeds).map(record => cafardVisit(record, end));
   for (const { record, reminder } of cases) {
     const resolved = record.status === "resolu";
+    // Select the room as of the cutoff before expanding its full history, including any earlier closures.
+    if (dedicated && filter === "open" && resolved) continue;
     if (!dedicated && resolved && (scope === "all" || !record.resolvedOn || record.resolvedOn < start || record.resolvedOn > end)) continue;
     if (!resolved && scope === "resolved") continue;
     const latest = record.history.find(item => item.id === record.lastEventId);

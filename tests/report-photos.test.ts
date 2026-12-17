@@ -486,6 +486,31 @@ test("the Cafards PDF includes its room history, author and verification without
   assert.equal(imageCount(content), 0);
 });
 
+test("the open Cafards PDF identifies the selection, highlights rooms due and excludes resolved rooms", async () => {
+  const state: State = { issues: [], inspections: [], workEvents: ["114", "205"].map((room, i) => ({
+    id: createId(), type: "createWorkEvent", kind: "cafardFollowup", room, targetId: room, date: "2026-10-10",
+    occurredAt: "2026-10-10T09:00:00Z", updatedAt: "2026-10-10T09:00:00Z", expectedRevision: 0, version: 1,
+    cafardStatus: i ? "resolu" : "traite", detectedOn: "2026-10-09", resolvedOn: i ? "2026-10-10" : null,
+    product: "Gel", treatedOn: "2026-10-10", notes: i ? "CAS_CLOS" : "Sous le lavabo.", actor: "Luc", submissionHash: "test",
+  })) };
+  for (const kind of ["daily", "monthly"] as const) {
+    const config = { ...options([], kind), state, scope: "cafards" as const, cafardFilter: "open" as const };
+    const report = await buildReport(config, async () => assert.fail("This report must not load photos"));
+    const content = pages(report);
+    assert.equal(content.length, 1);
+    const text = content[0].text;
+    assert.match(text, /En cours \(non résolus\).*1 Suivis en cours 1 Vérifications à faire/);
+    assert.match(text, /Chambre à vérifier · 114.*Chambre 114.*Vérification à faire depuis le 17\/10\/2026/);
+    assert.match(text, /Date Intervention Intervenant Observations.*Produit appliqué · Gel Luc Sous le lavabo\./);
+    assert.doesNotMatch(text, /Suivis résolus|Chambre 205|CAS_CLOS|photo/i);
+    assert.equal(imageCount(content), 0);
+    const closedOnly = { ...state, workEvents: state.workEvents!.slice(1) };
+    const empty = pages(await buildReport({ ...config, state: closedOnly }))[0].text;
+    assert.match(empty, /Aucun suivi en cours à cette date/);
+    assert.doesNotMatch(empty, /CAS_CLOS|Chambre 205|Chambre à vérifier/);
+  }
+});
+
 test("a later correction preserves the historical location and priority without showing legacy assignments", async () => {
   const original = issue({ room: "204", date: "2026-10-17", technician: "Alex", repairBy: "2026-10-19", photoIds: [] });
   const updated = applyCommand({ issues: [original], inspections: [] }, {
@@ -591,6 +616,10 @@ test("Cafards PDF orders rooms and keeps large notes under the correct room head
   assert.match(text, /Chambre 201.*Chambre 204.*DEBUT.*FIN204.*Chambre 305.*COMBLES.*Hall/);
   assert.ok(content.length > 1);
   assert.ok(content.some(page => page.text.includes("Chambre 204 (suite)") && page.text.includes("FIN204")));
+  for (const page of content) {
+    assert.match(page.text, /Tous les suivis/);
+    assert.match(page.text, /Date Intervention Intervenant Observations/);
+  }
   assert.doesNotMatch(text, /photo|FUTUR/i);
   assert.equal(requests, 0);
   assert.equal(imageCount(content), 0);

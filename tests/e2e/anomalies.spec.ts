@@ -227,7 +227,7 @@ test("maintenance shows room type and occupation, combines filters and follows r
   await expect(cards.first()).not.toContainText(/Paul|technicien|échéance|responsable/i);
   await expect(page.getByRole("group", { name: "Filtrer par type de problème" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /À voir aujourd’hui|Sans responsable/ })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Bilan PDF" })).toHaveAttribute("href", "/relatorios?scope=maintenance");
+  await expect(page.getByRole("link", { name: "Bilan PDF", exact: true })).toHaveCount(0);
   await cards.first().getByRole("button", { name: "Ouvrir le suivi" }).click();
   const legacy = page.getByRole("dialog", { name: /Suivi de l’anomalie/ });
   await legacy.getByRole("button", { name: "Historique (1)", exact: true }).click();

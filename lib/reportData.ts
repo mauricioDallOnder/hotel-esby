@@ -11,6 +11,8 @@ export { reportPhotos, indexReportPhotos, type ReportPhoto } from "./reportPhoto
 
 export type ReportScope = keyof typeof reportScopes;
 export type ReportKind = "daily" | "monthly";
+export const cafardReportFilters = { all: "Tous les suivis", open: "En cours (non résolus)" } as const;
+export type CafardReportFilter = keyof typeof cafardReportFilters;
 
 export const reportScopes = {
   all: { label: "Tous les problèmes à traiter", heading: "Problèmes à traiter", empty: "Aucun problème en attente." },
@@ -51,24 +53,31 @@ export type ReportRow = {
   unavailable?: boolean;
 };
 
-export function reportSummary(rows: readonly ReportRow[], scope: ReportScope, end: string) {
+export function reportSummary(rows: readonly ReportRow[], scope: ReportScope, end: string, cafardFilter: CafardReportFilter = "all") {
   if (scope === "maintenance") {
     return { title: `Situation des réparations au ${displayDate(end)}`, ...maintenanceReportSummary(rows) };
   }
-  if (scope === "cafards") {
-    const { metrics, other } = cafardReportSummary(rows);
-    return { title: `Situation des chambres au ${displayDate(end)}`, metrics,
-      notes: other ? [`Signalements sans suivi de chambre · ${other}`] : [] };
-  }
+  if (scope === "cafards") return cafardOverview(rows, end, cafardFilter);
   return null;
+}
+
+export function cafardOverview(rows: readonly ReportRow[], end: string, filter: CafardReportFilter) {
+  const { metrics, other } = cafardReportSummary(rows, filter);
+  const dueRooms = rows.filter(row => row.cafard?.due).map(row => row.issue.room);
+  return {
+    title: `Situation des chambres au ${displayDate(end)}`, metrics,
+    selection: cafardReportFilters[filter],
+    empty: filter === "open" ? "Aucun suivi en cours à cette date." : reportScopes.cafards.empty,
+    dueRooms: dueRooms.length ? (dueRooms.length === 1 ? "Chambre à vérifier" : "Chambres à vérifier") + " · " + dueRooms.join(", ") : "",
+    notes: other ? [`Signalements sans suivi de chambre · ${other}`] : [],
+  };
 }
 
 /** Same room heading and intervention log in the preview and the text-only PDF. */
 export function cafardSection({ issue, title, description, status, cafard, unavailable }: ReportRow) {
   const reminder = cafard?.dueOn && ((cafard.due ? "Vérification à faire depuis le " : "Vérification prévue le ") + displayDate(cafard.dueOn));
-  const summary = [
-    cafard ? cafardStatusLabels[cafard.status] : statuses[status],
-    reminder,
+  const state = cafard ? cafardStatusLabels[cafard.status] : statuses[status];
+  const flags = [
     cafard?.recurrent && "Récidive",
     (cafard?.needsReview || unavailable) && "Historique à confirmer",
   ].filter(Boolean).join(" · ");
@@ -78,7 +87,7 @@ export function cafardSection({ issue, title, description, status, cafard, unava
     actor: issue.reportedBy,
     notes: description === title ? "" : description,
   }];
-  return { location: issue.location, summary, events };
+  return { location: issue.location, state, reminder, flags, events };
 }
 
 export function reportRowCaption({ issue, status, cafard, unavailable }: ReportRow, scope: ReportScope) {
@@ -103,13 +112,14 @@ function resolutionSince(history: DatedEvent[], start: string, key?: string) {
   return resolution;
 }
 
-export function reportRows(state: State, kind: ReportKind, period: string, scope: ReportScope): ReportRow[] {
+export function reportRows(state: State, kind: ReportKind, period: string, scope: ReportScope, cafardFilter: CafardReportFilter = "all"): ReportRow[] {
   const end = reportPeriodEnd(kind, period);
   const start = kind === "daily" ? period : period + "-01";
   const rows: ReportRow[] = [];
   const snapshots = state.issues.filter(issue => issue.date <= end).map(issue => issueSnapshotAt(issue, end));
   const recurrence = scope === "maintenance" ? recurrenceIndex(snapshots.map(snapshot => snapshot.issue)) : undefined;
-  const cafards = cafardReportRows(state, start, end, scope, snapshots);
+  const openCafards = scope === "cafards" && cafardFilter === "open";
+  const cafards = cafardReportRows(state, start, end, scope, snapshots, cafardFilter);
   for (const { issue, unavailable } of snapshots) {
     if (cafards.replacedIssueIds.has(issue.id)) continue;
     const history = issue.history.map(event => ({ event, day: today(new Date(event.at)) }));
@@ -139,7 +149,7 @@ export function reportRows(state: State, kind: ReportKind, period: string, scope
       // become a room case. Retain the original finding and its own status.
       if (category && (finding ? findingKind(finding) : standaloneIssueKind(issue)) !== category) continue;
       const itemStatus = finding ? last?.findingStates ? eventStatus(last, finding.key) : issueFindingStatus({ status }, finding) : status;
-      if (itemStatus === "resolu" && (categoryOnly || scope === "all")) continue;
+      if (itemStatus === "resolu" && (categoryOnly || scope === "all" || openCafards)) continue;
       if (itemStatus !== "resolu" && scope === "resolved") continue;
       const resolution = itemStatus === "resolu" ? resolutionSince(history, start, finding?.key) ?? legacyResolution : undefined;
       if (itemStatus === "resolu" && !resolution) continue;

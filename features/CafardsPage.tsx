@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Stack, TextField, Typography } from "@mui/material";
-import { AddRounded, CalendarTodayRounded, DescriptionOutlined, RestartAltRounded, SortRounded } from "@mui/icons-material";
+import { AddRounded, CalendarTodayRounded, RestartAltRounded, SortRounded } from "@mui/icons-material";
 import { CafardFollowupDialog } from "@/components/CafardFollowupDialog";
 import { CafardVisitCard } from "@/components/CafardVisitCard";
 import { IssueDialog } from "@/components/IssueDialog";
@@ -103,10 +102,7 @@ export default function CafardsPage() {
             <span>{due} {due === 1 ? "chambre à vérifier" : "chambres à vérifier"} après traitement</span>
           </Button> : <Typography variant="body2" color="text.secondary">Vérification 7 jours après chaque application.</Typography>}
         </Box>
-        <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
-          <Button component={Link} href="/relatorios?scope=cafards" variant="outlined" startIcon={<DescriptionOutlined />} sx={{ minHeight: 44, flexGrow: 1 }}>Rapport</Button>
-          <Button variant="contained" startIcon={<AddRounded />} disabled={!ready} onClick={() => { setRoom(""); setAdding(true); }} sx={{ minHeight: 44, flexGrow: 1 }}>Ajouter une chambre</Button>
-        </Stack>
+        <Button variant="contained" startIcon={<AddRounded />} disabled={!ready} onClick={() => { setRoom(""); setAdding(true); }} sx={{ minHeight: 44 }}>Ajouter une chambre</Button>
       </Stack>
       {saved && !blocked.has(saved.room) && <Alert severity={isPending(saved.id) || !current ? "info" : "success"}
         onClose={() => setSaved(null)} closeText="Masquer ce message">
