@@ -14,12 +14,19 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
     buffer: Buffer.from(await makeSejoursFixture()),
   });
   await expect(preview.getByRole("table")).toContainText("Famille Exemple");
+  await expect(preview.getByRole("rowheader")).toHaveText(["101 Double PMR", "102 Double", "103 Triple", "104"], { useInnerText: true });
   for (const count of ["Occupées · 1", "Libres · 1", "En travaux · 2"])
     await expect(preview.getByText(count, { exact: true })).toBeVisible();
   expect((await (await page.request.get("/api/hotel?fresh=1")).json()).workEvents || []).toHaveLength(0);
   await preview.getByRole("button", { name: "Confirmer l’import" }).click();
   await expect(preview).toHaveCount(0);
   const card = (room: string) => page.getByRole("article", { name: `Chambre ${room}`, exact: true });
+  for (const [room, type] of [["101", "Double PMR"], ["102", "Double"], ["103", "Triple"]]) {
+    const label = card(room).getByText(type, { exact: true });
+    await expect(label).toBeVisible();
+    const number = await card(room).getByRole("heading", { name: room, exact: true }).boundingBox();
+    expect((await label.boundingBox())!.y).toBeGreaterThanOrEqual(number!.y + number!.height - 1);
+  }
   await expect(card("101")).toContainText("Séjour jusqu’au 21/11/2026");
   if (today() > "2026-11-21") {
     await expect(card("101")).toContainText("Séjour à vérifier");
@@ -41,6 +48,7 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   await search.fill("MARTIN elodie");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(card("101")).toContainText("Élodie Martin");
+  await expect(card("101").getByText("Double PMR", { exact: true })).toBeVisible();
   await expect(card("101")).toContainText("Séjour jusqu’au " + displayDate(end));
   await search.fill("Famille Exemple");
   await expect(page.getByRole("article")).toHaveCount(0);

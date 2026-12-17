@@ -350,6 +350,7 @@ export type WorkEntry = z.infer<typeof workEntrySchema>;
 export type WorkEvent = Omit<WorkEntry, "photosData"> & {
   version: number; updatedAt: string; submissionHash: string; photoIds?: string[];
   occupancyImportId?: string;
+  roomType?: string;
   /** Includes this room. Only set for a group confirmed by the same Séjours import. */
   linkedRooms?: string[];
 };

@@ -1,14 +1,16 @@
 import type { Issue, State } from "./domain";
 import { visibleWorkEvents } from "./work";
 
-function mergeRecords<R extends { id: string; version?: number }>(old: R[] = [], fresh: R[] = []): R[] {
+function mergeRecords<R extends { id: string; version?: number }>(
+  old: R[] = [], fresh: R[] = [], keepPrevious?: (previous: R, incoming: R) => boolean,
+): R[] {
   if (old === fresh) return old;
   const records = new Map(old.map(record => [record.id, record]));
   for (const record of fresh) {
     const previous = records.get(record.id);
     // A background read can finish after a save. Never bring a resolved issue
     // or a more recent inspection back to its older version.
-    if (previous && (previous.version || 0) > (record.version || 0)) continue;
+    if (previous && ((previous.version || 0) > (record.version || 0) || keepPrevious?.(previous, record))) continue;
     records.set(record.id, previous && JSON.stringify(previous) === JSON.stringify(record) ? previous : record);
   }
   const merged = [...records.values()];
@@ -33,7 +35,9 @@ export function mergeHotel<T extends State & { mode: string }>(current: T, incom
     inspections: mergeRecords(current.inspections, incoming.inspections),
     deletedFamilyEventIds,
     familyEvents,
-    workEvents: visibleWorkEvents(mergeRecords(current.workEvents, incoming.workEvents)),
+    // A replayed receipt can lack the room type carried forward in a full snapshot.
+    workEvents: visibleWorkEvents(mergeRecords(current.workEvents, incoming.workEvents,
+      (old, fresh) => !!old.roomType && !fresh.roomType && old.submissionHash === fresh.submissionHash)),
     roomInspections: mergeRecords(current.roomInspections, incoming.roomInspections),
   };
   return Object.keys(merged).every(key => merged[key as keyof T] === current[key as keyof T]) ? current : merged;

@@ -1654,6 +1654,7 @@ exports.validateWorkPredecessor = validateWorkPredecessor;
 exports.latestCafardObservationId = latestCafardObservationId;
 exports.validateWorkEntry = validateWorkEntry;
 exports.roomAvailability = roomAvailability;
+exports.latestRoomTypes = latestRoomTypes;
 exports.visibleWorkEvents = visibleWorkEvents;
 exports.unconfirmedRoomLinks = unconfirmedRoomLinks;
 exports.planOccupancyImport = planOccupancyImport;
@@ -1822,13 +1823,27 @@ function roomAvailability(room, events, latestInspection) {
     return { free, vacancyReason,
         source: manual, revision: manual ? manual.expectedRevision + 1 : 0 };
 }
+/** A manual status change or a number-only roster does not change the room type. */
+function latestRoomTypes(events) {
+    return latestWork(events.filter((event) => "roomType" in event && !!event.roomType), "roomAvailability");
+}
 /** Daily imports stay on the server; send the current room states and all manual receipts to devices. */
 function visibleWorkEvents(events) {
     if (!events.some(event => event.occupancyImportId))
         return events;
     const latest = latestWork(events, "roomAvailability");
     const visible = events.filter(event => { var _a; return !event.occupancyImportId || ((_a = latest.get(event.room)) === null || _a === void 0 ? void 0 : _a.id) === event.id; });
-    return visible.length === events.length ? events : visible;
+    if (visible.length === events.length)
+        return events;
+    // Carry only the type forward when dropping a superseded stay from the snapshot.
+    const types = latestRoomTypes(events);
+    return visible.map(event => {
+        var _a, _b;
+        if (event.roomType || ((_a = latest.get(event.room)) === null || _a === void 0 ? void 0 : _a.id) !== event.id)
+            return event;
+        const roomType = (_b = types.get(event.room)) === null || _b === void 0 ? void 0 : _b.roomType;
+        return roomType ? { ...event, roomType } : event;
+    });
 }
 /** A group must be explicitly identical on every listed room in one roster. */
 function unconfirmedRoomLinks(rows) {

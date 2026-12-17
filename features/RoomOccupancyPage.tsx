@@ -12,6 +12,7 @@ import { useRoomObservations } from "@/lib/useRoomObservations";
 import { useWorkEvents } from "@/lib/useWorkEvents";
 import { roomAvailabilityCounts, roomAvailabilityView } from "@/lib/roomAvailabilityView";
 import { searchRooms } from "@/lib/roomSearch";
+import { latestRoomTypes } from "@/lib/work";
 
 export default function RoomOccupancyPage() {
   const { latest, pendingIds, day } = useRoomObservations();
@@ -21,6 +22,7 @@ export default function RoomOccupancyPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const availabilityStates = useMemo(() => roomAvailabilityView(events, latest), [events, latest]);
+  const roomTypes = useMemo(() => latestRoomTypes(events), [events]);
   const availability = useMemo(() => new Map([...availabilityStates].map(([room, state]) => [room, state.free])), [availabilityStates]);
   const { groups: scopedGroups, exact, related } = searchRooms(availabilityStates, day, search, group);
   const scopedRooms = scopedGroups.flatMap(g => g.rooms);
@@ -43,9 +45,11 @@ export default function RoomOccupancyPage() {
         <Box sx={{ display: "grid", gridTemplateColumns: visibleCount === 1 ? "minmax(0, 360px)" : "repeat(auto-fill, minmax(min(100%, 164px), 1fr))", gap: 1.5 }}>
           {g.rooms.map(room => {
             const inspection = latest.get(room);
+            const roomType = roomTypes.get(room)?.roomType;
             const borderColor = availability.get(room) === false ? "info.main" : availability.get(room) === true ? availabilityStates.get(room)?.vacancyReason === "works" ? "warning.main" : "success.main" : "grey.400";
             return <Paper component="article" key={room} aria-label={`Chambre ${room}`} variant="outlined" sx={{ p: 1.5, minWidth: 0, borderTop: "3px solid", borderTopColor: borderColor, overflowWrap: "anywhere" }}>
-              <Typography variant="h4" component="h3" sx={{ mb: 1, fontSize: 36, lineHeight: 1.2, fontWeight: 800 }}>{room}</Typography>
+              <Typography variant="h4" component="h3" sx={{ mb: roomType ? 0 : 1, fontSize: 36, lineHeight: 1.2, fontWeight: 800 }}>{room}</Typography>
+              {roomType && <Typography variant="body2" color="text.secondary" sx={{ mb: 1, fontWeight: 600 }}>{roomType}</Typography>}
               {related.has(room) && <Chip label={"Liée à la " + exact} color="info" size="small" variant="outlined" />}
               <RoomAvailabilityCheckbox room={room} day={day} availability={availabilityStates.get(room)!} inspection={inspection} inspectionPending={!!inspection && pendingIds.has(inspection.id)} />
               {room === exact && <Button component={Link} href={`/checklist?chambre=${room}`} startIcon={<FactCheckOutlined />} variant="outlined" sx={{ mt: 1 }}>Contrôle · {room}</Button>}

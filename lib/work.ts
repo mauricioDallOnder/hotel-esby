@@ -87,8 +87,8 @@ export function validateLaundryEntry(entry: WorkEntry, events: Work[], current?:
   return undefined;
 }
 
-export function latestWork(events: Work[], kind: Work["kind"]) {
-  const latest = new Map<string, Work>();
+export function latestWork<T extends Work>(events: T[], kind: Work["kind"]) {
+  const latest = new Map<string, T>();
   for (const event of events.filter(e => e.kind === kind)) {
     const previous = latest.get(event.targetId);
     if (!previous || previous.expectedRevision < event.expectedRevision) latest.set(event.targetId, event);
@@ -162,12 +162,24 @@ export function roomAvailability(room: string, events: Work[], latestInspection?
     source: manual, revision: manual ? manual.expectedRevision + 1 : 0 };
 }
 
+/** A manual status change or a number-only roster does not change the room type. */
+export function latestRoomTypes(events: Work[]) {
+  return latestWork(events.filter((event): event is WorkEvent => "roomType" in event && !!event.roomType), "roomAvailability");
+}
+
 /** Daily imports stay on the server; send the current room states and all manual receipts to devices. */
 export function visibleWorkEvents(events: WorkEvent[]) {
   if (!events.some(event => event.occupancyImportId)) return events;
   const latest = latestWork(events, "roomAvailability");
   const visible = events.filter(event => !event.occupancyImportId || latest.get(event.room)?.id === event.id);
-  return visible.length === events.length ? events : visible;
+  if (visible.length === events.length) return events;
+  // Carry only the type forward when dropping a superseded stay from the snapshot.
+  const types = latestRoomTypes(events);
+  return visible.map(event => {
+    if (event.roomType || latest.get(event.room)?.id !== event.id) return event;
+    const roomType = types.get(event.room)?.roomType;
+    return roomType ? { ...event, roomType } : event;
+  });
 }
 
 /** A group must be explicitly identical on every listed room in one roster. */
