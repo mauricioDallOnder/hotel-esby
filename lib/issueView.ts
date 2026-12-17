@@ -14,14 +14,23 @@ export function occupancyOf(state?: RoomAvailabilityState): keyof typeof occupan
 export type IssueFilters = {
   query: string; status: "all" | "pending" | Status; priority: "all" | Issue["priority"];
   kind: "all" | IssueKind; category: string; from: string; to: string;
-  sort: "priority" | "oldest" | "recent" | "updated";
+  sort: "recent" | "priority" | "oldest" | "updated";
   floor: string; room: string; occupancy: "all" | keyof typeof occupancyLabels;
   recurring: boolean;
 };
-export const defaultIssueFilters: IssueFilters = {
-  query: "", status: "pending", priority: "all", kind: "all", category: "all", from: "", to: "",
-  sort: "priority", floor: "", room: "", occupancy: "all", recurring: false,
-};
+export function issueSortOrder(kind: IssueFilters["kind"]) {
+  return kind === "technical"
+    ? ["recent", "priority", "oldest", "updated"] as const
+    : ["priority", "oldest", "recent", "updated"] as const;
+}
+
+export function issueFiltersFor(kind: IssueFilters["kind"]): IssueFilters {
+  return {
+    query: "", status: "pending", priority: "all", kind, category: "all", from: "", to: "",
+    sort: issueSortOrder(kind)[0], floor: "", room: "", occupancy: "all", recurring: false,
+  };
+}
+export const defaultIssueFilters = issueFiltersFor("all");
 const presets = [
   { id: "pending", label: "Non résolues", priority: "all", status: "pending" },
   { id: "critical", label: "Critiques ouvertes", priority: "critique", status: "pending" },

@@ -125,7 +125,9 @@ Sur la fiche, **Voir les photos** ouvre la galerie. Les photos restent consultab
 
 ### Interventions et réparations
 
-Dans **Problèmes techniques**, utilisez **Non résolues**, **Critiques ouvertes** ou **En cours** pour retrouver les réparations à faire. Les fiches critiques apparaissent en premier, puis les priorités hautes et normales. À priorité égale, le constat le plus ancien passe en tête. Vous pouvez changer le tri, combiner l’étage et l’occupation ou sélectionner **Espaces communs**. **Filtres avancés** permet de choisir une chambre, une priorité, une catégorie et les dates du constat.
+Dans **Problèmes techniques**, le tri **Plus récentes d’abord** s’applique à l’ouverture et après **Réinitialiser les filtres**. Les constats du même jour sont classés du dernier enregistré au premier. Dans **Trier par**, la deuxième option, **Priorité, puis ancienneté**, affiche les fiches critiques en tête, puis les priorités hautes et normales. À priorité égale, le constat le plus ancien passe en premier.
+
+Utilisez **Non résolues**, **Critiques ouvertes** ou **En cours** pour retrouver les réparations à faire. Vous pouvez combiner l’étage et l’occupation ou sélectionner **Espaces communs**. **Filtres avancés** permet de choisir une chambre, une priorité, une catégorie et les dates du constat.
 
 L’équipe de l’hôtel effectue les réparations. **Signalé par** indique qui a constaté le problème. **Intervention saisie par** identifie la personne qui enregistre chaque intervention dans l’historique.
 

@@ -4,7 +4,7 @@ import { today, type Issue } from "../../lib/domain";
 
 const sample = (patch: Partial<Issue> = {}): Issue => ({ id: crypto.randomUUID(), version: 1, title: "Éclairage défectueux", description: "Ampoule de la salle de bain", location: "Chambre 204", category: "Électricité", status: "ouvert", priority: "haute", date: "2026-10-01", createdAt: "2026-10-01T10:00:00Z", updatedAt: "2026-10-01T10:00:00Z", assignee: "", reportedBy: "Marie", photoId: null, photoIds: [], history: [{ at: "2026-10-01T10:00:00Z", actor: "Marie", note: "Anomalie signalée.", status: "ouvert", priority: "haute", assignee: "" }], ...patch });
 
-test("mobile anomalies start with the oldest critical repair, combining dates, search, status and priority", async ({ page }) => {
+test("mobile technical issues open and reset to newest first, with priority as the second option", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   const issues = [
@@ -18,9 +18,17 @@ test("mobile anomalies start with the oldest critical repair, combining dates, s
   const from = page.getByLabel("Constat à partir du"), to = page.getByLabel("Constat jusqu’au");
   await expect(page.getByRole("button", { name: "Filtres avancés", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("article")).toHaveCount(3);
-  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
-  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Priorité, puis ancienneté");
+  const sort = page.getByRole("combobox", { name: "Trier par" });
+  await expect(sort).toHaveText("Plus récentes d’abord");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 207 · Store bloqué");
   expect((await page.getByRole("article").first().boundingBox())!.y).toBeLessThan(800);
+  await sort.click();
+  const options = page.getByRole("listbox").getByRole("option");
+  await expect(options).toHaveText(["Plus récentes d’abord", "Priorité, puis ancienneté", "Plus anciennes d’abord", "Dernières interventions"]);
+  await page.screenshot({ path: testInfo.outputPath("tri-technique-390.png"), animations: "disabled" });
+  await options.nth(1).click();
+  await expect(sort).toHaveText("Priorité, puis ancienneté");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
   await page.getByLabel("Rechercher une anomalie").fill("204 eclairage");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
@@ -41,8 +49,8 @@ test("mobile anomalies start with the oldest critical repair, combining dates, s
   await from.fill("2026-10-01");
   await to.fill("2026-10-10");
   await expect(page.getByRole("article")).toHaveCount(2);
-  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
-  await expect(page.getByRole("article").last()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
+  await expect(page.getByRole("article").last()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
   await from.fill("2026-10-10");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
@@ -51,9 +59,9 @@ test("mobile anomalies start with the oldest critical repair, combining dates, s
   await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
   await expect(from).toHaveValue("");
   await expect(to).toHaveValue("");
-  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Priorité, puis ancienneté");
+  await expect(sort).toHaveText("Plus récentes d’abord");
   await expect(page.getByRole("article")).toHaveCount(3);
-  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 207 · Store bloqué");
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
@@ -115,7 +123,7 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
   await expect(from).toHaveValue("");
   await expect(to).toHaveValue("");
   await expect(page.getByRole("combobox", { name: "Catégorie", exact: true })).toHaveText("Toutes les catégories");
-  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Priorité, puis ancienneté");
+  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Plus récentes d’abord");
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
@@ -208,6 +216,7 @@ test("maintenance shows room type and occupation, combines filters and follows r
   await page.request.post("/api/session", { data: { role: "direction", password: "test-direction" } });
   const date = today();
   const urgent = { ...sample({ title: "Fuite sous le lavabo", location: "Chambre 305", priority: "critique", category: "Plomberie",
+    createdAt: "2026-10-01T11:00:00Z", updatedAt: "2026-10-01T11:00:00Z",
     description: "Écoulement sous le siphon" }), technician: "Paul", repairBy: date };
   urgent.history = urgent.history.map(event => ({ ...event, technician: "Paul", repairBy: date, assignee: "Équipe de nuit" }));
   const other = sample({ location: "Chambre 201", title: "Éclairage du chevet", status: "en_cours" });
@@ -257,12 +266,19 @@ test("maintenance shows room type and occupation, combines filters and follows r
   await page.getByRole("combobox", { name: "Chambre", exact: true }).selectOption("305");
   await expect(cards).toHaveCount(1);
   await page.goto("/anomalies?chambre=201");
+  const sort = page.getByRole("combobox", { name: "Trier par" });
+  await expect(sort).toHaveText("Plus récentes d’abord");
   await expect(cards).toHaveCount(1);
   await expect(cards).toHaveAccessibleName(other.location + " · " + other.title);
   await page.goto("/");
   await page.getByRole("group", { name: "Filtrer les interventions" }).getByRole("button", { name: /Critiques/ }).click();
   await page.getByRole("link", { name: "Tout voir", exact: true }).click();
   await expect(page).toHaveURL(/anomalies\?vue=critical/);
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAccessibleName(urgent.location + " · " + urgent.title);
+  await expect(sort).toHaveText("Priorité, puis ancienneté");
+  await page.getByRole("button", { name: "Problèmes techniques", exact: true }).click();
+  await expect(sort).toHaveText("Plus récentes d’abord");
   await expect(cards).toHaveCount(1);
   await expect(cards).toHaveAccessibleName(urgent.location + " · " + urgent.title);
 });
