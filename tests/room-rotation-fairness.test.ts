@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createId } from "../lib/domain";
-import { completeRoomInspection, nextPlannedRoom, roomRotation } from "../lib/roomRotation";
+import { completeRoomInspection, nextAfterVisit, roomRotation } from "../lib/roomRotation";
 import { roomChecks, rooms, type RoomEntry } from "../lib/rooms";
 
 function addDays(date: string, days: number) {
@@ -50,11 +50,40 @@ test("continue the route on unattempted floors before retrying a partial visit",
   const day = "2026-11-11";
   const history = [inspection("101", day, "bon", true)];
   const rotation = roomRotation(history, day, 3, 7, [], ["101", "201", "302"]);
-  assert.deepEqual(rotation.plan, ["101", "201", "302"]);
+  assert.deepEqual(rotation.plan, ["201", "302", "101"]);
   assert.equal(rotation.next, "201");
-  assert.equal(nextPlannedRoom(rotation.plan, rotation.partialToday, "201"), "302");
+  assert.equal(nextAfterVisit(rotation, "201", true), "302");
   const last = roomRotation([...history, inspection("201", day), inspection("302", day)], day, 3, 7, [], ["101", "201", "302"]);
   assert.equal(last.next, "101");
+});
+
+test("the next action respects the goal after a manual visit, recheck, partial or newly vacant room", () => {
+  const day = "2026-11-11", scope = ["101", "102", "201"];
+  const initial = roomRotation([], day, 1, 7, [], scope);
+  assert.equal(nextAfterVisit(initial, "102", true), undefined);
+  assert.equal(nextAfterVisit(initial, "101", false), "102");
+  assert.equal(nextAfterVisit(initial, "101", true, true), "102");
+  const secondPass = roomRotation([inspection("101", day, "bon", true), inspection("102", day, "bon", true)], day, 1, 7, [], ["101", "102"]);
+  assert.deepEqual(secondPass.plan, ["101"]);
+  assert.equal(nextAfterVisit(secondPass, "101", false), undefined);
+  const complete = inspection("102", day);
+  const atGoal = roomRotation([complete], day, 1, 7, [], scope);
+  assert.equal(atGoal.next, undefined);
+  assert.equal(nextAfterVisit(atGoal, "102", true), undefined);
+  assert.equal(nextAfterVisit(atGoal, "102", false), undefined);
+  const extended = roomRotation([complete], day, 2, 7, [], scope);
+  assert.equal(nextAfterVisit(extended, "102", true), "101");
+  assert.equal(nextAfterVisit(extended, "201", true), undefined);
+  assert.equal(nextAfterVisit(extended, "114", true), undefined);
+});
+
+test("completing an unplanned room removes the last eligible slot before grouping by floor", () => {
+  const day = "2026-11-11", scope = ["101", "201", "302"];
+  const history = [inspection("101", "2026-10-11"), inspection("201", "2026-10-10"), inspection("302", "2026-10-13")];
+  const initial = roomRotation(history, day, 2, 7, [], scope);
+  assert.deepEqual(initial.plan, ["101", "201"]);
+  assert.equal(nextAfterVisit(initial, "302", true), "201");
+  assert.equal(nextAfterVisit(initial, "302", true), roomRotation([...history, inspection("302", day)], day, 2, 7, [], scope).next);
 });
 
 test("continuous poor-condition follow-ups cannot consume every tour and starve the other rooms", () => {
@@ -175,7 +204,7 @@ test("daily goal and postponement never remove the remaining due queue", () => {
   assert.deepEqual(rotation.plan, []);
   assert.deepEqual(rotation.due, eligible.slice(1));
   assert.deepEqual(rotation.candidates, eligible.slice(3));
-  assert.equal(rotation.next, eligible[3]);
+  assert.equal(rotation.next, undefined);
   const tomorrow = roomRotation([completed], addDays(day, 1), 1, 7, [], eligible);
   assert.equal(tomorrow.next, eligible[1]);
   const extended = roomRotation([completed], day, 6, 7, postponed, eligible);

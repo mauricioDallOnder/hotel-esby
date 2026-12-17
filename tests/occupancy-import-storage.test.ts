@@ -12,6 +12,18 @@ import { executeEntry, importOccupancy, readState } from "../lib/storage";
 import { roomAvailabilityView } from "../lib/roomAvailabilityView";
 import { mergeHotel } from "../lib/mergeHotel";
 
+test("une fiche future ne modifie pas l’occupation et devient importable à minuit à Paris", async t => {
+  process.env.STORAGE_DRIVER = "local";
+  process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-occupancy-date-"));
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-17T22:59:59Z") });
+  const command: OccupancyImport = { id: randomUUID(), date: "2026-12-18", actor: "Réception",
+    rows: [{ room: "101", status: "available", expectedPreviousEventId: null }] };
+  await assert.rejects(importOccupancy(command), { code: 400, message: /dans le futur/ });
+  assert.equal((await readState()).workEvents?.length || 0, 0);
+  t.mock.timers.tick(1000);
+  assert.equal((await importOccupancy(command)).records.length, 1);
+});
+
 test("import is atomic, retries keep manual edits and a later roster clears expired stay details", async () => {
   process.env.STORAGE_DRIVER = "local";
   process.env.LOCAL_DATA_DIR = mkdtempSync(path.join(tmpdir(), "hotel-occupancy-"));

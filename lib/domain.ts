@@ -116,6 +116,8 @@ const fields = z.object({
   priority,
   description: note.min(1),
   assignee: z.string().trim().max(200),
+  technician: z.string().trim().max(200).optional(),
+  repairBy: z.union([dateSchema, z.literal("")]).optional(),
   problemType: z.string().refine(value => !!getProblemPreset(value), "Choisissez un type de problème connu.").optional(),
 });
 
@@ -191,6 +193,11 @@ export type Event = {
   commandHash?: string;
   inspectionId?: string;
   inspectionDate?: string;
+  inspectedAt?: string;
+  technician?: string;
+  repairBy?: string;
+  // Only edits that change the displayed content need a second copy of it.
+  previous?: "unchanged" | IssueRevision;
   findingStates?: { key: string; status: Status }[];
   findingDetails?: { key: string; label: string; problemType?: string; description?: string }[];
 };
@@ -214,6 +221,20 @@ export type Issue = IssueFields & {
   photoIds?: string[];
   history: Event[];
 };
+
+export type IssueRevision = Pick<Issue, "location" | "room" | "title" | "category" | "description" |
+  "problemType" | "roomFindingsActive" | "roomFindings" | "technician" | "repairBy"> &
+  Partial<Pick<Issue, "status" | "priority" | "assignee" | "updatedAt">>;
+
+function issueRevision(issue: Issue): IssueRevision {
+  const { location, room, title, category, description, problemType, roomFindingsActive, roomFindings, technician, repairBy } = issue;
+  return { location, room, title, category, description, problemType, roomFindingsActive, roomFindings, technician, repairBy };
+}
+
+function checkDeadline(date: string, fields: IssueFields) {
+  if (date && fields.repairBy && fields.repairBy < date)
+    throw new DomainError("La date de réparation prévue ne peut pas précéder le constat.");
+}
 
 // The person who reports an anomaly is responsible for it. Keep the stored
 // assignee only as a fallback for older records without a reporter's name.
@@ -395,6 +416,7 @@ export function applyCommand(
       );
     }
 
+    checkDeadline(command.date, command.fields);
     const record: Issue = {
       ...command.fields,
       ...(command.distinctFromIssueIds ? { distinctFromIssueIds: command.distinctFromIssueIds, distinctReason: command.distinctReason } : {}),
@@ -416,6 +438,8 @@ export function applyCommand(
           status: "ouvert",
           priority: command.fields.priority,
           assignee: command.actor,
+          ...(command.fields.technician && { technician: command.fields.technician }),
+          ...(command.fields.repairBy && { repairBy: command.fields.repairBy }),
         },
       ],
     };
@@ -464,6 +488,12 @@ export function applyCommand(
     const findingError = validateIssueFindingUpdate(current, command.status, command.findingStates, command.findingDetails);
     if (findingError) throw new DomainError(findingError, 409);
     const candidate = issueUpdateCandidate(current, command);
+    checkDeadline(current.date, candidate);
+    const before = issueRevision(current);
+    // Older imports may have no initial event to recover these values from.
+    if (!current.history.length) Object.assign(before, { status: current.status, priority: current.priority,
+      assignee: current.assignee, updatedAt: current.updatedAt });
+    const previous = JSON.stringify(before) === JSON.stringify(issueRevision(candidate)) ? "unchanged" : before;
     const distinctionError = validateIssueDistinction(candidate, state.issues, current);
     if (distinctionError) throw new DomainError(distinctionError, 409);
     if (shouldCheckIssueDuplicate(candidate, current)) {
@@ -491,6 +521,9 @@ export function applyCommand(
             status: candidate.status,
             priority: command.fields.priority,
             assignee: responsible,
+            previous,
+            ...(candidate.technician !== undefined && { technician: candidate.technician }),
+            ...(candidate.repairBy !== undefined && { repairBy: candidate.repairBy }),
             ...(command.commandId ? { commandId: command.commandId } : {}),
             ...(candidate.roomFindings?.length ? { findingStates: issueFindingStates(candidate),
               findingDetails: candidate.roomFindings.map(({ key, label, problemType, description }) => ({ key, label, ...(problemType ? { problemType } : {}), ...(description ? { description } : {}) })) } : {}),
@@ -582,6 +615,9 @@ export function applyCommand(
 }
 
 export function authorizeCommand(role: Role, command: Command) {
+  if (role !== "direction" && command.type === "createIssue" && (command.fields.technician || command.fields.repairBy)) {
+    throw new DomainError("Seule la direction peut attribuer une réparation ou fixer une échéance.", 403);
+  }
   if (role !== "direction" && command.type === "updateIssue") {
     throw new DomainError("Seule la direction peut modifier une anomalie ou son état.", 403);
   }

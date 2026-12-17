@@ -64,6 +64,7 @@ test("daily report downloads include the photos of exactly the requested issues"
   const scopes = [
     { label: "Tous les problèmes à traiter", prefix: "rapport-quotidien", issues: [technical, clutter, pests] },
     { label: "Problèmes techniques", prefix: "problemes-techniques", issues: [technical] },
+    { label: "Suivi de la maintenance", prefix: "suivi-maintenance", issues: [technical, repaired] },
     { label: "Chambres encombrées", prefix: "chambres-encombrees", issues: [clutter] },
     { label: "Suivi des cafards", prefix: "suivi-cafards", issues: [pests] },
     { label: "Problèmes résolus", prefix: "problemes-resolus", issues: [repaired] },
@@ -86,6 +87,30 @@ test("daily report downloads include the photos of exactly the requested issues"
     });
   }
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+});
+
+test("the maintenance summary links to the as-of preview and monthly PDF", async ({ page }) => {
+  const planned = issue("206", "Poignée cassée", { technician: "Sam", priority: "haute", repairBy: "2025-10-22" });
+  const { repaired, clutter } = await loadExamples(page, "/relatorios?scope=maintenance", [planned]);
+  await expect(page.getByRole("combobox", { name: "Contenu", exact: true })).toHaveText("Suivi de la maintenance");
+  await page.getByLabel("Date", { exact: true }).fill(reportDay);
+  const preview = page.getByRole("region", { name: "Aperçu du PDF" });
+  await expect(preview.getByRole("article")).toHaveCount(3);
+  await expect(preview).toContainText("Technicien · Sam");
+  await expect(preview).toContainText("Échéance à venir le 22/10/2025");
+  await expect(preview).toContainText("Priorités en attente · Critique 0 · Haute 1 · Normale 1");
+  await expect(preview).toContainText(repaired.title);
+  await expect(preview).not.toContainText(clutter.title);
+  await expect(preview).not.toContainText("Cafards");
+  await page.getByRole("combobox", { name: "Type de rapport", exact: true }).click();
+  await page.getByRole("option", { name: "Bilan mensuel", exact: true }).click();
+  await page.getByLabel("Mois", { exact: true }).fill("2025-10");
+  await expect(preview).toContainText("En retard · Échéance du 22/10/2025");
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await page.route("**/api/photos/**", route => route.fulfill({ contentType: "image/png", body: photo }));
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Télécharger le PDF", exact: true }).click();
+  expect((await downloading).suggestedFilename()).toBe("suivi-maintenance-2025-10.pdf");
 });
 
 test("the Cafards link opens a management report with the monthly verification schedule and a downloadable PDF", async ({ page }) => {

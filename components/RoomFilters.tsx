@@ -23,14 +23,15 @@ function showResults() {
   if (top < 68 || top > window.innerHeight * 0.6) results.scrollIntoView({ block: "start" });
 }
 
-export function useRoomFilters<T extends string>(roomTypes?: string[]) {
+export function useRoomFilters<T extends string = never>(roomTypes?: string[]) {
   const raw = useSearchParams().get("chambre")?.trim() || "";
   const requested = /^0?\d{3}$/.test(raw) ? raw.slice(-3) : "";
   const [previous, setPrevious] = useState(requested);
   const [typed, setTyped] = useState("");
   const [group, setGroup] = useState("all");
   const [roomType, setRoomType] = useState("");
-  const [filter, setFilter] = useState<T | "all">("all");
+  const [filter, setFilter] = useState<OccupancyFilter>("all");
+  const [task, setTask] = useState<T | "all">("all");
 
   // A new roster may remove the selected type, including the untyped group.
   if (roomType && !roomTypes?.includes(roomType)) setRoomType("");
@@ -41,6 +42,7 @@ export function useRoomFilters<T extends string>(roomTypes?: string[]) {
       setGroup("all");
       setRoomType("");
       setFilter("all");
+      setTask("all");
       setTyped("");
     }
   }
@@ -63,9 +65,10 @@ export function useRoomFilters<T extends string>(roomTypes?: string[]) {
     setSearch("");
     setGroup("all");
     setRoomType("");
-    setFilter(next);
+    setFilter("all");
+    setTask(next);
   }
-  return { search: requested || typed, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, reset };
+  return { search: requested || typed, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, task, setTask, reset };
 }
 
 type Props = {
@@ -76,7 +79,10 @@ type Props = {
   roomTypes?: string[];
   roomType: string;
   setRoomType: (value: string) => void;
-  filter: string;
+  filter: OccupancyFilter;
+  task?: string;
+  separateSearch?: boolean;
+  outsideTourCount?: number;
   setFilter: (value: OccupancyFilter) => void;
   reset: () => void;
   counts: Partial<Record<OccupancyFilter, number>>;
@@ -85,23 +91,27 @@ type Props = {
   children?: ReactNode;
 };
 
-export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, reset, counts, total, visible, children }: Props) {
+export function RoomSearchField({ search, setSearch }: Pick<Props, "search" | "setSearch">) {
+  return <TextField id="room-number" label="Rechercher une chambre" placeholder="Numéro de chambre ou nom de l’occupant" type="search"
+    onKeyDown={event => {
+      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+        document.getElementById("room-number")?.blur();
+        showResults();
+      }
+    }}
+    value={search} onChange={event => setSearch(event.target.value)} sx={{ flex: "1 1 270px", minWidth: 0 }}
+    slotProps={{
+      htmlInput: { enterKeyHint: "search" },
+      input: { startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment> },
+    }} />;
+}
+
+export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roomType, setRoomType, filter, setFilter, task = "all", separateSearch, outsideTourCount, reset, counts, total, visible, children }: Props) {
   const keys = Object.keys(occupancy).filter(key => key in counts) as OccupancyFilter[];
   return <Paper variant="outlined" id="room-checklist-filters" sx={{ p: { xs: 1.5, sm: 2 }, scrollMarginTop: 88 }}>
     <Stack spacing={1.5}>
       <Stack direction="row" useFlexGap sx={{ gap: 1.5, flexWrap: "wrap", alignItems: "center" }}>
-        <TextField id="room-number" label="Rechercher une chambre" placeholder="Numéro de chambre ou nom de l’occupant" type="search"
-          onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              document.getElementById("room-number")?.blur();
-              showResults();
-            }
-          }}
-          value={search} onChange={event => setSearch(event.target.value)} sx={{ flex: "1 1 270px", minWidth: 0 }}
-          slotProps={{
-            htmlInput: { enterKeyHint: "search" },
-            input: { startAdornment: <InputAdornment position="start"><SearchRounded /></InputAdornment> },
-          }} />
+        {!separateSearch && <RoomSearchField search={search} setSearch={setSearch} />}
         {roomTypes && <TextField select label="Type de chambre" value={roomType} onChange={event => setRoomType(event.target.value)}
           slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
           sx={{ flex: { xs: "1 1 190px", sm: "0 1 200px" }, minWidth: 0 }}>
@@ -131,8 +141,9 @@ export function RoomFilters({ search, setSearch, group, setGroup, roomTypes, roo
       <Stack id="room-results" direction="row" useFlexGap sx={{ gap: 1, alignItems: "center", justifyContent: "space-between", borderTop: "1px solid", borderColor: "divider", pt: 1, scrollMarginTop: 88 }}>
         <Typography variant="body2" role="status" color="text.secondary">
           <strong>{visible}</strong> {visible === 1 ? "chambre" : "chambres"} sur {total}
+          {!!outsideTourCount && <> · {outsideTourCount} hors tournée</>}
         </Typography>
-        <Button size="small" startIcon={<RestartAltRounded />} disabled={!search && group === "all" && !roomType && filter === "all"}
+        <Button size="small" startIcon={<RestartAltRounded />} disabled={!search && group === "all" && !roomType && filter === "all" && task === "all"}
           onClick={() => reset()} aria-label="Réinitialiser les filtres">Réinitialiser</Button>
       </Stack>
     </Stack>

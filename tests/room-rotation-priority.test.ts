@@ -300,7 +300,10 @@ test("a mature bad follow-up breaks equal deadline ties but cannot jump an older
   assert.deepEqual(rotation.plan, ["102", "114", "101"]);
   assert.equal(rotation.byRoom.get("101")?.dueOn, day);
   assert.equal(rotation.byRoom.get("114")?.dueOn, day);
-  assert.equal(rotation.byRoom.get("101")?.reason, "overdue");
+  assert.equal(rotation.byRoom.get("101")?.reason, "today");
+  assert.deepEqual(rotation.dueToday, ["101"]);
+  assert.deepEqual(rotation.overdueRooms, ["102"]);
+  assert.deepEqual(roomRotation(history, "2026-11-04", 3, 7, [], ["101", "102", "114"]).overdueRooms, ["101", "102"]);
   assert.equal(rotation.byRoom.get("114")?.reason, "followup");
   assert.deepEqual(roomRotation([...history].reverse(), day, 3, 7, [], ["114", "102", "101"]).plan, rotation.plan);
 });

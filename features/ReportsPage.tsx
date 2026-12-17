@@ -26,8 +26,8 @@ import {
   today,
 } from "@/lib/domain";
 import { PageTitle } from "@/components/HotelUI";
-import { cafardReportSummary } from "@/lib/cafardReport";
-import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, type ReportScope } from "@/lib/reportData";
+import { issueSnapshotAt } from "@/lib/issueSnapshot";
+import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, reportSummary, type ReportScope } from "@/lib/reportData";
 
 // Use the Paris calendar date directly, including at a change of month or year.
 function previousPeriod(day: string, daily: boolean) {
@@ -41,7 +41,8 @@ export default function ReportsPage() {
 }
 
 function ReportSelection() {
-  const initialScope = useSearchParams().get("scope") === "cafards" ? "cafards" : "all";
+  const requested = useSearchParams().get("scope");
+  const initialScope = requested === "cafards" || requested === "maintenance" ? requested : "all";
   return <ReportForm key={initialScope} initialScope={initialScope} />;
 }
 
@@ -74,8 +75,13 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
   }
   const end = valid ? reportPeriodEnd(kind, period) : currentDay;
   const reportState = useMemo(() => ({ issues, inspections, roomInspections, workEvents }), [issues, inspections, roomInspections, workEvents]);
-  const summary = useMemo(() => valid && kind === "monthly" && scope === "all"
-    ? monthlySummary({ issues, inspections }, month) : null, [valid, kind, scope, issues, inspections, month]);
+  const summary = useMemo(() => {
+    if (!valid || kind !== "monthly" || scope !== "all") return null;
+    const snapshots = issues.filter(issue => issue.date <= end).map(issue => issueSnapshotAt(issue, end));
+    const monthly = monthlySummary({ issues: snapshots.map(item => item.issue), inspections }, month);
+    const unavailable = new Set(snapshots.filter(item => item.unavailable).map(item => item.issue.id));
+    return { ...monthly, unavailable };
+  }, [valid, kind, scope, issues, inspections, month, end]);
   const rounds =
     kind === "daily"
       ? inspections.filter((i) => i.date === date)
@@ -85,7 +91,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
     ...row, photoCount: (row.photos ?? getPhotos(row.issue)).length,
   })) : [], [valid, reportState, kind, period, scope, getPhotos]);
   const photoTotal = preview.reduce((sum, row) => sum + row.photoCount, 0);
-  const cafardSummary = scope === "cafards" ? cafardReportSummary(preview) : null;
+  const overview = reportSummary(preview, scope, end);
   const activity = summary ? [
     { label: "Anomalies reportées du mois précédent", value: summary.pendingStart.length },
     { label: "Anomalies créées dans le mois", value: summary.newIssues.length },
@@ -176,6 +182,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
             <Typography variant="body2" color="text.secondary">
               {scope === "resolved" ? "Inclut les réparations des fiches encore ouvertes. Exclut les éléments rouverts avant la fin de la période."
                 : scope === "complete" ? "Regroupe par fiche les problèmes en attente en fin de période et les résolutions de la période."
+                : scope === "maintenance" ? "Chaque réparation compte séparément, même sur une fiche groupée. Les échéances et les retards sont calculés à la fin de la période."
                 : scope === "cafards" ? "Une fiche par chambre en cours ou résolue sur la période. Les vérifications à faire apparaissent en premier. Les photos concernent le dernier épisode."
                 : "Problèmes en attente en fin de période, avec les photos enregistrées jusqu’à cette date."}
             </Typography>
@@ -213,17 +220,17 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
                   Aperçu du PDF · {periodLabel}
                 </Typography>
                 <Typography variant="h6" component="h2">{reportScopes[scope].heading}</Typography>
-                {cafardSummary && <>
-                  <Typography variant="body2" color="text.secondary">Situation des chambres au {displayDate(end)}</Typography>
+                {overview && <>
+                  <Typography variant="body2" color="text.secondary">{overview.title}</Typography>
                   <Box component="dl" sx={{ m: 0, mt: 2, display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))" } }}>
-                    {cafardSummary.metrics.map(({ label, count }) => (
+                    {overview.metrics.map(({ label, count }) => (
                       <Box key={label} sx={{ p: 1.25, borderRadius: 2, bgcolor: "action.hover", display: "flex", flexDirection: "column-reverse", justifyContent: "flex-end" }}>
                         <Typography component="dt" variant="body2">{label}</Typography>
                         <Typography component="dd" variant="h5" sx={{ m: 0, fontWeight: 700, color: "primary.main" }}>{count}</Typography>
                       </Box>
                     ))}
                   </Box>
-                  {cafardSummary.other > 0 && <Typography variant="body2" sx={{ mt: 1 }}>Signalements sans suivi de chambre · {cafardSummary.other}</Typography>}
+                  {overview.notes.map(note => <Typography key={note} variant="body2" sx={{ mt: 1 }}>{note}</Typography>)}
                 </>}
               </Box>
               {!preview.length ? (
@@ -241,7 +248,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
                       <PhotoLibraryOutlined fontSize="small" /> {row.photoCount} photo{row.photoCount > 1 ? "s" : ""}
                     </Typography>
                   </Stack>
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                  <Typography variant="body2" color={row.unavailable ? "warning.dark" : "text.secondary"} sx={{ mt: 0.5 }}>
                     {reportRowCaption(row, scope)}
                   </Typography>
                   {row.description && row.description !== row.title && (
@@ -275,6 +282,7 @@ function ReportForm({ initialScope }: { initialScope: ReportScope }) {
                       summary.interventions.length ? summary.interventions.map(({ issue, event }, index) => (
                         <Box key={index} sx={{ borderTop: 1, borderColor: "divider", pt: 1.5 }}>
                           <Typography sx={{ fontWeight: 700 }}>{issue.title} · {issue.location}</Typography>
+                          {summary.unavailable.has(issue.id) && <Typography variant="body2" color="warning.dark">Version historique incomplète.</Typography>}
                           <Typography variant="body2" color="text.secondary">
                             {displayDate(today(new Date(event.at)))} · {event.actor} · {statuses[event.status]}
                           </Typography>

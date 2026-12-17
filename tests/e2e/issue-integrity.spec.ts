@@ -66,7 +66,10 @@ async function fixture(page: Page, original: Issue, options: { loseFirst?: boole
 }
 
 test("a partial repair keeps its resolved item and completing all findings is an explicit action", async ({ page }) => {
-  const api = await fixture(page, issue());
+  const initial = issue();
+  initial.history = [{ at: initial.createdAt, actor: initial.reportedBy, assignee: initial.assignee, note: "Signalement",
+    status: initial.status, priority: initial.priority, findingDetails: initial.roomFindings }];
+  const api = await fixture(page, initial);
   await api.dialog.getByRole("radiogroup", { name: "État · Robinet du lavabo", exact: true }).getByRole("radio", { name: "Résolu", exact: true }).click();
   await expect(api.dialog.getByText("1 / 2 problème(s) restant(s)", { exact: true })).toBeVisible();
   await expect(api.dialog.getByRole("radiogroup", { name: /^État ·/ })).toHaveCount(2);
@@ -83,7 +86,22 @@ test("a partial repair keeps its resolved item and completing all findings is an
   await expect(page.getByText("1 / 2 problème(s) restant(s) · 1 résolu(s)", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Ouvrir le suivi", exact: true }).click();
+  await api.dialog.getByRole("button", { name: "Historique (2)" }).click();
+  const historyFilter = api.dialog.getByRole("combobox", { name: "Historique par problème" });
+  await historyFilter.click();
+  await page.getByRole("option", { name: "Éclairage du chevet" }).click();
+  await expect(api.dialog.getByText("Direction test · À traiter", { exact: true })).toHaveCount(0);
+  await historyFilter.click();
+  await page.getByRole("option", { name: "Robinet du lavabo" }).click();
+  await expect(api.dialog.getByText("Direction test · Résolu", { exact: true })).toBeVisible();
   await api.dialog.getByRole("button", { name: "Marquer tous les problèmes résolus", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Résoudre les problèmes restants ?" });
+  await expect(confirm.getByRole("listitem")).toHaveCount(1);
+  await expect(confirm.getByRole("listitem")).toContainText("Éclairage du chevet");
+  await confirm.getByRole("button", { name: "Revenir au suivi" }).click();
+  await expect(api.dialog.getByText("État global : En cours", { exact: true })).toBeVisible();
+  await api.dialog.getByRole("button", { name: "Marquer tous les problèmes résolus", exact: true }).click();
+  await confirm.getByRole("button", { name: "Confirmer la résolution" }).click();
   await expect(api.dialog.getByText("État global : Résolu", { exact: true })).toBeVisible();
   await expect(api.dialog.getByRole("button", { name: "Marquer tous les problèmes résolus", exact: true })).toBeDisabled();
   await api.dialog.getByLabel(/^Intervention saisie par\s*\*?$/).fill("Direction test");
@@ -92,7 +110,7 @@ test("a partial repair keeps its resolved item and completing all findings is an
   await expect(api.dialog).toHaveCount(0);
   expect(api.data.issues[0].status).toBe("resolu");
   expect(api.data.issues[0].roomFindings?.every(item => item.status === "resolu")).toBe(true);
-  expect(api.data.issues[0].history).toHaveLength(2);
+  expect(api.data.issues[0].history.map(event => event.status)).toEqual(["ouvert", "en_cours", "resolu"]);
 });
 
 test("one finding has one resolution control and saves the same state on the item", async ({ page }) => {

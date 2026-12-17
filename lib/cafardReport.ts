@@ -4,6 +4,7 @@ import { cafardSeedsFromIssues } from "./cafardsLegacy";
 import { displayDate, issuePhotoIds, today, type Issue, type State, type Status } from "./domain";
 import { findingKind, isCafardOnlyIssue } from "./issueCategory";
 import { findingDetailsText } from "./issueFindings";
+import { issueSnapshotAt } from "./issueSnapshot";
 import type { ReportRow, ReportScope } from "./reportData";
 import { indexReportPhotos, type ReportPhoto } from "./reportPhotos";
 import { issueRoom } from "./roomIssueMatching";
@@ -28,11 +29,6 @@ export function cafardReportSummary(rows: readonly ReportRow[]) {
     ],
     other: rows.length - rooms.length,
   };
-}
-
-function recordedBy(timestamp: string, end: string) {
-  const instant = new Date(timestamp);
-  return Number.isFinite(instant.getTime()) && today(instant) <= end;
 }
 
 function legacyDetails(record: CafardCase, sources: Issue[]) {
@@ -81,24 +77,21 @@ function describeCase(record: CafardCase, detail: CafardReportDetail, sources: I
 }
 
 /** Project saved room follow-ups as they stood on the report's last day. */
-export function cafardReportRows(state: State, start: string, end: string, scope: ReportScope) {
+export function cafardReportRows(state: State, start: string, end: string, scope: ReportScope,
+  snapshots = state.issues.filter(issue => issue.date <= end).map(issue => issueSnapshotAt(issue, end))) {
   const rows: ReportRow[] = [];
   const replacedIssueIds = new Set<string>();
   const mixedIssueIds = new Set<string>();
   const result = { rows, replacedIssueIds, mixedIssueIds };
-  if (scope === "technical" || scope === "room_clutter") return result;
+  if (scope === "technical" || scope === "room_clutter" || scope === "maintenance") return result;
 
   const controls = (state.roomInspections || []).filter(control => control.bugs === "oui" && control.date <= end);
   const events = (state.workEvents || []).filter(event => event.kind === "cafardFollowup" && event.date <= end);
   // A legacy room can still need verification even if its original ticket
   // closed after applying the product and no modern visit exists yet.
-  const issues = state.issues.filter(issue => issue.date <= end && issueRoom(issue))
-    .map(issue => {
-      const history = issue.history.filter(event => recordedBy(event.at, end));
-      const current = recordedBy(issue.updatedAt, end);
-      const roomFindings = current && issue.roomFindingsActive === false ? [] : history.at(-1)?.findingDetails ?? issue.roomFindings;
-      return { ...issue, history, roomFindings, roomFindingsActive: !!roomFindings?.length };
-    });
+  const unverified = new Set(snapshots.filter(item => item.unavailable).map(item => item.issue.id));
+  const issues = snapshots.map(item => item.issue).filter(issue => issueRoom(issue))
+    .map(issue => issue.roomFindingsActive === false ? { ...issue, roomFindings: [] } : issue);
   const seeds = cafardSeedsFromIssues(issues);
   const issueById = new Map(issues.map(issue => [issue.id, issue]));
   const sourcesByRoom = new Map<string, Issue[]>();
@@ -162,7 +155,8 @@ export function cafardReportRows(state: State, start: string, end: string, scope
       legacyPhotos!(original).forEach(attach);
     }
     photosByRoom.get(record.room)?.forEach(attach);
-    rows.push({ issue, title, description, status, photos: [...photos.values()], cafard });
+    rows.push({ issue, title, description, status, photos: [...photos.values()], cafard,
+      unavailable: sources.some(source => unverified.has(source.id)) });
   }
   return result;
 }

@@ -6,13 +6,25 @@ import CancelRounded from "@mui/icons-material/CancelRounded";
 import HelpOutlineRounded from "@mui/icons-material/HelpOutlineRounded";
 import { IssuePhoto } from "./IssuePhoto";
 import { displayDate, issuePhotoIds, statuses, type Issue } from "@/lib/domain";
-import { applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels, microwaveFunctionCheck, roomCheckResultLabel, roomChecks, roomProblems, roomRecordTime, type RoomEntry, type RoomInspection } from "@/lib/rooms";
+import { applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels, isSafetyEquipment, microwaveFunctionCheck, roomCheckResultLabel, roomChecks, roomFindings, roomProblems, roomRecordTime, roomVisitChanges, type RoomEntry, type RoomInspection } from "@/lib/rooms";
 import { inspectionFindingItem, openRoomIssues } from "@/lib/roomIssueMatching";
 import { issueFindingStatus } from "@/lib/issueFindings";
+import { hasPendingRoomProblem } from "@/lib/issueCategory";
 import { completeRoomInspection } from "@/lib/roomRotation";
 import { useEntries } from "@/context/EntriesContext";
 
 type Record = RoomEntry | RoomInspection;
+function visitSummary(record: Record) {
+  const saved = "updatedAt" in record;
+  const links = (saved && record.issueAssociations) || record.issueLinks || [];
+  const resolved = links.filter(link => link.outcome === "resolved").length;
+  const pending = new Set(links.filter(link => link.outcome !== "resolved").map(link => link.key));
+  if (!saved) for (const item of roomFindings(record)) pending.add(item.key);
+  return [
+    pending.size && `${pending.size} à suivre`,
+    resolved && `${resolved} résolution(s)`,
+  ].filter(Boolean).join(" · ");
+}
 function Result({ label, text, status }: { label: string; text: string; status: "ok" | "bad" | "neutral" }) {
   const Icon = status === "ok" ? CheckCircleRounded : status === "bad" ? CancelRounded : HelpOutlineRounded;
   return <Stack direction="row" spacing={1} sx={{ alignItems: "flex-start" }} data-result={status}>
@@ -45,16 +57,13 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
     `${r.room} ${r.actor} ${r.notes} ${roomProblems(r).join(" ")} ${"issueAssociations" in r ? (r.issueAssociations || []).map(item => item.label).join(" ") : ""}`.toLocaleLowerCase("fr").includes(query.toLocaleLowerCase("fr")) &&
     (filter === "all" || (filter === "problems" ? roomProblems(r).length > 0 || !!r.issueLinks?.length : filter === "blocked" ? blockedIds.has(r.id) : !("updatedAt" in r) && !blockedIds.has(r.id))));
   const syncLabel = (record: Record) => blockedIds.has(record.id) ? "À vérifier · envoi suspendu" : "updatedAt" in record ? "Enregistré sur le serveur" : "En attente d’envoi";
-  const open = room ? openRoomIssues(issues, room) : [];
+  const open = room ? openRoomIssues(issues, room).filter(hasPendingRoomProblem) : [];
   const saved = record && "updatedAt" in record ? record : undefined;
   const associations = saved?.issueAssociations || [];
   const linked = saved ? issues.filter(issue => associations.some(link => link.issueId === issue.id) ||
     saved.relatedIssueIds?.includes(issue.id) || (saved.createdIssue && issue.id === saved.id)) : [];
   const visitChecks = record?.inventoryEquipment?.microwave ? [...roomChecks, microwaveFunctionCheck] : roomChecks;
-  const changes = record && previous ? visitChecks.flatMap(check => {
-    const before = previous.checks.find(c => c.key === check.key)?.result, after = record.checks.find(c => c.key === check.key)?.result;
-    return before !== after ? [`${check.label} : ${before ? roomCheckResultLabel(check.key, before) : "Non renseigné"} → ${after ? roomCheckResultLabel(check.key, after) : "Non renseigné"}`] : [];
-  }) : [];
+  const changes = record && previous ? roomVisitChanges(previous, record) : [];
   return <Dialog open fullWidth fullScreen={mobile} maxWidth="md" onClose={onClose} aria-labelledby="room-history-title" slotProps={{ paper: { sx: { overflowWrap: "anywhere" } } }}>
     <DialogTitle id="room-history-title">{room ? `Historique · chambre ${room}` : "Historique des contrôles"}</DialogTitle>
     <DialogContent dividers>
@@ -67,12 +76,13 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
         <Typography variant="caption" color="text.secondary" role="status">{Math.min(limit, visible.length)} sur {visible.length} contrôle(s) affiché(s)</Typography>
         {!visible.length && <Typography>Aucun contrôle ne correspond à cette recherche.</Typography>}
         {visible.slice(0, limit).map(r => {
-          const problems = roomProblems(r), partial = !completeRoomInspection(r);
+          const problems = roomProblems(r), partial = !completeRoomInspection(r), summary = visitSummary(r);
           return <Paper key={r.id} variant="outlined" sx={{ borderLeft: "4px solid", borderLeftColor: problems.length ? "warning.main" : partial ? "grey.400" : "success.main" }}>
             <Button onClick={() => { setSelectedId(r.id); setShowAll(false); setPhotos(false); }} sx={{ display: "block", width: "100%", textAlign: "left", p: 2, color: "text.primary" }}>
               <Typography component="span" sx={{ fontWeight: 800, display: "block" }}>{!room ? `Ch. ${r.room} · ` : ""}{dateLabel(r)}</Typography>
               <Typography component="span" variant="body2" sx={{ display: "block" }}>{r.actor} · {conditionLabels[r.condition]} · {r.occupied === false ? "Libre" : r.occupied === true ? "Occupée" : "Occupation inconnue"}</Typography>
-              <Typography component="span" variant="body2" sx={{ display: "block", mt: 1 }}>{problems.length ? `${problems.length} constat(s) · ${problems.slice(0, 2).join(" · ")}` : partial ? "Contrôle partiel" : "Aucun problème signalé"}</Typography>
+              {summary && <Typography component="span" variant="body2" sx={{ display: "block", fontWeight: 700, mt: 1 }}>Suivi technique {"updatedAt" in r ? "lors de la visite" : "à confirmer"} · {summary}</Typography>}
+              {(problems.length > 0 || partial || !summary) && <Typography component="span" variant="body2" sx={{ display: "block", mt: 1 }}>{problems.length ? `${problems.length} constat(s) · ${problems.slice(0, 2).join(" · ")}` : partial ? "Contrôle partiel" : "Aucun problème signalé"}</Typography>}
               {r.notes && <Typography component="span" variant="body2" color="text.secondary" sx={{ overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", mt: 0.5 }}>{r.notes}</Typography>}
               <Typography component="span" variant="caption" color={blockedIds.has(r.id) ? "error.main" : "updatedAt" in r ? "text.secondary" : "warning.main"} sx={{ display: "block", mt: 1 }}>{syncLabel(r)} · {"photoIds" in r ? issuePhotoIds(r).length : r.photosData.length} photo(s)</Typography>
             </Button>
@@ -87,8 +97,20 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
         <Result label="Chambre occupée" text={record.occupied === true ? "Oui" : record.occupied === false ? "Non" : "Non renseignée"} status="neutral" />
         <Result label="État général" text={conditionLabels[record.condition]} status={record.condition === "bon" ? "ok" : "bad"} />
         <Result label="Ménage" text={cleaningText(record)} status={record.occupied === true || !record.cleaning ? "neutral" : record.cleaning === "faite" ? "ok" : "bad"} />
+        {previous && <Alert severity="info" icon={false}>
+          <Typography variant="subtitle2">Évolution depuis la visite du {dateLabel(previous)} · {changes.length} changement(s)</Typography>
+          {changes.length ? <Box component="ul" sx={{ my: 0.5, pl: 2 }}>{changes.map(change => <li key={change}>{change}</li>)}</Box>
+            : <Typography variant="body2">Mêmes réponses aux points de contrôle.</Typography>}
+        </Alert>}
         <Typography variant="h6">Constats lors de cette visite</Typography>
-        {roomProblems(record).length ? roomProblems(record).map((p, i) => <Alert severity="warning" key={i}>{p}</Alert>) : <Typography>Aucun problème signalé.</Typography>}
+        {roomProblems(record).length ? roomProblems(record).map((p, i) => <Alert severity="warning" key={i}>{p}</Alert>) :
+          <Typography>{visitSummary(record) ? "Aucun nouveau problème signalé." : "Aucun problème signalé."}</Typography>}
+        {!saved && visitSummary(record) && <Alert severity="warning">
+          Actions à confirmer lors de la synchronisation · {visitSummary(record)}
+          {record.issueLinks?.map(link => <Typography key={link.key} variant="body2">
+            {[issues.find(issue => issue.id === link.issueId)?.title || roomChecks.find(check => check.key === link.key)?.label, link.outcome === "resolved" ? "Résolution demandée" : "Toujours présent", link.note].filter(Boolean).join(" · ")}
+          </Typography>)}
+        </Alert>}
         {"issueAssociations" in record && !!record.issueAssociations?.length && <Box>
           <Typography variant="subtitle2">Anomalies lors du contrôle</Typography>
           {record.issueAssociations.map(link => <Typography key={link.key} variant="body2">
@@ -109,7 +131,6 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
             </Box>;
           })}
         </Box>}
-        {previous && <details><summary style={{ cursor: "pointer" }}>Évolution des équipements depuis le {displayDate(previous.date)} · {changes.length} changement(s)</summary><Stack spacing={1} sx={{ mt: 1 }}>{changes.length ? changes.map((change, i) => <Typography key={i} variant="body2">{change}</Typography>) : <Typography variant="body2">Mêmes réponses pour les équipements.</Typography>}</Stack></details>}
         <Button variant="outlined" onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>{showAll ? "Masquer les points de contrôle" : "Afficher tous les points de contrôle"}</Button>
         {showAll && <Stack spacing={1.5}>
           <Result label="Cafards / nuisibles" text={record.bugs === "oui" ? "Détectés" : record.bugs === "non" ? "Aucun" : "Non vérifié"} status={record.bugs === "non" ? "ok" : record.bugs === "oui" ? "bad" : "neutral"} />
@@ -117,7 +138,7 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
             const result = record.checks.find(c => c.key === check.key)?.result;
             const item = inspectionFindingItem(record, check.key);
             const answer = result ? roomCheckResultLabel(check.key, result) : check.key === microwaveFunctionCheck.key ? "Non vérifié" : "Non renseigné (ancien contrôle)";
-            return <Result key={check.key} label={item ? `${check.label} · ${item.number}` : check.label} text={answer} status={result === "ok" ? "ok" : result === "probleme" || (result === "absent" && ["smoke", "door_closer"].includes(check.key)) ? "bad" : "neutral"} />;
+            return <Result key={check.key} label={item ? `${check.label} · ${item.number}` : check.label} text={answer} status={result === "ok" ? "ok" : result === "probleme" || (result === "absent" && isSafetyEquipment(check.key)) ? "bad" : "neutral"} />;
           })}
           <Result label="Moquette" text={carpetLabels[record.carpet]} status={record.carpet === "ok" ? "ok" : "bad"} />
           {record.carpetNotes && <Typography>{record.carpetNotes}</Typography>}

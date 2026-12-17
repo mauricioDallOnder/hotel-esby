@@ -276,6 +276,47 @@ test("several faults on one checklist keep separate links and leave a similar ma
   }
 });
 
+test("a repeated leak in the same visit requires a different location or removal before sending", async ({ page }) => {
+  const api = await fixture(page);
+  const dialog = await openRoom(page, "Aucune fuite d’eau");
+  await select(page, dialog, "Problème constaté · Aucune fuite d’eau", "Fuite d’eau");
+  await dialog.getByLabel(/^Précision \/ emplacement · Aucune fuite d’eau/).fill("Joint du lavabo");
+  await dialog.getByRole("button", { name: "Ajouter un autre problème technique" }).click();
+  await select(page, dialog, "Problème supplémentaire 1", "Fuite d’eau");
+  await dialog.getByLabel(/^Détail ou emplacement · 1/).fill("JOINT DU LAVABO.");
+  await finishRoomAnswers(dialog);
+  const save = dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true });
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByText("Doublon possible dans ce contrôle")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Retirer le problème supplémentaire 1" })).toBeVisible();
+  expect(api.entries).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Préciser les emplacements" }).click();
+  await dialog.getByLabel(/^Détail ou emplacement · 1/).fill("Flexible de douche percé");
+  await dialog.getByRole("button", { name: "3. Résumé", exact: true }).click();
+  await save.click();
+  await expect.poll(() => api.data.issues.length).toBe(2);
+  expect(api.entries).toHaveLength(1);
+});
+
+test("missing safety equipment keeps the absent answer when the employee requests a technical follow-up", async ({ page }) => {
+  const api = await fixture(page);
+  const dialog = await openRoom(page, "Détecteur de fumée fonctionnel");
+  const group = (name: string) => dialog.getByRole("radiogroup", { name, exact: true });
+  for (const name of ["Détecteur de fumée fonctionnel", "Ferme-porte (fermeture automatique)"])
+    await group(name).getByRole("radio", { name: "Absent" }).click();
+  await finishRoomAnswers(dialog);
+  await expect(group("Ferme-porte absent").getByRole("radio", { name: "Historique seul" })).toHaveAttribute("aria-checked", "true");
+  await group("Détecteur de fumée absent").getByRole("radio", { name: "Ouvrir ou associer une fiche" }).click();
+  await expect(dialog.getByText("Nouveau signalement", { exact: true })).toBeVisible();
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true }).click();
+  await expect.poll(() => api.data.issues.length).toBe(1);
+  expect(api.data.issues[0].title).toBe("Détecteur de fumée absent");
+  const saved = api.data.roomInspections![0];
+  expect(saved.reportedAbsences).toEqual(["smoke"]);
+  expect(saved.checks.filter(check => check.result === "absent").map(check => check.key)).toEqual(["smoke", "door_closer"]);
+});
+
 test("a manual problem may be distinguished from another fault on the same equipment", async ({ page }) => {
   const existing = issue({ title: socketLabel, problemType: "electrical_socket", description: socketLabel });
   const api = await fixture(page, [existing]);

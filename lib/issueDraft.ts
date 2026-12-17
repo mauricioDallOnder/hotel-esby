@@ -43,6 +43,8 @@ export function freshIssueDraft(issue?: Issue, defaults?: IssueDefaults): IssueD
   const fields: IssueFields = { title: issue?.title || defaults?.title || "", location: issue?.location || defaults?.location || "",
     category: issue?.category || "Plomberie", priority: issue?.priority || defaults?.priority || "normale",
     description: issue?.description || "", assignee: issue ? issueResponsible(issue) : "",
+    ...(issue?.technician && { technician: issue.technician }),
+    ...(issue?.repairBy && { repairBy: issue.repairBy }),
     ...(issue?.problemType ? { problemType: issue.problemType } : {}) };
   const date = defaults?.date || today(), actor = issue ? "" : defaults?.actor || "";
   return { id: issue?.id || createId(), commandId: createId(), expectedVersion: issue?.version,

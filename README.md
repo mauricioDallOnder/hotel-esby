@@ -63,11 +63,15 @@ Si vous précisez l’emplacement de la lampe, le détail figure dans la descrip
 
 Dans **Chambres → Checklist**, la tournée prévoit **20 chambres par jour** par défaut. Les contrôles complets déjà effectués aujourd’hui comptent dans cet objectif. S’il reste moins de chambres à contrôler, la tournée affiche uniquement celles qui sont à visiter. Vous pouvez ajuster l’objectif sur cet appareil avec **Régler**.
 
-La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. Le filtre **Contrôle complet à prévoir** donne accès aux chambres à revoir.
+La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. Ouvrez **Ordre de passage** pour distinguer la première visite et les reprises. À l’objectif, vous pouvez prolonger la tournée. Une saisie à une date passée ne lance pas la visite suivante.
+
+Combinez le numéro ou le nom, l’étage, le type, l’occupation et la tâche. Vous pouvez isoler les visites du jour, les contrôles terminés, les visites à reprendre et les problèmes techniques. La carte affiche le type importé, l’occupation, les urgences et la prochaine action. Les chambres libres et en travaux figurent dans **Hors tournée**, avec un accès aux fiches en attente. Leurs visites manuelles ne comptent pas dans l’objectif.
 
 Dans **Imprimer le checklist (PDF)**, la **Feuille de tournée du jour** reprend les chambres restantes dans le même ordre, avec leur étage et une ligne pour noter chaque passage. Les chambres libres ou en travaux sont accessibles pour une visite ponctuelle. Une nouvelle fiche **Séjours** ou une correction manuelle de l’occupation met à jour la liste des chambres de la tournée.
 
 Dans **Équipements**, indiquez le premier défaut sur le point concerné. Pour deux prises abîmées dans la même chambre, décrivez la première, touchez **Ajouter un autre problème technique** puis précisez l’emplacement de la seconde. Le résumé permet de choisir une fiche existante ou **Créer une fiche distincte**. Chaque nouveau problème a son propre suivi. Une fois la réparation terminée, un défaut qui revient peut être signalé à nouveau.
+
+Le résumé signale un doublon entre deux saisies de la même visite. Supprimez la répétition ou précisez les emplacements s’il s’agit de deux défauts distincts. Pour un détecteur de fumée ou un ferme-porte **Absent**, choisissez de signaler le défaut, de le relier à une fiche existante ou de conserver la réponse dans l’historique. Les différences avec le contrôle précédent sont visibles dans l’historique de la chambre.
 
 Un chauffage **Caché** apparaît dans **Priorités à contrôler**, même après une visite complète. Touchez le numéro de chambre pour consulter la fiche et ses photos. Seule la résolution de ce constat retire l’alerte. La réponse **Détectés** pour les cafards alimente directement le suivi des traitements.
 
@@ -77,7 +81,7 @@ Un chauffage **Caché** apparaît dans **Priorités à contrôler**, même aprè
 
 **Ce que vous voyez :** une case cochée signifie **Occupée**. Si la chambre est vide, l'équipe choisit **Libre** (disponible) ou **En travaux** (indisponible) et peut ajouter une observation. Les filtres évitent de confondre une chambre vide avec une chambre prête à accueillir quelqu'un.
 
-Dans **Chambres → Occupation**, cliquez sur **Importer la fiche de séjours** et sélectionnez la fiche Excel d’une journée ou d’une période. L’import utilise la première date du nom de fichier. Par exemple, `Sejours_20261123_20261201.xlsx` met à jour l’occupation du **23 novembre 2026**. Vérifiez la date et les chambres dans l’aperçu avant de confirmer.
+Dans **Chambres → Occupation**, cliquez sur **Importer la fiche de séjours** et sélectionnez la fiche Excel d’une journée ou d’une période. L’import utilise la première date du nom de fichier. Par exemple, `Sejours_20261123_20261201.xlsx` met à jour l’occupation du **23 novembre 2026**. Vérifiez la date et les chambres dans l’aperçu avant de confirmer. Une date de début future bloque l’import pour préserver la tournée du jour. Une date de fin future est acceptée.
 
 Le type de chambre indiqué dans la première colonne du fichier Excel apparaît sous le numéro dans l’aperçu, puis sur la carte de chaque chambre dans **Occupation**. Par exemple, la fiche peut indiquer **Double**, **Triple** ou **Double PMR**. Le type reste visible après une correction manuelle ou si la fiche suivante indique seulement le numéro. Pour les anciennes importations, importez une fiche à jour qui précise les types.
 
@@ -117,11 +121,25 @@ Dans **Ajouter un objet** ou **Corriger la fiche**, vous pouvez prendre une phot
 
 Sur la fiche, **Voir les photos** ouvre la galerie. Les photos restent consultables après la restitution. Dans **Historique**, chaque modification donne accès aux photos ajoutées à cette date.
 
+### Interventions et réparations
+
+Dans **Problèmes techniques**, les fiches critiques apparaissent en premier, puis les priorités hautes et normales. À priorité égale, le constat le plus ancien passe en tête. **À voir aujourd’hui** regroupe les urgences critiques et les échéances atteintes ou dépassées. Vous pouvez changer le tri, combiner l’étage et l’occupation ou sélectionner **Espaces communs**. **Filtres avancés** permet de choisir une chambre, une priorité, une catégorie, un technicien, une échéance et les dates du constat.
+
+La direction indique le **Technicien chargé du suivi** et la date **Réparation prévue le** dans la fiche. Ces deux champs sont facultatifs. Sans échéance, la fiche indique son ancienneté sans calculer de retard. Le responsable demeure la personne qui a signalé le problème. **Intervention saisie par** identifie la personne qui ajoute la note.
+
+Dans une fiche regroupée, les filtres de texte et d’état portent sur le même défaut. Ouvrez **Historique** et choisissez un problème pour suivre sa prise en charge, ses résolutions et ses réouvertures. Les notes et photos restent communes à la fiche. Pour une réparation partielle, modifiez la ligne concernée. **Marquer tous les problèmes résolus** affiche les éléments restants à confirmer avant l’enregistrement.
+
+Le filtre **Récidives** repère les réouvertures et les nouveaux constats du même défaut après réparation dans la même chambre. Le rapprochement utilise les références d’inventaire et le détail du défaut lorsqu’ils sont disponibles. Les observations successives d’une panne encore ouverte ne comptent pas comme récidives. Une description différente peut demander une vérification manuelle.
+
 ### 6. Des rapports avec les photos des constats
 
 [![Écran Rapports sur téléphone : période et type de contenu à exporter](docs/images/demo-rapports.png)](docs/images/demo-rapports.png)
 
 Dans **Rapports**, choisissez un jour ou un mois, puis le contenu du PDF. Vous pouvez isoler les **problèmes techniques**, les **chambres encombrées** ou les **problèmes résolus**. Le **rapport complet** réunit les problèmes encore à traiter à la fin de la période et ceux résolus pendant celle-ci. Les photos des visites liées à un même signalement sont regroupées.
+
+Dans **Problèmes techniques**, **Bilan PDF** ouvre **Suivi de la maintenance**. Le bilan journalier ou mensuel présente les problèmes en attente par priorité, les échéances, les retards, les récidives et les réparations terminées sur la période. Le contenu **Problèmes techniques** reste disponible pour la liste des problèmes en attente.
+
+Les rapports utilisent le lieu, le titre, la description et les états à la date de clôture. Un avertissement identifie les anciennes fiches dont le contenu à cette date ne peut pas être reconstitué entièrement.
 
 Le bouton **Rapport** de la page **Suivi des cafards** ouvre directement le bilan quotidien ou mensuel. La direction peut consulter les suivis en cours, les retours dus, les chambres avec au moins une récidive et les résolutions de la période. Le PDF utilise les données confirmées à la date du bilan et les photos du dernier épisode. Vérifiez les envois en attente avant de l’exporter.
 
@@ -179,7 +197,7 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 
 <sub>Hôtel Contrôle — présentation fonctionnelle. Les captures utilisent uniquement des données fictives. Pour les notes de maintenance et de déploiement destinées aux techniciens, voir le [dossier technique](docs/NOTES-TECHNIQUES.md).</sub>
 
-**Déploiement des contrôles de chambre et de l’import des séjours.** En mode Google Sheets, publier la nouvelle version de `google-apps-script/Code.gs` avec le service Sheets v4 activé avant de mettre à jour l’application. L’import enregistre les occupations dans l’onglet existant **Suivi quotidien**. [Procédure de publication et de reprise](docs/NOTES-TECHNIQUES.md#publication-de-la-synchronisation-des-contrôles-de-chambre)
+**Déploiement des contrôles de chambre et de l’import des séjours.** En mode Google Sheets, publier la nouvelle version de `google-apps-script/Code.gs` avec le service Sheets v4 activé avant de mettre à jour l’application. Pour la synchronisation hors ligne, la transition vers **Résolu** détermine la date de réparation de chaque élément. Une note postérieure sans changement d’état conserve cette date. Après modification des règles partagées, exécuter `npm run build:apps-script` puis `npm run check:apps-script`. L’import enregistre les occupations dans l’onglet existant **Suivi quotidien**. [Procédure de publication et de reprise](docs/NOTES-TECHNIQUES.md#publication-de-la-synchronisation-des-contrôles-de-chambre)
 
 **Mise en service de l’inventaire.** En mode Google Sheets, republiez le script fourni dans ce dépôt avant de déployer l’application. Il gère l’onglet **Inventaire** et les photos des appareils. Imprimez les étiquettes depuis l’adresse définitive du site, accessible aux téléphones du personnel. Si une même installation utilise plusieurs domaines, configurez `NEXT_PUBLIC_INVENTORY_ORIGIN` avec son adresse définitive lors du build.
 
