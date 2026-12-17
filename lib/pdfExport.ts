@@ -1,8 +1,7 @@
 import jsPDF from "jspdf";
 import { displayDate, type Issue, type State } from "./domain";
-import { cafardReportSummary } from "./cafardReport";
 import { loadPhotoData, photoSource } from "./photos";
-import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, type ReportPhoto, type ReportScope } from "./reportData";
+import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, reportSummary, type ReportPhoto, type ReportScope } from "./reportData";
 export { dailyIssues } from "./reportData";
 
 type ReportOptions = {
@@ -100,9 +99,10 @@ export async function buildReport(
 
   const rows = reportRows(state, kind, period, scope);
   const getPhotos = indexReportPhotos(state, end);
-  if (scope === "cafards") {
-    const { metrics, other } = cafardReportSummary(rows);
-    writeLines([`Situation des chambres au ${displayDate(end)}`], 10, "normal", 7, 70);
+  const overview = reportSummary(rows, scope, end);
+  if (overview) {
+    const { metrics, title, notes } = overview;
+    writeLines([title], 10, "normal", 7, 70);
     const gap = 2;
     const width = (TEXT_WIDTH + gap) / metrics.length - gap;
     metrics.forEach(({ count, label }, index) => {
@@ -118,7 +118,8 @@ export async function buildReport(
       doc.text(label, x + 3, y + 14);
     });
     y += 26;
-    if (other) writeLines([`Signalements sans suivi de chambre · ${other}`], 10, "normal", 9, 70);
+    for (const note of notes) writeLines(split(note, 10), 10, "normal", 6, 70);
+    if (notes.length) y += 4;
   }
   if (!rows.length) writeLines([reportScopes[scope].empty], 11, "normal", 5, 50);
 
@@ -203,6 +204,7 @@ export async function downloadReport(options: ReportOptions) {
     all: options.kind === "daily" ? "rapport-quotidien" : "bilan-mensuel",
     room_clutter: "chambres-encombrees",
     technical: "problemes-techniques",
+    maintenance: "suivi-maintenance",
     cafards: "suivi-cafards",
     resolved: "problemes-resolus",
     complete: "rapport-complet",

@@ -6,9 +6,11 @@ import { useEntries } from "@/context/EntriesContext";
 import { createId, displayDate, issueResponsible, statuses, today, type Issue } from "@/lib/domain";
 import { cafardCases, cafardStatusLabels, cafardTreatmentReminder } from "@/lib/cafards";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
-import { isCafardOnlyIssue } from "@/lib/issueCategory";
-import { microwaveFunctionCheck as microwaveCheck, normalizeRoomDraft, roomCheckResultLabel, roomChecks, roomEntrySchema, roomFindings, roomIssue, roomProblems, type ExtraProblem, type RoomCheckKey, type RoomEntry } from "@/lib/rooms";
-import { canLinkRoomIssue, inspectionFindingItem, linkableRoomIssueFindings, matchesRoomFinding, openRoomIssues, planRoomIssue } from "@/lib/roomIssueMatching";
+import { findingKind, hasPendingRoomProblem } from "@/lib/issueCategory";
+import { absenceLabel, latestRoomRecords, microwaveFunctionCheck as microwaveCheck, normalizeRoomDraft, roomCheckResultLabel, roomChecks, roomEntrySchema, roomFindings, roomIssue, roomProblems, safetyEquipment, type ExtraProblem, type RoomCheckKey, type RoomEntry, type SafetyEquipment } from "@/lib/rooms";
+import { canLinkRoomIssue, duplicateVisitFinding, inspectionFindingItem, linkableRoomIssueFindings, matchesRoomFinding, openRoomIssues, planRoomIssue } from "@/lib/roomIssueMatching";
+import { completeRoomInspection } from "@/lib/roomRotation";
+import { issueFindingStatus } from "@/lib/issueFindings";
 import type { InventoryKind } from "@/lib/inventory";
 import { extraProblemPresets, problemPresetsForCheck } from "@/lib/problemPresets";
 import { preparePhotos } from "@/lib/photos";
@@ -64,7 +66,8 @@ function clearApplianceAnswer(value: Draft, kind: InventoryKind): Draft {
 }
 
 export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer, recovery }: {
-  room: string; nextRoom?: string; onClose: () => void; onSaved: (next: boolean, visitDate: string) => void; onDefer?: () => void;
+  room: string; nextRoom?: string | ((complete: boolean, visitDate: string, occupied?: boolean | null) => string | undefined);
+  onClose: () => void; onSaved: (next: boolean, visitDate: string, destination?: string) => void; onDefer?: () => void;
   recovery?: { originalId: string; entry: RoomEntry; onSubmit: (entry: RoomEntry) => Promise<void> };
 }) {
   const { issues, role } = useAppContext();
@@ -107,17 +110,24 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
   const [repairKey, setRepairKey] = useState("");
   const [showMetadata, setShowMetadata] = useState(false);
   const [inventoryNotice, setInventoryNotice] = useState("");
-  const known = useMemo(() => openRoomIssues(issues, room).filter(issue => !isCafardOnlyIssue(issue)), [issues, room]);
+  const known = useMemo(() => openRoomIssues(issues, room).filter(hasPendingRoomProblem), [issues, room]);
+  const lastToday = useMemo(() => latestRoomRecords(history.filter(record => record.room === room && record.date === day)).get(room), [history, room, day]);
+  const previousPartial = !recovery && lastToday && !completeRoomInspection(lastToday) ? lastToday : undefined;
+  const previouslyUnchecked = previousPartial && roomChecks.filter(check =>
+    previousPartial.checks.some(answer => answer.key === check.key && answer.result === "non_verifie"));
   const cafardCase = useMemo(() => cafardCases(history.filter(record => record.room === room), events.filter(event => event.room === room), cafardSeedsFromIssues(issues).filter(seed => seed.room === room))[0], [history, events, issues, room]);
   const cafardReminder = cafardCase ? cafardTreatmentReminder(cafardCase, day) : null;
   const lastDetection = cafardCase?.lastDetectedOn ?? cafardCase?.detectedOn;
   const review: RoomEntry | undefined = value ? { ...value, condition: value.condition || "bon", carpet: value.carpet || "ok" } : undefined;
+  const destination = typeof nextRoom === "function" ? review && nextRoom(completeRoomInspection(review), review.date, review.occupied) : nextRoom;
+  const absences = safetyEquipment.filter(key => value?.checks.some(check => check.key === key && check.result === "absent"));
   const findings = review ? roomFindings(review) : [];
   const findingLabels = new Set(findings.flatMap(finding => {
     const check = roomChecks.find(item => item.key === finding.key);
     return [finding.label, ...(check ? [`${check.label} : ${roomCheckResultLabel(check.key, "probleme")}`] : [])];
   }));
-  const otherProblems = review ? roomProblems(review).filter(label => !findingLabels.has(label)) : [];
+  for (const key of absences) findingLabels.add(`${roomChecks.find(check => check.key === key)?.label} : ${roomCheckResultLabel(key, "absent")}`);
+  findingLabels.add("Cafards / nuisibles détectés");
   const candidate = review && roomIssue({ ...review, version: 1, updatedAt: "", submissionHash: "", photoIds: [], photoId: null });
   const initialPlan = value && planRoomIssue(candidate, value, issues);
   const links = (value?.issueLinks || []).map(link => {
@@ -134,13 +144,26 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
     if (issue && finding) links.push(linkToIssue(finding, issue, "present", association.findingKey));
   }
   const plan = value && planRoomIssue(candidate, { ...value, issueLinks: links }, issues);
+  const duplicate = duplicateVisitFinding(findings, links);
+  const duplicateExtra = value?.extraProblems?.findIndex(extra => extra.id === duplicate?.item.key) ?? -1;
   const resolved = links.filter(link => link.outcome === "resolved");
+  const unlinked = known.flatMap(issue => {
+    const associated = links.filter(link => link.issueId === issue.id);
+    if (issue.roomFindingsActive === false || !issue.roomFindings?.length) return associated.length ? [] : [issue.title];
+    return issue.roomFindings.filter(item => findingKind(item) !== "cafards" && issueFindingStatus(issue, item) !== "resolu" &&
+      !associated.some(link => link.findingKey === item.key || (!link.findingKey && issue.roomFindings?.length === 1)))
+      .map(item => item.label);
+  });
   const inspectionChecks = value?.checks.some(check => check.key === microwaveCheck.key) ? [...roomChecks, microwaveCheck] : roomChecks;
   const repairChecks = inspectionChecks.filter(check =>
     value?.checks.some(answer => answer.key === check.key && answer.result === "ok") && !resolved.some(link => link.key === check.key));
   const resolutionRows = [...resolved.map(link => link.key), ...(repairChecks.some(check => check.key === repairKey) ? [repairKey] : [])];
   const optionalRows = roomChecks.filter(check => value?.checks.some(answer => answer.key === check.key && answer.result === "probleme") &&
     !findings.some(finding => finding.key === check.key) && (known.length || links.some(link => link.key === check.key)));
+  for (const check of optionalRows) findingLabels.add(`${check.label} : ${roomCheckResultLabel(check.key, "probleme")}`);
+  const observations = review ? roomProblems(review) : [];
+  const otherProblems = observations.filter(label => !findingLabels.has(label));
+  const unchecked = roomChecks.filter(check => value?.checks.some(answer => answer.key === check.key && answer.result === "non_verifie"));
   const rows: Finding[] = [...findings, ...[...optionalRows, ...resolutionRows.map(key => ({ key, label: inspectionChecks.find(check => check.key === key)?.label || key }))]
     .map(row => ({ ...row, inventoryItem: value ? inspectionFindingItem(value, row.key) : undefined }))];
   const orphanedLinks = links.filter(link => !rows.some(row => row.key === link.key));
@@ -164,6 +187,16 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
     content.current?.scrollTo({ top: 0 });
   }
   function update(patch: Partial<Draft>) { if (value) draft.update({ ...value, ...patch }); }
+  function reviseDuplicate() {
+    if (!duplicate) return;
+    const target = duplicate.previous.description ? duplicate.item.key : duplicate.previous.key;
+    goStep(0);
+    requestAnimationFrame(() => {
+      const field = content.current?.querySelector<HTMLElement>(`[data-check="${target}"]`);
+      field?.scrollIntoView({ block: "center" });
+      field?.querySelector<HTMLElement>('textarea, [role="combobox"]')?.focus({ preventScroll: true });
+    });
+  }
   function chooseVisitDate(date: string) {
     if (!value) return;
     // A previous submission attempt may still have a receipt on another device.
@@ -189,7 +222,8 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
   function changeLink(key: string, link: IssueLink | undefined, distinct = false) {
     if (!value) return;
     const wasResolved = value.issueLinks?.some(previous => previous.key === key && previous.outcome === "resolved");
-    const nextResult = link?.outcome === "resolved" ? "ok" : link?.outcome === "present" ? "probleme" : undefined;
+    const absent = value.reportedAbsences?.some(item => item === key);
+    const nextResult = absent ? "absent" : link?.outcome === "resolved" ? "ok" : link?.outcome === "present" ? "probleme" : undefined;
     update({
       checks: value.checks.map(check => check.key === key && nextResult ? { ...check, result: nextResult } : check),
       issueLinks: [...(value.issueLinks || []).filter(previous => previous.key !== key), ...(link ? [link] : [])],
@@ -197,6 +231,14 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
       ...(wasResolved && !link ? { problemDetails: value.problemDetails?.filter(detail => detail.key !== key) } : {}),
     });
     if (repairKey === key) setRepairKey("");
+  }
+  function reportAbsence(key: SafetyEquipment, report: boolean) {
+    if (!value || !!value.reportedAbsences?.includes(key) === report) return;
+    update({
+      reportedAbsences: safetyEquipment.filter(item => item === key ? report : value.reportedAbsences?.includes(item)),
+      issueLinks: value.issueLinks?.filter(link => link.key !== key),
+      distinctProblemKeys: value.distinctProblemKeys?.filter(item => item !== key),
+    });
   }
   function updateCheck(key: RoomCheckKey, result: RoomEntry["checks"][number]["result"]) {
     if (!value) return;
@@ -206,7 +248,8 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
         problemDetails: [...(value.problemDetails || []).filter(detail => detail.key !== key),
           { key, problemType: "room_cluttered", ...value.problemDetails?.find(detail => detail.key === key) }],
       } : {}),
-      ...(result !== "probleme" || value.issueLinks?.some(link => link.key === key && link.outcome === "resolved") ? {
+      ...(result !== "probleme" || value.reportedAbsences?.some(item => item === key) || value.issueLinks?.some(link => link.key === key && link.outcome === "resolved") ? {
+        reportedAbsences: value.reportedAbsences?.filter(item => item !== key),
         ...(result !== "probleme" ? { problemDetails: value.problemDetails?.filter(detail => detail.key !== key) } : {}),
         issueLinks: value.issueLinks?.filter(link => link.key !== key),
         distinctProblemKeys: value.distinctProblemKeys?.filter(item => item !== key),
@@ -299,7 +342,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
       else await enqueue(parsed.data);
       try { localStorage.setItem("room-inspector", parsed.data.actor); } catch { /* Optional convenience. */ }
       try { await draft.clear(); } catch { /* The entry is already durable. Reopening a leftover draft checks its submitted ID. */ }
-      onSaved(next, parsed.data.date);
+      onSaved(next, parsed.data.date, next ? destination : undefined);
     } catch (e) { setError((e as Error).message); }
     finally { submitting.current = false; setBusy(false); }
   }
@@ -356,6 +399,10 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
             {cafardCase.status !== "resolu" && <Typography variant="caption">Si vous choisissez « Aucun », confirmez aussi la résolution dans « Suivi des cafards » pour clore le suivi.</Typography>}
           </Alert>}
           {step === 0 && <>
+            {previousPartial && <Alert severity="info">
+              Le dernier contrôle du jour est partiel. Vérifiez chaque point de cette nouvelle visite. Les réponses précédentes restent dans l’historique.
+              {!!previouslyUnchecked?.length && <Typography variant="body2">Points restés sans réponse · {previouslyUnchecked.map(check => check.label).join(", ")}</Typography>}
+            </Alert>}
             <InspectionInventory snapshot={snapshot} selected={value.inventoryEquipment} loading={!lookup} onChoose={chooseItem}
               microwaveCheck={value.checks.find(check => check.key === microwaveCheck.key)?.result}
               onMicrowaveCheck={result => update({ microwave: "oui",
@@ -372,7 +419,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
               const presets = problemPresetsForCheck(check.key);
               const problemError = fieldMessage(`problemDetails.${detailIndex}.problemType`) || (check.key === "damage" ? fieldMessage("problemDetails") : undefined);
               const descriptionError = fieldMessage(`problemDetails.${detailIndex}.description`);
-              return <Stack key={check.key} spacing={1.5}>
+              return <Stack key={check.key} spacing={1.5} data-check={check.key}>
               <QuickChoice label={check.label} value={result} error={invalidField(`checks.${check.key}`)}
               options={check.key === "radiator_clear"
                 ? [{ value: "ok", label: "Libre", color: "success" }, { value: "probleme", label: "Caché", color: "error" }]
@@ -381,6 +428,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
               hint={<>
                 {check.key === "damage" && <Typography variant="caption" sx={{ display: "block" }}>Vérifiez les meubles et leurs fixations. Si vous constatez un défaut, précisez l’élément concerné.</Typography>}
                 {check.key === "door_closer" && <Typography variant="caption" sx={{ display: "block" }}>Ouvrez puis relâchez la porte pour vérifier sa fermeture. Si le mécanisme manque, choisissez « Absent ».</Typography>}
+                {absences.some(key => key === check.key) && <Typography variant="body2" color="warning.main">Équipement absent. Vous pourrez ouvrir ou associer une fiche technique dans le résumé.</Typography>}
                 {check.key === "radiator_clear" && <Typography variant="caption" sx={{ display: "block" }}>Choisissez « Caché » si des meubles, des vêtements ou des bagages couvrent le radiateur. Ce risque d’incendie ajoute la chambre aux « Priorités à contrôler » et le constat aux « Problèmes techniques ».</Typography>}
                 {check.key === "fridge" && value.inventoryEquipment?.fridge && <Typography variant="caption">Nº d’inventaire {value.inventoryEquipment.fridge.number}</Typography>}
                 {knownFor(check.key).map(i => <Typography key={i.id} variant="caption" color="warning.main" sx={{ display: "block" }}>Déjà signalé : {i.title}</Typography>)}
@@ -401,7 +449,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
             {value.extraProblems?.map((extra, index) => {
               const label = `Problème supplémentaire ${index + 1}`;
               const path = `extraProblems.${index}`;
-              return <Stack key={extra.id} spacing={1.5} role="group" aria-label={label}
+              return <Stack key={extra.id} spacing={1.5} role="group" aria-label={label} data-check={extra.id}
                 sx={{ p: 1.5, bgcolor: "action.hover", borderRadius: 2, minWidth: 0 }}>
                 <ProblemTypeSelect label={label} options={extraProblemPresets} value={extra.problemType}
                   emptyLabel="Choisir le type de problème" disabled={busy || compressing}
@@ -414,6 +462,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
                 <Button color="error" onClick={() => changeExtra(extra.id)}>Retirer le problème supplémentaire {index + 1}</Button>
               </Stack>;
             })}
+            {duplicate && <Alert severity="warning">Deux constats se ressemblent · {duplicate.previous.label} / {duplicate.item.label}. Précisez les emplacements ou retirez le constat répété.</Alert>}
             {(value.extraProblems?.length || 0) < 15 && <Button variant="outlined" onClick={() => {
               update({ extraProblems: [...(value.extraProblems || []), { id: createId(), problemType: "", description: "" }] });
               requestAnimationFrame(() => content.current?.scrollTo({ top: content.current.scrollHeight }));
@@ -451,10 +500,28 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
             <Button onClick={() => setShowMetadata(!showMetadata)} aria-expanded={showMetadata}>Date : {value.date.split("-").reverse().join("/")} · Modifier</Button>
             {showMetadata && <TextField required label="Date du contrôle" type="date" value={value.date} error={invalidField("date")} onChange={e => chooseVisitDate(e.target.value)} slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: currentDay } }} />}
             {value.date && value.date !== currentDay && <Alert severity="info">Ce contrôle comptera pour la tournée du {displayDate(value.date)}.</Alert>}
-            <Typography variant="h6">Constats du contrôle · {findings.length + resolved.length + optionalRows.filter(row => links.some(link => link.key === row.key)).length + (value.bugs === "oui" ? 1 : 0)}</Typography>
+            <Typography variant="h6">Constats du contrôle · {observations.length + resolved.length}</Typography>
+            {!issuePlanError && !!plan?.associations.length && <Typography variant="body2">
+              {plan.associations.filter(item => item.source === "created").length} à créer · {links.length - resolved.length} à rattacher · {resolved.length} à résoudre
+            </Typography>}
+            {unchecked.length > 0 && <Alert severity="warning">
+              Points à vérifier · {unchecked.map(check => check.label).join(", ")}
+            </Alert>}
+            {absences.map(key => <QuickChoice key={key} label={absenceLabel(key)} value={value.reportedAbsences?.includes(key) ? "report" : "history"}
+              options={[{ value: "history", label: "Historique seul" }, { value: "report", label: "Ouvrir ou associer une fiche", color: "warning" }]}
+              onChange={choice => reportAbsence(key, choice === "report")}
+              hint={<Typography variant="body2" color="warning.main">{value.reportedAbsences?.includes(key)
+                ? "Vérifiez le suivi technique ci-dessous. Le contrôle gardera la réponse « Absent »."
+                : "Absence conservée dans ce contrôle. Aucune fiche technique ne sera créée ni modifiée."}</Typography>} />)}
             {value.bugs === "oui" && <Alert severity="info">{cafardCase ? "Cafards détectés : constat ajouté au suivi existant de cette chambre. Aucun doublon." : "Cafards détectés : le suivi sera ajouté dans « Suivi des cafards »."}</Alert>}
-            {!findings.length && !resolved.length && value.bugs !== "oui" && <Alert severity="info">Aucune anomalie automatique à signaler. Les autres constats restent dans l’historique du contrôle.</Alert>}
-            {issuePlanError && <Alert severity={needsIssueChoice ? "warning" : "error"}>{issuePlanError} Vérifiez les associations ci-dessous.</Alert>}
+            {!findings.length && !links.length && !absences.length && value.bugs !== "oui" && <Alert severity="info">Aucune anomalie automatique à signaler. Les autres constats restent dans l’historique du contrôle.</Alert>}
+            {duplicate ? <Alert severity="warning">
+              <strong>Doublon possible dans ce contrôle</strong>
+              <Typography variant="body2">{duplicate.previous.label} / {duplicate.item.label}</Typography>
+              <Typography variant="body2">S’il s’agit de deux problèmes, précisez chaque emplacement ou défaut. Sinon, retirez la répétition.</Typography>
+              <Button onClick={reviseDuplicate}>Préciser les emplacements</Button>
+              {duplicateExtra >= 0 && <Button color="error" onClick={() => changeExtra(duplicate.item.key)}>Retirer le problème supplémentaire {duplicateExtra + 1}</Button>}
+            </Alert> : issuePlanError && <Alert severity={needsIssueChoice ? "warning" : "error"}>{issuePlanError} Vérifiez les associations ci-dessous.</Alert>}
             {orphanedLinks.map(link => <Alert key={link.key} severity="warning">
               Association sans constat correspondant · {roomChecks.find(check => check.key === link.key)?.label || link.key}
               <Button onClick={() => changeLink(link.key, undefined)}>Retirer cette association</Button>
@@ -487,7 +554,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
               return <Stack key={finding.key} spacing={1.5} sx={{ p: 1.5, bgcolor: "action.hover", borderRadius: 2, overflowWrap: "anywhere" }}>
                 <Typography sx={{ fontWeight: 700 }}>{finding.label}{finding.inventoryItem && ` · ${finding.inventoryItem.number}`}</Typography>
                 <Typography variant="caption" color={linked ? "warning.main" : needsChoice || unavailable ? "error.main" : "text.secondary"}>
-                  {linked ? `Déjà signalé : ${linked.title} · aucun doublon` : needsChoice ? "Choix du suivi nécessaire" : unavailable ? "Vérifiez la fiche associée à ce constat." : repair ? "Choisissez la fiche à résoudre." : optional ? "Constat conservé dans le contrôle. Association facultative." : "Nouveau signalement"}
+                  {linked && repair ? `Résolution prévue · ${linked.title}` : linked ? `Déjà signalé : ${linked.title} · aucun doublon` : needsChoice ? "Choix du suivi nécessaire" : unavailable ? "Vérifiez la fiche associée à ce constat." : repair ? "Choisissez la fiche à résoudre." : optional ? "Constat conservé dans le contrôle. Association facultative." : "Nouveau signalement"}
                 </Typography>
                 {(options.length > 0 || unavailable || canDistinguish) && <TextField select fullWidth label={`Associer au problème existant · ${checkLabel}`} value={distinct ? "distinct" : link?.issueId || ""} disabled={busy || compressing}
                   error={needsChoice || unavailable} helperText={selectedFinding ? `Élément suivi · ${selectedFinding.label}`
@@ -510,7 +577,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
                     onChange={event => changeLink(finding.key, { ...link, expectedVersion: linked.version, findingKey: event.target.value })}>
                     {openFindings.map(item => <MenuItem key={item.key} value={item.key} sx={{ whiteSpace: "normal" }}>{item.label}</MenuItem>)}
                   </TextField>}
-                  {role === "direction" && extraIndex < 0
+                  {role === "direction" && extraIndex < 0 && !absences.some(key => key === finding.key)
                     ? <QuickChoice label={`État après contrôle · ${checkLabel}`} value={link.outcome || "present"}
                       options={[{ value: "present", label: "Toujours présent", color: "warning" }, { value: "resolved", label: "Résolu", color: "success" }]}
                       onChange={outcome => changeLink(finding.key, { ...link, outcome, expectedVersion: linked.version })} />
@@ -524,6 +591,11 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
               </Stack>;
             })}
             {links.length > 0 && <Chip label={`${links.length - resolved.length} constat(s) lié(s) encore présent(s) · ${resolved.length} résolu(s)`} color="primary" variant="outlined" />}
+            {!!unlinked.length && <Alert severity="warning">
+              <Typography variant="subtitle2">Restent à suivre · {unlinked.length}</Typography>
+              <Typography variant="body2">Ces problèmes ouverts ne sont pas associés à cette visite. Une réponse « OK » seule ne les clôture pas.</Typography>
+              <Box component="ul" sx={{ mt: 0.5, mb: 0, pl: 2 }}>{unlinked.map((label, index) => <li key={index}>{label}</li>)}</Box>
+            </Alert>}
             {!!otherProblems.length && <Box>
               <Typography variant="subtitle2">Autres constats conservés dans le contrôle</Typography>
               <Box component="ul" sx={{ mt: 0.5, mb: 0, pl: 3 }}>{otherProblems.map(label => <Typography component="li" variant="body2" key={label}>{label}</Typography>)}</Box>
@@ -546,7 +618,7 @@ export function RoomInspectionDialog({ room, nextRoom, onClose, onSaved, onDefer
     <DialogActions sx={{ p: 2, flexDirection: "column", gap: 1, alignItems: "stretch", "& > :not(style) ~ :not(style)": { ml: 0 } }}>
       {step < 2 ? <Button variant="contained" size="large" disabled={!value || busy || compressing} onClick={() => goStep(step + 1)}>Continuer · {sections[step + 1]}</Button> : <>
         <Button variant="contained" size="large" disabled={!value || busy || compressing || submitted || needsIssueChoice || !!issuePlanError} onClick={() => void submit(false)}>{busy ? "Enregistrement…" : "Enregistrer le contrôle"}</Button>
-        {nextRoom && <Button variant="outlined" disabled={!value || busy || compressing || submitted || needsIssueChoice || !!issuePlanError} onClick={() => void submit(true)}>Enregistrer et passer à {nextRoom}</Button>}
+        {destination && <Button variant="outlined" disabled={!value || busy || compressing || submitted || needsIssueChoice || !!issuePlanError} onClick={() => void submit(true)}>Enregistrer et passer à {destination}</Button>}
       </>}
       <Stack direction="row" sx={{ justifyContent: "space-between" }}>
         {step > 0 && <Button disabled={busy || compressing} onClick={() => goStep(step - 1)}>Retour</Button>}

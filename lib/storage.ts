@@ -493,6 +493,8 @@ export async function executeEntry(input: Entry, legacy = false): Promise<EntryC
 
 export async function importOccupancy(input: unknown): Promise<{ records: WorkEvent[] }> {
   const command = occupancyImportSchema.parse(input);
+  if (command.date > today())
+    throw new DomainError("La date de début de la fiche de séjours ne peut pas être dans le futur.");
   const submissionHash = createHash("sha256").update(JSON.stringify(command)).digest("hex");
   const now = new Date().toISOString();
   const records: WorkEvent[] = command.rows.map(row => ({

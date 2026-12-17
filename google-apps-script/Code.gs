@@ -118,6 +118,9 @@ function doPost(e) {
       if (!Array.isArray(input.records) || !input.records.length || input.records.length > rooms.length ||
           input.records.some(record => !record || !rooms.includes(record.room)))
         throw requestError_('Liste de chambres invalide.');
+      const currentDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      if (input.records.some(record => record.date > currentDay))
+        throw requestError_('La date de début de la fiche de séjours ne peut pas être dans le futur.');
       lock = LockService.getScriptLock(); lock.waitLock(20000);
       const plan = WorkLogic.planOccupancyImport(input.records, records_('workEvents'));
       if (plan.error) return json_({ ok: false, code: 409, error: plan.error });
@@ -856,6 +859,7 @@ exports.duplicateRoomIssueMessage = duplicateRoomIssueMessage;
 exports.isCafardTechnicalReport = isCafardTechnicalReport;
 exports.cafardTechnicalReportMessage = cafardTechnicalReportMessage;
 exports.shouldCheckIssueDuplicate = shouldCheckIssueDuplicate;
+exports.duplicateVisitFinding = duplicateVisitFinding;
 exports.planRoomIssue = planRoomIssue;
 exports.validateRoomIssuePlan = validateRoomIssuePlan;
 exports.originalIssueInspection = originalIssueInspection;
@@ -1078,6 +1082,8 @@ function matchingRoomIssueFindings(issue, finding) {
             return false;
         if (finding.inventoryItem)
             return true;
+        if (finding.key === "door_closer" && keywords.door_closer.test(normalizeIssueText(findingText(item))))
+            return true;
         if (!finding.problemType && item.key === finding.key && finding.key !== "damage")
             return finding.key !== "observation" || normalizeIssueText(item.label) === normalizeIssueText(finding.label);
         if (!finding.problemType && finding.key !== "damage" && !isRoomCondition(finding))
@@ -1104,6 +1110,8 @@ function canLinkRoomIssue(issue, finding) {
         return false;
     if (isCafardTechnicalReport(issue, "historical"))
         return false;
+    if (finding.key === "door_closer" && matchesRoomFinding(issue, finding))
+        return true;
     if (issue.problemType && issue.problemType !== "other") {
         if (finding.problemType || isRoomCondition(finding))
             return matchesRoomFinding(issue, finding);
@@ -1132,6 +1140,10 @@ function linkableRoomIssueFindings(issue, finding) {
         if (item.inventoryItem || item.key === "bugs" || isRoomCondition(item) ||
             item.problemType === "room_cluttered" || item.problemType === "radiator_obstructed")
             return false;
+        if (item.key === "door_closer")
+            return finding.key === item.key;
+        if (finding.key === "door_closer" && keywords.door_closer.test(normalizeIssueText(findingText(item))))
+            return true;
         if (!item.problemType || item.problemType === "other")
             return item.key === finding.key || !defaultTypes[item.key] ||
                 (finding.problemType ? finding.problemType === defaultTypes[item.key] : acceptsCheck(defaultTypes[item.key], finding.key));
@@ -1284,7 +1296,7 @@ function isCafardTechnicalReport(candidate, mode = "new") {
         return false;
     // A fitting can merely locate pests ("cafards près du robinet"). It is a
     // technical repair only when a fault is actually described on that fitting.
-    const technical = clauses(`${candidate.title || ""}. ${candidate.description || ""}`).some(text => inferredProblemTypes(text).length > 0 &&
+    const technical = clauses(`${candidate.title || ""}. ${candidate.description || ""}`).some(text => (inferredProblemTypes(text).length > 0 || keywords.door_closer.test(text)) &&
         !/\b(?:pas de|aucune?|sans)\s+(?:fuite\w*|panne\w*|probleme\w*)\b/.test(text) &&
         (failureKinds.some(([, pattern]) => pattern.test(text)) || /\b(?:froid|ne chauffe (?:pas|plus))\b/.test(text) ||
             (!pests.test(text) && /\bprobleme\b/.test(text))));
@@ -1308,6 +1320,19 @@ function shouldCheckIssueDuplicate(candidate, current) {
         JSON.stringify(details(candidate)) !== JSON.stringify(details(current)) || reopenedFinding || (candidate.roomFindingsActive === false) !== (current.roomFindingsActive === false) ||
         JSON.stringify(candidate.distinctFromIssueIds) !== JSON.stringify(current.distinctFromIssueIds));
 }
+/** Repeated notes and work on a different item preserve the original repair time. */
+function lastResolution(issue, key) {
+    var _a;
+    let resolution;
+    for (const event of issue.history || []) {
+        const state = key && ((_a = event.findingStates) === null || _a === void 0 ? void 0 : _a.find(item => item.key === key));
+        if (event.status === "resolu" || (state && state.status === "resolu"))
+            resolution !== null && resolution !== void 0 ? resolution : (resolution = event);
+        else
+            resolution = undefined;
+    }
+    return resolution;
+}
 /** A delayed visit must not silently reopen work completed in the meantime. */
 function resolvedAfterVisit(issue, finding, visit) {
     if (!visit.date || issue.date > visit.date)
@@ -1321,14 +1346,39 @@ function resolvedAfterVisit(issue, finding, visit) {
     if (!matchesRoomFinding(probe, finding))
         return false;
     const targets = matchingRoomIssueFindings(probe, finding);
-    const resolution = [...(issue.history || [])].reverse().find(event => {
-        var _a;
-        return event.status === "resolu" ||
-            ((_a = event.findingStates) === null || _a === void 0 ? void 0 : _a.some(state => state.status === "resolu" && targets.some(item => item.key === state.key)));
+    const visitDate = visit.date;
+    return (targets.length ? targets.map(item => item.key) : [undefined]).some(key => {
+        const resolution = lastResolution(issue, key);
+        const savedAt = Date.parse((resolution === null || resolution === void 0 ? void 0 : resolution.at) || issue.updatedAt);
+        const day = (resolution === null || resolution === void 0 ? void 0 : resolution.inspectionDate) || (Number.isFinite(savedAt) ? parisDate.format(savedAt) : "");
+        const observedAt = Date.parse((resolution === null || resolution === void 0 ? void 0 : resolution.inspectedAt) || "");
+        const time = Number.isFinite(observedAt) && parisDate.format(observedAt) === day ? observedAt : savedAt;
+        return day > visitDate || (day === visitDate && !!visit.inspectedAt && time > Date.parse(visit.inspectedAt));
     });
-    const time = (resolution === null || resolution === void 0 ? void 0 : resolution.at) || issue.updatedAt;
-    const day = (resolution === null || resolution === void 0 ? void 0 : resolution.inspectionDate) || (Number.isFinite(Date.parse(time)) ? parisDate.format(new Date(time)) : "");
-    return day > visit.date || (day === visit.date && !!visit.inspectedAt && Date.parse(time) > Date.parse(visit.inspectedAt));
+}
+/** Compare this visit's entries before UUID assignment. A different location or fault
+ * description identifies a separate repair, even for two identical presets. */
+function duplicateVisitFinding(findings, links = []) {
+    const linked = new Map(links.map(link => [link.key, link]));
+    for (const [index, item] of findings.entries()) {
+        const type = item.problemType || defaultTypes[item.key];
+        const detail = normalizeIssueText(item.description || "");
+        const previous = findings.slice(0, index).find(other => {
+            var _a, _b;
+            const current = linked.get(item.key), earlier = linked.get(other.key);
+            if (current && earlier && (current.issueId !== earlier.issueId || current.findingKey !== earlier.findingKey))
+                return false;
+            if (item.inventoryItem || other.inventoryItem)
+                return ((_a = item.inventoryItem) === null || _a === void 0 ? void 0 : _a.id) === ((_b = other.inventoryItem) === null || _b === void 0 ? void 0 : _b.id);
+            const otherType = other.problemType || defaultTypes[other.key];
+            const otherDetail = normalizeIssueText(other.description || "");
+            if (!type || !otherType || type === "other" || otherType === "other")
+                return !!detail && detail === otherDetail && (!type || !otherType || type === otherType);
+            return type === otherType && (!detail || !otherDetail || detail === otherDetail);
+        });
+        if (previous)
+            return { previous, item };
+    }
 }
 function exactTypedDescription(issue, finding) {
     var _a;
@@ -1343,12 +1393,15 @@ function exactTypedDescription(issue, finding) {
 }
 /** A preview never throws; write boundaries reject conflicts before any photos or rows are written. */
 function planRoomIssue(candidate, record, issues) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _j;
     const conflicts = [], requiresChoice = [];
     const associations = [];
     const related = new Set();
     const findings = (candidate === null || candidate === void 0 ? void 0 : candidate.roomFindings) || [];
     const links = record.issueLinks || [];
+    const duplicate = record.schemaVersion === 9 && duplicateVisitFinding(findings, links);
+    if (duplicate)
+        conflicts.push(`Doublon possible dans ce contrôle · « ${duplicate.item.label} ». Retirez la répétition ou indiquez un emplacement ou un défaut différent pour chaque constat.`);
     for (const link of links) {
         if (links.filter(item => item.key === link.key).length > 1) {
             conflicts.push("Choisissez un seul problème existant par équipement.");
@@ -1357,7 +1410,9 @@ function planRoomIssue(candidate, record, issues) {
         const repairing = link.outcome === "resolved";
         const checked = ((_a = record.checks) === null || _a === void 0 ? void 0 : _a.find(check => check.key === link.key)) ||
             (((_b = record.extraProblems) === null || _b === void 0 ? void 0 : _b.some(extra => extra.id === link.key)) ? { result: "probleme" } : undefined);
-        if (link.outcome ? (checked === null || checked === void 0 ? void 0 : checked.result) !== (repairing ? "ok" : "probleme") : !findings.some(finding => finding.key === link.key)) {
+        const reportedAbsent = record.schemaVersion === 9 && (checked === null || checked === void 0 ? void 0 : checked.result) === "absent" &&
+            ((_c = record.reportedAbsences) === null || _c === void 0 ? void 0 : _c.some(key => key === link.key)) && findings.some(finding => finding.key === link.key);
+        if (link.outcome ? (checked === null || checked === void 0 ? void 0 : checked.result) !== (repairing ? "ok" : reportedAbsent ? "absent" : "probleme") : !findings.some(finding => finding.key === link.key)) {
             conflicts.push("Le problème associé ne correspond plus à un équipement signalé dans ce contrôle. Vérifiez votre sélection.");
             continue;
         }
@@ -1376,7 +1431,7 @@ function planRoomIssue(candidate, record, issues) {
             const target = targetFinding(existing, link);
             const previousTarget = associations.find(item => item.issueId === existing.id && item.findingKey === (target === null || target === void 0 ? void 0 : target.key));
             // An older free-text report can describe both conditions without separate item IDs.
-            const sameLegacyReport = previousTarget && !target && !((_c = existing.roomFindings) === null || _c === void 0 ? void 0 : _c.length) && isRoomCondition(finding) &&
+            const sameLegacyReport = previousTarget && !target && !((_d = existing.roomFindings) === null || _d === void 0 ? void 0 : _d.length) && isRoomCondition(finding) &&
                 isRoomCondition(previousTarget) && !repairing && previousTarget.outcome === "present";
             if (existing.version !== link.expectedVersion) {
                 conflicts.push(`La fiche « ${existing.title} » a changé. Vérifiez sa nouvelle version puis confirmez l’association.`);
@@ -1384,13 +1439,13 @@ function planRoomIssue(candidate, record, issues) {
             else if (isCafardTechnicalReport(existing, "historical") || (target === null || target === void 0 ? void 0 : target.key) === "bugs") {
                 conflicts.push(cafardTechnicalReportMessage());
             }
-            else if (repairing && existing.roomFindingsActive === false && (((_d = existing.roomFindings) === null || _d === void 0 ? void 0 : _d.length) || 0) > 1) {
+            else if (repairing && existing.roomFindingsActive === false && (((_e = existing.roomFindings) === null || _e === void 0 ? void 0 : _e.length) || 0) > 1) {
                 conflicts.push(`Les équipements de « ${existing.title} » ont été reclassés. Vérifiez leurs détails dans Problèmes techniques avant de résoudre cet élément.`);
             }
-            else if ((link.findingKey || (existing.roomFindingsActive !== false && ((_e = existing.roomFindings) === null || _e === void 0 ? void 0 : _e.length))) && !target) {
+            else if ((link.findingKey || (existing.roomFindingsActive !== false && ((_f = existing.roomFindings) === null || _f === void 0 ? void 0 : _f.length))) && !target) {
                 conflicts.push(`Choisissez l’élément concerné dans la fiche « ${existing.title} ».`);
             }
-            else if (target && ((_f = target.inventoryItem) === null || _f === void 0 ? void 0 : _f.id) !== ((_g = finding.inventoryItem) === null || _g === void 0 ? void 0 : _g.id)) {
+            else if (target && ((_g = target.inventoryItem) === null || _g === void 0 ? void 0 : _g.id) !== ((_h = finding.inventoryItem) === null || _h === void 0 ? void 0 : _h.id)) {
                 conflicts.push("Sélectionnez le problème du même équipement d’inventaire.");
             }
             else if (target && (0, issueFindings_1.issueFindingStatus)(existing, target) === "resolu") {
@@ -1464,7 +1519,7 @@ function planRoomIssue(candidate, record, issues) {
         }
         return true;
     });
-    if (conflicts.length || (((_h = candidate.roomFindings) === null || _h === void 0 ? void 0 : _h.length) && !remaining.length))
+    if (conflicts.length || (((_j = candidate.roomFindings) === null || _j === void 0 ? void 0 : _j.length) && !remaining.length))
         return { issue: undefined, relatedIssueIds: [...related], associations, conflicts, requiresChoice };
     const issue = { ...candidate, roomFindings: remaining,
         description: remaining.length ? [...remaining.map(finding => finding.label), ...(record.notes && !remaining.some(f => f.label === record.notes) ? [record.notes] : [])].join("\n").slice(0, 4000) : candidate.description };
@@ -1574,7 +1629,7 @@ function separateFindings(record, candidate, existing, nextId) {
     const used = new Set([record.id, ...existing.map(issue => issue.id)]);
     const open = openRoomIssues(existing, record.room);
     return (candidate.roomFindings || []).map(finding => {
-        var _a;
+        var _a, _b;
         const association = record.issueAssociations.find(item => item.source === "created" && item.key === finding.key);
         const id = nextId();
         if (used.has(id))
@@ -1583,8 +1638,9 @@ function separateFindings(record, candidate, existing, nextId) {
         association.issueId = id;
         const preset = (0, problemPresets_1.getProblemPreset)(finding.problemType || defaultTypes[finding.key]);
         const priority = finding.key === "radiator_clear" ? "critique" : candidate.priority;
-        const title = preset && preset.id !== "other" ? preset.label : finding.label;
-        const distinct = ((_a = record.distinctProblemKeys) === null || _a === void 0 ? void 0 : _a.includes(finding.key))
+        const absent = (_a = record.reportedAbsences) === null || _a === void 0 ? void 0 : _a.some(key => key === finding.key);
+        const title = !absent && preset && preset.id !== "other" ? preset.label : finding.label;
+        const distinct = ((_b = record.distinctProblemKeys) === null || _b === void 0 ? void 0 : _b.includes(finding.key))
             ? open.filter(issue => matchesRoomFinding(issue, finding)).map(issue => issue.id) : [];
         const item = { ...finding, ...(preset ? { problemType: preset.id } : {}) };
         const description = [finding.label, record.notes !== finding.label && record.notes].filter(Boolean).join("\n").slice(0, 4000);
@@ -1626,6 +1682,7 @@ function prepareRoomInspection(candidate, record, issues, nextId = () => crypto.
             return [(association === null || association === void 0 ? void 0 : association.label) || current.title, link.outcome === "resolved" ? "Résolu lors du contrôle" : "Toujours présent", link.note].filter(Boolean).join(" · ");
         }).join("\n");
         const event = { at: record.updatedAt, actor: record.actor, inspectionId: record.id, inspectionDate: record.date,
+            ...(record.inspectedAt ? { inspectedAt: record.inspectedAt } : {}),
             note: [`Contrôle de la chambre ${record.room} du ${record.date.split("-").reverse().join("/")}.`, note, record.notes].filter(Boolean).join("\n"),
             status, priority: current.priority, assignee: current.assignee,
             ...((roomFindings === null || roomFindings === void 0 ? void 0 : roomFindings.length) ? { findingStates: (0, issueFindings_1.issueFindingStates)({ roomFindings, status }) } : {}) };

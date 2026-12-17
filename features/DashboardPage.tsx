@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Alert, Box, Button, LinearProgress, Paper, Stack, Typography } from "@mui/material";
 import { AddRounded, ArrowForwardRounded, ChevronRightRounded, DescriptionOutlined, MeetingRoomOutlined, PestControlOutlined } from "@mui/icons-material";
@@ -8,7 +8,7 @@ import { useAppContext } from "@/context/AppContext";
 import { issueResponsible, type Issue } from "@/lib/domain";
 import { cafardCases, cafardTreatmentReminder } from "@/lib/cafards";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
-import { isCafardOnlyIssue } from "@/lib/issueCategory";
+import { defaultIssueFilters, issueView } from "@/lib/issueView";
 import { IssueBadges } from "@/components/HotelUI";
 import { IssueDialog } from "@/components/IssueDialog";
 import { RoomPriorities } from "@/components/RoomPriorities";
@@ -18,7 +18,6 @@ import { useRoomTour } from "@/lib/useRoomTour";
 const dateFormat = new Intl.DateTimeFormat("fr-FR", {
   weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Paris",
 });
-const rank = { critique: 0, haute: 1, normale: 2 };
 const filters = [
   { id: "pending", label: "Non résolues", matches: () => true },
   { id: "critical", label: "Critiques", matches: (issue: Issue) => issue.priority === "critique" },
@@ -31,13 +30,14 @@ export default function DashboardPage() {
   const [view, setView] = useState<typeof filters[number]["id"]>("pending");
   const [limit, setLimit] = useState(6);
   const { rotation, day: date, availabilityStates, currentHistory, workEvents, hasPendingControls } = useRoomTour();
-  const seeds = cafardSeedsFromIssues(issues);
-  const linkedIssues = new Set(seeds.flatMap(seed => seed.sourceIssueIds));
+  const seeds = useMemo(() => cafardSeedsFromIssues(issues), [issues]);
   const activeCafards = cafardCases(currentHistory, workEvents, seeds).filter(record => record.status !== "resolu");
   const cafardChecks = activeCafards.filter(record => cafardTreatmentReminder(record, date)?.due);
-  const pending = issues.filter(issue => issue.status !== "resolu" && !(linkedIssues.has(issue.id) && isCafardOnlyIssue(issue)));
-  const focus = pending.filter(filters.find(item => item.id === view)!.matches)
-    .sort((a, b) => rank[a.priority] - rank[b.priority] || a.date.localeCompare(b.date));
+  const { filtered: pending, cards } = useMemo(() => issueView(issues, defaultIssueFilters, {
+    excludedCafards: new Set(seeds.flatMap(seed => seed.sourceIssueIds)),
+  }), [issues, seeds]);
+  const selections = filters.map(filter => ({ ...filter, filtered: pending.filter(issue => filter.matches(cards.get(issue.id)!)) }));
+  const { filtered: focus } = selections.find(item => item.id === view)!;
   const counts = roomAvailabilityCounts(availabilityStates);
   const occupation = [
     { label: "Chambres occupées", color: "info.main", count: counts.occupied },
@@ -124,11 +124,11 @@ export default function DashboardPage() {
       <Paper component="section" variant="outlined" sx={{ px: { xs: 1.75, sm: 2.5 }, py: 1.5 }}>
         <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 1 }}>
           <Typography component="h2" sx={{ fontSize: { xs: 18, sm: 20 }, fontWeight: 700 }}>Interventions</Typography>
-          <Button component={Link} href="/anomalies" endIcon={<ArrowForwardRounded />} size="small">Tout voir</Button>
+          <Button component={Link} href={"/anomalies?vue=" + view} endIcon={<ArrowForwardRounded />} size="small">Tout voir</Button>
         </Stack>
         <Box role="group" aria-label="Filtrer les interventions" sx={{ display: "flex", flexWrap: "wrap", gap: { xs: 1.25, sm: 3 }, borderBottom: "1px solid", borderColor: "divider", mb: 0.25 }}>
-          {filters.map(({ id, label, matches }) => {
-            const count = pending.filter(matches).length;
+          {selections.map(({ id, label, filtered }) => {
+            const count = filtered.length;
             return <Button key={id} aria-pressed={view === id} onClick={() => { setView(id); setLimit(6); }}
               sx={{ px: 0, fontSize: { xs: 12, sm: 14 }, gap: 0.5, color: view === id ? "primary.main" : "text.secondary",
                 borderRadius: 0, borderBottom: "3px solid", borderColor: view === id ? "primary.main" : "transparent" }}>
@@ -147,7 +147,7 @@ export default function DashboardPage() {
             <Typography variant="body2" color="text.secondary">{issue.location} · {issueResponsible(issue) || "Responsable non renseigné"}</Typography>
           </Box>
           <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", flex: { xs: "1 1 100%", sm: "0 1 auto" }, gap: 2 }}>
-            <IssueBadges issue={issue} />
+            <IssueBadges issue={cards.get(issue.id)!} />
             <Button onClick={() => setActive(issue)} endIcon={<ChevronRightRounded />} size="small">Suivre</Button>
           </Stack>
         </Box>)}

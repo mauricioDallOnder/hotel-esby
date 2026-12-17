@@ -14,15 +14,15 @@ test("anomaly search ignores accents and word order, includes interventions and 
   assert.deepEqual(selectIssues([a, b], { ...defaultIssueFilters, query: "eclairage introuvable" }), []);
 });
 
-test("default ordering shows the newest reports first, breaks same-day ties by creation time and preserves the source", () => {
+test("default ordering prioritizes urgent older reports and the recent option breaks ties by creation time", () => {
   const a = issue({ priority: "haute", date: "2026-10-16", createdAt: "2026-10-16T09:00:00Z" });
   const b = issue({ priority: "haute", date: "2026-10-01", createdAt: "2026-10-01T10:00:00Z" });
   const c = issue({ priority: "critique" });
   const d = issue({ priority: "critique", status: "resolu", date: "2026-10-17", createdAt: "2026-10-17T10:00:00Z" });
   const e = issue({ priority: "normale", date: "2026-10-16", createdAt: "2026-10-16T15:00:00Z" });
   const source = [a, b, c, d, e];
-  assert.deepEqual(selectIssues(source, defaultIssueFilters).map(i => i.id), [e.id, a.id, c.id, b.id]);
-  assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, status: "all" }).map(i => i.id), [d.id, e.id, a.id, c.id, b.id]);
+  assert.deepEqual(selectIssues(source, defaultIssueFilters).map(i => i.id), [c.id, b.id, a.id, e.id]);
+  assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, status: "all", sort: "recent" }).map(i => i.id), [d.id, e.id, a.id, c.id, b.id]);
   assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, sort: "priority" }).map(i => i.id), [c.id, b.id, a.id, e.id]);
   assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, sort: "priority", status: "all" }).map(i => i.id), [c.id, b.id, a.id, e.id, d.id]);
   assert.deepEqual(source, [a, b, c, d, e]);
@@ -120,7 +120,7 @@ test("chronological sorting and last intervention use saved dates rather than ar
 test("pending age uses Paris calendar days, clamps future dates and tolerates unknown legacy dates", () => {
   assert.equal(issueAge(issue({ date: "2026-10-17" }), today(new Date("2026-10-17T22:01:00Z"))), 1);
   assert.equal(issueAge(issue({ date: "2026-10-18" }), "2026-10-17"), 0);
-  assert.equal(issueAge(issue({ date: "" }), "2026-10-17"), 0);
+  assert.equal(issueAge(issue({ date: "" }), "2026-10-17"), undefined);
 });
 
 test("room clutter, repairs and historic cafard issues use their recorded type or an unambiguous legacy description", () => {

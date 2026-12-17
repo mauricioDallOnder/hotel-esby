@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { useAppContext } from "@/context/AppContext";
 import { useEntries } from "@/context/EntriesContext";
-import { createId, displayDate } from "@/lib/domain";
+import { createId, displayDate, today } from "@/lib/domain";
 import type { OccupancyImport } from "@/lib/occupancyImport";
 import { latestWork } from "@/lib/work";
 
@@ -32,6 +32,9 @@ export function OccupancyImportDialog({ onClose, onImported }: { onClose: () => 
     try {
       const { parseSejours } = await import("@/lib/parseSejours");
       const parsed = await parseSejours(selected);
+      if (parsed.date > today()) {
+        throw new Error(`La fiche commence le ${displayDate(parsed.date)}, dans le futur. Choisissez une fiche qui commence aujourd’hui ou avant, ou importez-la à partir du ${displayDate(parsed.date)}.`);
+      }
       const state = await readRecoveryState();
       const current = latestWork(state.workEvents || [], "roomAvailability");
       const rows = parsed.rows.map(row => ({ ...row, expectedPreviousEventId: current.get(row.room)?.id || null }));

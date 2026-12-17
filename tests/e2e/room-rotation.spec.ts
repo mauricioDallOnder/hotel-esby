@@ -15,7 +15,7 @@ function control(room: string, date: string, condition: RoomInspection["conditio
   }).record;
 }
 
-async function fixture(page: Page, goal: number) {
+async function fixture(page: Page, goal: number, withPartial = false) {
   await page.clock.setFixedTime(new Date(day + "T12:00:00.000Z"));
   await page.setViewportSize({ width: 390, height: 844 });
   expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
@@ -25,6 +25,11 @@ async function fixture(page: Page, goal: number) {
       ["103", "104"].includes(room) ? "mauvais" : "bon")),
     writes: 0,
   };
+  if (withPartial) {
+    const partial = control("101", day);
+    partial.checks[0].result = "non_verifie";
+    data.records = [...data.records.filter(item => item.room !== "302"), partial, control("302", "2026-10-28")];
+  }
   await page.route("**/api/hotel*", route => route.fulfill({ json: {
     mode: "local", issues: [], inspections: [], familyEvents: [], workEvents: [], roomInspections: data.records,
   } }));
@@ -71,6 +76,39 @@ test("the former default becomes twenty and an explicit choice of fifteen surviv
   await page.reload();
   await settings.click();
   await expect(goal).toHaveValue("15");
+});
+
+test("les reprises suivent les premiers passages, même à un autre étage", async ({ page }) => {
+  const data = await fixture(page, 4, true);
+  await expect.poll(() => plannedRooms(page)).toEqual(["102", "104", "302", "101"]);
+  await expect(page.getByRole("button", { name: "Continuer la tournée · chambre 102" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "À reprendre · 1er étage" })).toContainText("101");
+  await page.getByRole("button", { name: "Visites partielles du jour", exact: true }).click();
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await expect(page.getByRole("article", { name: "Chambre 101" })).toContainText("Reprendre");
+  expect(data.writes).toBe(0);
+});
+
+test("un contrôle complet hors de la sélection ne propose pas de dépasser l’objectif", async ({ page }) => {
+  const data = await fixture(page, 1);
+  await expect.poll(() => plannedRooms(page)).toEqual(["101"]);
+  await page.getByRole("button", { name: "Contrôler la chambre 102", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const choose = (label: string, value: string) => dialog.getByRole("radiogroup", { name: label, exact: true })
+    .getByRole("radio", { name: value, exact: true }).click();
+  await dialog.getByRole("button", { name: "J’ai vérifié : les équipements restants sont OK" }).click();
+  await dialog.getByRole("button", { name: "Continuer · État et ménage" }).click();
+  await choose("Chambre occupée", "Occupée");
+  await choose("État général de la chambre", "Bon");
+  await choose("Chambre encombrée d’affaires", "Non");
+  await choose("Présence de cafards ou nuisibles", "Aucun");
+  await choose("État de la moquette", "OK");
+  await choose("Micro-ondes présent ?", "Non");
+  await choose("Propreté du minibar", "Propre");
+  await dialog.getByRole("button", { name: "Continuer · Résumé" }).click();
+  await expect(dialog.getByRole("button", { name: "Enregistrer le contrôle", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Enregistrer et passer à/ })).toHaveCount(0);
+  expect(data.writes).toBe(0);
 });
 
 test("mobile rotation exposes waiting dates and the full due queue, then allows extra rooms after the goal", async ({ page }) => {

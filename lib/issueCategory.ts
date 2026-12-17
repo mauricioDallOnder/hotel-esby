@@ -1,5 +1,5 @@
 import type { Issue } from "./domain";
-import type { FindingDetail } from "./issueFindings";
+import { issueFindingStatus, type FindingDetail } from "./issueFindings";
 import { hasRoomClutter, isCafardTechnicalReport } from "./roomIssueMatching";
 
 export const issueKindLabels = {
@@ -31,4 +31,12 @@ export function isCafardOnlyIssue(issue: Issue): boolean {
   return issue.roomFindingsActive !== false && issue.roomFindings?.length
     ? issue.roomFindings.every(finding => findingKind(finding) === "cafards")
     : standaloneIssueKind(issue) === "cafards";
+}
+
+/** Pest observations have a separate follow-up, including on legacy mixed tickets. */
+export function hasPendingRoomProblem(issue: Issue) {
+  if (issue.status === "resolu") return false;
+  return issue.roomFindingsActive !== false && issue.roomFindings?.length
+    ? issue.roomFindings.some(item => findingKind(item) !== "cafards" && issueFindingStatus(issue, item) !== "resolu")
+    : standaloneIssueKind(issue) !== "cafards";
 }

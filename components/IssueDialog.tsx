@@ -11,6 +11,8 @@ import { cafardCases, emptyCafardCase, type CafardCase } from "@/lib/cafards";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
 import { useRoomObservations } from "@/lib/useRoomObservations";
 import { useWorkEvents } from "@/lib/useWorkEvents";
+import { eventStatus, interventionLabel } from "@/lib/maintenance";
+import { hasPendingRoomProblem } from "@/lib/issueCategory";
 import { rooms } from "@/lib/rooms";
 import { CafardFollowupDialog } from "./CafardFollowupDialog";
 import { IssueBadges } from "./HotelUI";
@@ -140,6 +142,15 @@ function UnavailableIssueDraft({ draft, storageError, onClose, onCheck, onRetry,
   </Dialog>;
 }
 
+function VisitPhotos({ inspection, ids }: { inspection: { id: string; date: string; room: string }; ids: string[] }) {
+  const [open, setOpen] = useState(false);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <Box component="summary" sx={{ cursor: "pointer", py: 1 }}>Photos du contrôle du {displayDate(inspection.date)} ({ids.length})</Box>
+    {open && ids.map((id, index) => <IssuePhoto key={id} issueId={inspection.id} collection="roomInspections"
+      index={index} photoCount={ids.length} lazy={false} alt={`Chambre ${inspection.room} · photo ${index + 1} du contrôle`} />)}
+  </details>;
+}
+
 function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft, persistDraft, clearDraft, draftError, draftSaving }: IssueDialogProps & {
   storedDraft: IssueDraft; persistDraft: (value: IssueDraft) => Promise<void>; clearDraft: () => Promise<void>; draftError: string; draftSaving: boolean;
 }) {
@@ -176,6 +187,8 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
   const [error, setError] = useState("");
   const [detailsOpen, setDetailsOpen] = useState(!issue || readOnly);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyKey, setHistoryKey] = useState("");
+  const [confirmAll, setConfirmAll] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [nextIssue, setNextIssue] = useState<Issue | null>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -197,7 +210,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
   const grouped = findingDetails.length > 1;
   const room = issueRoom({ location: fields.location });
   const validCafardRoom = !!room && rooms.includes(room);
-  const known = !issue && room ? openRoomIssues(issues, room) : [];
+  const known = !issue && room ? openRoomIssues(issues, room).filter(hasPendingRoomProblem) : [];
   const command = issueDraftCommand(snapshot, currentIssue);
   const edited = currentIssue && command.type === "updateIssue" ? issueUpdateCandidate(currentIssue, command) : undefined;
   const candidate = edited || { ...(command.type === "createIssue" ? command.fields : fields), id, distinctFromIssueIds, distinctReason };
@@ -358,6 +371,13 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
     finally { submitting.current = false; }
   }
   const existingPhotos = issue ? issuePhotoIds(issue) : [];
+  const planning = role === "direction" && !cafardReport && <Stack spacing={2} direction={{ xs: "column", sm: "row" }}>
+    <TextField fullWidth label="Technicien chargé du suivi" value={fields.technician || ""}
+      onChange={event => change("technician", event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
+    <TextField fullWidth type="date" label="Réparation prévue le" value={fields.repairBy || ""}
+      onChange={event => change("repairBy", event.target.value)}
+      slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: issue?.date || date } }} />
+  </Stack>;
   return <>
     <Dialog open={!embeddedIssue && !cafardDialog} fullWidth fullScreen={mobile} maxWidth="sm" onClose={busy || processing ? undefined : close} aria-labelledby="issue-dialog-title">
       <Box component="form" noValidate onSubmit={submit} sx={{ display: "flex", flexDirection: "column", minHeight: 0, height: mobile ? "100%" : undefined, maxHeight: "100%" }}>
@@ -391,6 +411,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
             </Stack> : !!distinctReason && <Typography variant="body2">Défaut ou emplacement distinct · {distinctReason}</Typography>}
             {issue && <><IssueBadges issue={issue} /><Typography variant="body2" sx={{ fontWeight: 600 }}>Responsable : {issueResponsible(issue) || "Non renseigné"}</Typography><Typography variant="caption" color="text.secondary">Signalée le {displayDate(issue.date)}</Typography></>}
             {readOnly && <Typography variant="body2" color="text.secondary">La direction gère les interventions et les changements d’état.</Typography>}
+            {readOnly && issue && <Typography variant="body2">{issue.technician ? "Technicien · " + issue.technician : "Technicien non renseigné"} · {issue.repairBy ? "Échéance du " + displayDate(issue.repairBy) : "Sans échéance"}</Typography>}
             {readOnly && issue?.roomFindingsActive === false && <Typography variant="caption">La fiche a été corrigée. Les constats ci-dessous proviennent du contrôle d’origine.</Typography>}
             {readOnly && issue?.roomFindings?.map(finding => <Typography key={finding.key} variant="body2">{finding.label}<InventoryItemLink item={finding.inventoryItem} /> · {statuses[issueFindingStates(issue).find(value => value.key === finding.key)!.status]}</Typography>)}
             <Box component="fieldset" disabled={busy || processing || frozen} sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}>
@@ -418,10 +439,11 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
                   {grouped ? <Stack spacing={1}>
                     <Typography variant="subtitle2" role="status">État global : {statuses[status]}</Typography>
                     <Typography variant="caption">La fiche devient résolue quand tous ses problèmes sont terminés. Utilisez chaque ligne pour une réparation partielle.</Typography>
-                    <Button variant="outlined" color="success" disabled={status === "resolu"} onClick={() => changeStatus("resolu")}>
+                    <Button variant="outlined" color="success" disabled={status === "resolu"} onClick={() => setConfirmAll(true)}>
                       Marquer tous les problèmes résolus
                     </Button>
                   </Stack> : <QuickChoice label="État de résolution" value={status} options={[{ value: "ouvert", label: "À traiter", color: "warning" }, { value: "en_cours", label: "En cours" }, { value: "resolu", label: "Résolu", color: "success" }]} onChange={changeStatus} />}
+                  {planning}
                   <TextField label="Intervention saisie par" required value={actor} onChange={e => setActor(e.target.value)} helperText="Votre nom sera enregistré dans l’historique de cette intervention." slotProps={{ htmlInput: { maxLength: 200 } }} />
                   <TextField required label={status === "resolu" ? "Travaux effectués / résolution" : "Intervention ou modification effectuée"} multiline minRows={3} value={note} onChange={e => setNote(e.target.value)} helperText="La date, votre nom et cette note seront ajoutés à l’historique et au bilan mensuel." slotProps={{ htmlInput: { maxLength: 4000 } }} />
                   {status === "resolu" && issue.status !== "resolu" && <Alert severity="info">Après enregistrement, l’anomalie sera accessible avec le filtre « Résolu ».</Alert>}
@@ -457,6 +479,7 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
                     {readOnly ? <Typography variant="body2">Priorité : {priorities[fields.priority]}</Typography>
                       : <QuickChoice label="Priorité" value={fields.priority} options={[{ value: "normale", label: "Normale" }, { value: "haute", label: "Haute", color: "warning" }, { value: "critique", label: "Critique", color: "error" }]} onChange={value => change("priority", value)} />}
                     {!issue && <>
+                      {planning}
                       <TextField required label="Signalé par" value={actor} onChange={e => setActor(e.target.value)} helperText="La personne qui signale devient automatiquement responsable de cette anomalie." slotProps={{ htmlInput: { maxLength: 200 } }} />
                       <TextField fullWidth type="date" required label="Date du constat" value={date} onChange={e => setDate(e.target.value)} slotProps={{ inputLabel: { shrink: true }, htmlInput: { max: today() } }} />
                       <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Photos · facultatif</Typography>
@@ -477,21 +500,37 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
             {issue && <Box>
               <Button onClick={() => setHistoryOpen(!historyOpen)} aria-expanded={historyOpen}>Historique ({issue.history.length})</Button>
               <Collapse in={historyOpen} unmountOnExit><Stack spacing={2} sx={{ pt: 1 }}>
+                {grouped && <TextField select size="small" label="Historique par problème" value={historyKey}
+                  onChange={event => setHistoryKey(event.target.value)} helperText="Les notes et photos sont communes à la fiche.">
+                  <MenuItem value="">Tous les problèmes</MenuItem>
+                  {issue.roomFindings?.map(item => <MenuItem key={item.key} value={item.key}>{item.label}</MenuItem>)}
+                </TextField>}
                 {issue.history.length === 0 && <Typography variant="body2">Aucune intervention enregistrée.</Typography>}
                 {issue.history.toReversed().map((event, index) => {
+                  const previous = issue.history[issue.history.length - index - 2];
+                  const selected = eventStatus(event, historyKey);
+                  // A repair of another item alone is not an intervention on the selected defect.
+                  if (historyKey && previous && eventStatus(previous, historyKey) === selected &&
+                      event.findingStates?.some(item => item.key !== historyKey && eventStatus(previous, item.key) !== eventStatus(event, item.key)) &&
+                      event.technician === previous.technician && event.repairBy === previous.repairBy &&
+                      event.findingDetails?.find(item => item.key === historyKey)?.description === previous.findingDetails?.find(item => item.key === historyKey)?.description)
+                    return null;
+                  const transition = interventionLabel(previous, event, historyKey);
                   const assignment = event.assignee?.trim();
                   const inspection = event.inspectionId ? roomHistory.find(record => record.id === event.inspectionId) : undefined;
                   const visitPhotos = inspection && "photoIds" in inspection ? issuePhotoIds(inspection) : [];
-                  return <Box key={`${event.at}-${index}`} sx={{ borderLeft: "3px solid", borderColor: event.status === "resolu" ? "success.main" : "divider", pl: 2 }}>
-                    <Typography variant="subtitle2">{event.actor} · {statuses[event.status]}</Typography>
+                  return <Box key={`${event.at}-${index}`} sx={{ borderLeft: "3px solid", borderColor: selected === "resolu" ? "success.main" : transition === "Réouverture" ? "warning.main" : "primary.main", pl: 2 }}>
+                    <Typography color="text.secondary" variant="overline">{transition}</Typography>
+                    <Typography variant="subtitle2">{event.actor} · {statuses[selected]}</Typography>
+                    {event.technician !== undefined && <Typography variant="body2">{event.technician ? "Technicien · " + event.technician : "Technicien non renseigné"}</Typography>}
+                    {event.repairBy !== undefined && <Typography variant="body2">{event.repairBy ? "Échéance du " + displayDate(event.repairBy) : "Sans échéance"}</Typography>}
                     <Typography variant="caption" color="text.secondary">{new Date(event.at).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })}</Typography>
                     <Typography sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", my: 0.5 }}>{event.note}</Typography>
-                    {inspection && visitPhotos.length > 0 && <Box component="details">
-                      <Box component="summary" sx={{ cursor: "pointer", py: 1 }}>Photos du contrôle du {displayDate(inspection.date)} ({visitPhotos.length})</Box>
-                      {visitPhotos.map((id, photoIndex) => <IssuePhoto key={id} issueId={inspection.id} collection="roomInspections"
-                        index={photoIndex} photoCount={visitPhotos.length} alt={`Chambre ${inspection.room} · photo ${photoIndex + 1} du contrôle`} />)}
-                    </Box>}
-                    {event.findingStates?.map(finding => <Typography key={finding.key} variant="body2">{event.findingDetails?.find(detail => detail.key === finding.key)?.label || issue.roomFindings?.find(detail => detail.key === finding.key)?.label || finding.key} : {statuses[finding.status]}</Typography>)}
+                    {inspection && visitPhotos.length > 0 && <VisitPhotos inspection={inspection} ids={visitPhotos} />}
+                    {event.findingStates?.filter(item => !historyKey || item.key === historyKey).map(finding => <Typography key={finding.key} variant="body2">
+                      {event.findingDetails?.find(detail => detail.key === finding.key)?.label || issue.roomFindings?.find(detail => detail.key === finding.key)?.label || finding.key} · {statuses[eventStatus(event, finding.key)]}
+                      {previous && eventStatus(previous, finding.key) !== eventStatus(event, finding.key) && " · " + interventionLabel(previous, event, finding.key)}
+                    </Typography>)}
                     <Typography variant="caption" color="text.secondary">{priorities[event.priority]}{assignment && assignment !== event.actor?.trim() ? ` · Responsable indiqué à cette date : ${assignment}` : ""}</Typography>
                   </Box>;
                 })}
@@ -505,6 +544,18 @@ function IssueDialogForm({ issue, onClose, onSaved, onOpenExisting, storedDraft,
           {!readOnly && <Button disabled={busy || processing || (!attempt && (stale || !!duplicate || (newDistinction && distinctReason.trim().length < 8) || (cafardReport && !validCafardRoom)))} variant="contained" type="submit">{busy ? "Enregistrement…" : attempt ? "Réessayer le même envoi" : cafardReport ? "Continuer dans le suivi des cafards" : issue ? "Enregistrer le suivi" : "Enregistrer l’anomalie"}</Button>}
         </DialogActions>
       </Box>
+    </Dialog>
+    <Dialog open={confirmAll} onClose={() => setConfirmAll(false)} fullWidth maxWidth="xs" aria-labelledby="finish-issue-title">
+      <DialogTitle id="finish-issue-title">Résoudre les problèmes restants ?</DialogTitle>
+      <DialogContent>
+        <Typography>Ces éléments seront clôturés à l’enregistrement du suivi.</Typography>
+        <ul>{findingDetails.filter(item => findingStates.some(state => state.key === item.key && state.status !== "resolu"))
+          .map(item => <li key={item.key}>{findingDetailsText([item])}</li>)}</ul>
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: "wrap" }}>
+        <Button onClick={() => setConfirmAll(false)}>Revenir au suivi</Button>
+        <Button variant="contained" color="success" onClick={() => { changeStatus("resolu"); setConfirmAll(false); }}>Confirmer la résolution</Button>
+      </DialogActions>
     </Dialog>
     <Dialog open={confirmClose} onClose={() => setConfirmClose(false)} fullWidth maxWidth="xs" aria-labelledby="discard-issue-title">
       <DialogTitle id="discard-issue-title">{nextIssue ? "Ouvrir le suivi existant ?" : "Fermer sans enregistrer ?"}</DialogTitle>

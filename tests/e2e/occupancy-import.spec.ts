@@ -78,11 +78,61 @@ test("preview a stay sheet, import it, then correct and search the occupant", as
   await search.fill("Famille Exemple");
   await expect(page.getByRole("article")).toHaveCount(0);
 
+  await test.step("La checklist combine l’étage, le type, l’occupation et la tâche", async () => {
+    await page.goto("/checklist");
+    const type = page.getByRole("combobox", { name: "Type de chambre", exact: true });
+    const tasks = page.getByRole("group", { name: "Filtrer les contrôles" });
+    const due = tasks.getByRole("button", { name: "À contrôler", exact: true });
+    await page.getByRole("group", { name: "Filtrer par étage", exact: true }).getByRole("button", { name: "1er étage" }).click();
+    await type.selectOption({ label: "Double PMR" });
+    await page.getByRole("button", { name: "Occupées : 1", exact: true }).click();
+    await due.click();
+    await expect(card("101").getByText("Double PMR", { exact: true })).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Occupées : 1", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await search.fill("MARTIN");
+    await expect(card("101")).toBeVisible();
+    await type.selectOption({ label: "Triple" });
+    await expect(page.getByRole("article")).toHaveCount(0);
+    await expect(due).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Réinitialiser les filtres" }).click();
+    await expect(search).toHaveValue("");
+    await expect(type.locator("option:checked")).toHaveText("Tous les types");
+    await expect(due).toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "En travaux : 2", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Hors tournée" })).toContainText("Triple");
+    await expect(page.getByRole("button", { name: "Contrôle manuel de la chambre 103" })).toBeVisible();
+    await expect(page.getByRole("article")).toHaveCount(0);
+  });
+
   await page.goto("/");
   const totals = page.getByRole("region", { name: "Occupation de l’hôtel" });
   for (const [label, count] of [["Chambres libres", "1"], ["Chambres occupées", "1"], ["Chambres en travaux", "2"]]) {
     await expect(totals.getByText(label, { exact: true }).locator("..").getByRole("heading")).toHaveText(count);
   }
+});
+
+test("une fiche future est refusée dans l’aperçu et par le serveur", async ({ page }) => {
+  expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
+  await page.goto("/occupation");
+  await page.getByRole("button", { name: "Importer la fiche de séjours" }).click();
+  const preview = page.getByRole("dialog", { name: "Importer la fiche de séjours" });
+  const day = today(new Date(Date.now() + 2 * 86_400_000)), date = day.replaceAll("-", "");
+  const events = async () => (await (await page.request.get("/api/hotel?fresh=1")).json()).workEvents || [];
+  const before = await events();
+  await preview.getByLabel("Fiche de séjours Excel").setInputFiles({
+    name: `Sejours_${date}_${date}.xlsx`,
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(makeLinkedStayFixture(day)),
+  });
+  await expect(preview.getByRole("alert")).toContainText("dans le futur");
+  await expect(preview.getByRole("button", { name: "Confirmer l’import" })).toBeDisabled();
+  const response = await page.request.post("/api/occupancy/import", { data: {
+    id: crypto.randomUUID(), date: day, actor: "Test", rows: [{ room: "101", status: "available", expectedPreviousEventId: null }],
+  } });
+  expect(response.status()).toBe(400);
+  expect(await response.text()).toContain("dans le futur");
+  expect(await events()).toEqual(before);
 });
 
 test("les chambres liées sont visibles dans l’occupation et la checklist sur ordinateur et mobile", async ({ page }) => {
@@ -108,7 +158,7 @@ test("les chambres liées sont visibles dans l’occupation et la checklist sur 
     const articles = page.getByRole("article", { name: /^Chambre \d+$/ });
     await search.fill("202");
     await expect(articles).toHaveCount(3);
-    if (path === "/checklist") await expect(page.getByRole("combobox", { name: "Type de chambre" })).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: "Type de chambre" })).toBeVisible();
     await expect(articles.first()).toHaveAttribute("aria-label", "Chambre 202");
     await expect(articles.getByText("Liée à la 202")).toHaveCount(2);
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);

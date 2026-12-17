@@ -55,7 +55,10 @@ test("a works room stays outside the tour and can be inspected manually by numbe
       vacancyReason: "works", notes: "", actor: "Test", date: day, occurredAt: day + "T10:00:00.000Z" })],
   } }));
   await page.goto("/checklist");
-  await expect(page.getByRole("button", { name: "Toutes : 84", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "En travaux : 1", exact: true })).toBeVisible();
+  const offTour = page.getByRole("region", { name: "Hors tournée" });
+  await expect(offTour).toContainText("Risque d’incendie");
+  await expect(offTour.getByRole("link", { name: "1 problème technique · chambre 114" })).toHaveAttribute("href", "/anomalies?chambre=114");
   await expect(page.getByRole("button", { name: "Ouvrir la chambre 114 dans la tournée" })).toHaveCount(0);
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("114");
   await page.getByRole("button", { name: "Contrôle manuel de la chambre 114", exact: true }).click();

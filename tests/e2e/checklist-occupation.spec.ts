@@ -15,7 +15,7 @@ async function confirmFree(page: Page, room: string) {
   await expect(dialog).toHaveCount(0);
 }
 
-test("a room marked free in Occupation leaves every checklist view and returns with its history when occupied again", async ({ page }, testInfo) => {
+test("a free room leaves the tour, remains accessible manually and returns with its history when occupied again", async ({ page }, testInfo) => {
   test.setTimeout(90000);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page);
@@ -45,9 +45,12 @@ test("a room marked free in Occupation leaves every checklist view and returns w
   const hidden = page.getByRole("article", { name: "Chambre 106", exact: true });
   await expect(hidden).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Ouvrir la chambre 106 dans la tournée", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Toutes : 84", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Toutes : 85", exact: true })).toBeVisible();
   await expect(page.getByRole("article", { name: "Chambre 107", exact: true }).getByRole("checkbox")).toHaveAttribute("aria-checked", "mixed");
-  await expect(page.getByRole("button", { name: /^Libres :/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Libres : 1", exact: true })).toBeVisible();
+  const manual = page.getByRole("region", { name: "Hors tournée" });
+  await expect(manual).toContainText("Mauvais état · suivi à faire");
+  await expect(manual.getByRole("button", { name: "Contrôle manuel de la chambre 106" })).toBeVisible();
   for (const filter of ["Tournée du jour", "À contrôler", "Problèmes techniques"]) {
     await page.getByRole("group", { name: "Filtrer les contrôles", exact: true }).getByRole("button", { name: filter, exact: true }).click();
     await expect(hidden).toHaveCount(0);
@@ -55,7 +58,8 @@ test("a room marked free in Occupation leaves every checklist view and returns w
   await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("106");
   await expect(hidden).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Toutes : 0", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Toutes : 1", exact: true })).toBeVisible();
+  await expect(manual).toContainText("106 · Libre");
   await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
   await page.getByRole("button", { name: "Imprimer le checklist (PDF)", exact: true }).click();
   await expect(page.getByRole("radio", { name: "Derniers contrôles des chambres affichées (84)", exact: true })).toBeEnabled();
@@ -97,7 +101,7 @@ test("an accepted offline free change hides the room immediately while a blocked
   await confirmFree(page, "107");
   await expect(offlineRoom).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Ouvrir la chambre 107 dans la tournée", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Toutes : 84", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Libres : 1", exact: true })).toBeVisible();
   await context.setOffline(false);
   await expect.poll(async () => (await state(page)).workEvents?.filter(event => event.kind === "roomAvailability" && event.room === "107").map(event => event.free)).toEqual([true]);
 
@@ -119,7 +123,7 @@ test("an accepted offline free change hides the room immediately while a blocked
   await expect(pending).toContainText("Occupation · Ch. 108");
   await expect(pending).toContainText("Conflit simulé pour ce test.");
   await pending.getByRole("button", { name: "Fermer", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Toutes : 84", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Libres : 1", exact: true })).toBeVisible();
   expect((await state(page)).workEvents?.filter(event => event.kind === "roomAvailability" && event.room === "108") || []).toEqual([]);
 
   // The E2E server is shared across tests; restore eligibility for later flows.

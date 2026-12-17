@@ -4,7 +4,7 @@ import { inflateSync } from "node:zlib";
 import { applyCommand, createId, issueResponsible, monthlySummary, type Issue, type State } from "../lib/domain";
 import { buildReport } from "../lib/pdfExport";
 import { indexReportPhotos } from "../lib/reportPhotos";
-import { reportPendingIssues, reportPhotos } from "../lib/reportData";
+import { reportPendingIssues, reportPhotos, reportRowCaption, reportRows, reportSummary } from "../lib/reportData";
 import type { RoomInspection } from "../lib/rooms";
 
 const date = "2026-10-20";
@@ -482,4 +482,93 @@ test("the Cafards PDF includes its room summary, author, active deadline and onl
   assert.match(text, /Dernier suivi le 11\/10\/2026 · Marie/);
   assert.doesNotMatch(text, /PANNE_TECHNIQUE/);
   assert.equal(imageCount(content), 1);
+});
+
+test("a later correction cannot move an old report to another room or change the technician or priority", async () => {
+  const original = issue({ room: "204", date: "2026-10-17", technician: "Alex", repairBy: "2026-10-19", photoIds: [] });
+  const updated = applyCommand({ issues: [original], inspections: [] }, {
+    type: "updateIssue", id: original.id, version: 1, actor: "Marie", status: "en_cours",
+    note: "Modification du lieu et de la prestation.",
+    fields: { title: "Fuite après réparation", description: "NOUVEAU_DETAIL", location: "Chambre 205",
+      priority: "critique", category: "Plomberie", technician: "Camille", repairBy: "2026-10-25", assignee: "" },
+  }, "2026-10-20T22:30:00Z");
+  if (updated.collection !== "issues") throw new Error("Expected an issue update");
+  const state = { issues: [updated.record], inspections: [] };
+  const before = structuredClone(state);
+  for (const scope of ["technical", "maintenance", "all", "complete"] as const) {
+    const [row] = reportRows(state, "daily", date, scope);
+    assert.equal(row.issue.location, original.location);
+    assert.equal(row.title, original.title);
+    assert.equal(row.status, "ouvert");
+    assert.equal(row.issue.priority, "normale");
+    assert.equal(row.unavailable, false);
+    assert.match(row.description, /Ampoule à remplacer/);
+  }
+  const historical = await buildReport({ ...options(state.issues), scope: "maintenance" });
+  const text = pages(historical).map(page => page.text).join(" ");
+  assert.match(text, /Chambre 204/);
+  assert.match(text, /Technicien · Alex/);
+  assert.match(text, /En retard · Échéance du 19\/10\/2026/);
+  assert.doesNotMatch(text, /Chambre 205|NOUVEAU_DETAIL|Camille|historique incomplète/);
+  const [current] = reportRows(state, "daily", "2026-10-21", "maintenance");
+  assert.match(current.description, /Technicien · Camille/);
+  assert.equal(current.maintenance?.deadline, "upcoming");
+  assert.match(current.description, /NOUVEAU_DETAIL/);
+  assert.deepEqual(state, before);
+});
+
+test("unversioned legacy changes are flagged, without carrying a later assignment into the past", async () => {
+  const later = "2026-10-21T09:00:00Z";
+  const record = issue({ updatedAt: later, status: "en_cours", technician: "Future", repairBy: "2026-10-25", photoIds: [],
+    history: [historyEvent(date + "T10:00:00Z", "ouvert"), historyEvent(later, "en_cours")] });
+  const state = { issues: [record], inspections: [] };
+  const [row] = reportRows(state, "daily", date, "maintenance");
+  assert.equal(row.unavailable, true);
+  assert.match(reportRowCaption(row, "maintenance"), /Version historique incomplète/);
+  assert.equal(row.status, "ouvert");
+  assert.equal(row.maintenance?.deadline, "unscheduled");
+  assert.equal(row.issue.history.length, 1);
+  const text = pages(await buildReport({ ...options(state.issues), scope: "maintenance" })).map(page => page.text).join(" ");
+  assert.match(text, /Version historique incomplète/);
+  assert.doesNotMatch(text, /Future|25\/10\/2026/);
+  assert.equal(reportRows(state, "daily", "2026-10-21", "maintenance")[0].unavailable, false);
+});
+
+test("maintenance summaries count outstanding technical findings and repairs individually while keeping a shared gallery", async () => {
+  const open = historyEvent("2026-10-01T10:00:00Z", "ouvert");
+  const repair = historyEvent("2026-10-19T22:30:00Z", "resolu");
+  const grouped = issue({ date: "2026-10-01", title: "Contrôle groupé",
+    description: "AMPOULE\nROBINET\nCHAMBRE_ENCOMBREE", priority: "critique", technician: "Marie", repairBy: "2026-10-19",
+    status: "en_cours", roomFindings: [{ key: "taps", label: "ROBINET" }, { key: "lights", label: "AMPOULE" },
+      { key: "room_clutter", label: "CHAMBRE_ENCOMBREE" }],
+    history: [open, { ...repair, status: "en_cours", findingStates: [
+      { key: "taps", status: "resolu" }, { key: "lights", status: "ouvert" }, { key: "room_clutter", status: "ouvert" },
+    ] }] });
+  const future = issue({ title: "SERRURE", priority: "haute", repairBy: "2026-10-22", photoIds: [] });
+  const reopened = issue({ title: "FENETRE", priority: "normale", repairBy: date, photoIds: [],
+    history: [open, repair, historyEvent(date + "T10:00:00Z", "ouvert")] });
+  const pest = issue({ title: "Cafards", description: "Cafards détectés." });
+  const state = { issues: [reopened, future, grouped, pest], inspections: [] };
+  const rows = reportRows(state, "daily", date, "maintenance");
+  assert.deepEqual(rows.map(row => row.issue.id), [grouped.id, future.id, reopened.id]);
+  assert.match(rows[0].description, /Résolu le 20\/10\/2026 · Marie/);
+  assert.match(rows[2].description, /1 récidive/);
+  const summary = reportSummary(rows, "maintenance", date)!;
+  assert.deepEqual(summary.metrics.map(metric => metric.count), [3, 1, 1, 1]);
+  assert.match(summary.notes[0], /Critique 1 · Haute 1 · Normale 1/);
+  assert.match(summary.notes[1], /Échéance du jour 1 .*Problèmes récurrents 1/);
+  const monthly = reportRows(state, "monthly", "2026-10", "maintenance");
+  assert.deepEqual(reportSummary(monthly, "maintenance", "2026-10-31")?.metrics.map(metric => metric.count), [3, 3, 0, 1]);
+  const doc = await buildReport({ ...options(state.issues, "monthly"), scope: "maintenance" }, async () => image);
+  const content = pages(doc);
+  const text = content.map(page => page.text).join(" ");
+  assert.match(text, /Situation des réparations au 31\/10\/2026/);
+  assert.match(text, /3 Problèmes en attente 3 En retard 0 Échéances à venir 1 Résolus sur la période/);
+  assert.match(text, /ROBINET/);
+  assert.match(text, /AMPOULE/);
+  assert.doesNotMatch(text, /CHAMBRE_ENCOMBREE|Cafards/);
+  assert.equal(imageCount(content), 3);
+  const technical = reportRows(state, "daily", date, "technical").find(row => row.issue.id === grouped.id)!;
+  assert.match(technical.description, /AMPOULE/);
+  assert.doesNotMatch(technical.description, /ROBINET/);
 });

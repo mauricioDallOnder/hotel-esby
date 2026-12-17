@@ -1,9 +1,10 @@
 import { expect, test } from "./fixtures";
+import { workReceipt } from "./helpers/receipts";
 import { today, type Issue } from "../../lib/domain";
 
 const sample = (patch: Partial<Issue> = {}): Issue => ({ id: crypto.randomUUID(), version: 1, title: "Éclairage défectueux", description: "Ampoule de la salle de bain", location: "Chambre 204", category: "Électricité", status: "ouvert", priority: "haute", date: "2026-10-01", createdAt: "2026-10-01T10:00:00Z", updatedAt: "2026-10-01T10:00:00Z", assignee: "", reportedBy: "Marie", photoId: null, photoIds: [], history: [{ at: "2026-10-01T10:00:00Z", actor: "Marie", note: "Anomalie signalée.", status: "ouvert", priority: "haute", assignee: "" }], ...patch });
 
-test("mobile anomalies start newest first with visible inclusive date filters, search, status and priority", async ({ page }) => {
+test("mobile anomalies start with the oldest critical repair, combining dates, search, status and priority", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } });
   const issues = [
@@ -15,12 +16,11 @@ test("mobile anomalies start newest first with visible inclusive date filters, s
   await page.route("**/api/hotel*", route => route.fulfill({ json: { issues, inspections: [], mode: "local" } }));
   await page.goto("/anomalies");
   const from = page.getByLabel("Constat à partir du"), to = page.getByLabel("Constat jusqu’au");
-  await expect(from).toBeVisible();
-  await expect(to).toBeVisible();
   await expect(page.getByRole("button", { name: "Filtres avancés", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("article")).toHaveCount(3);
-  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 207 · Store bloqué");
-  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Plus récentes d’abord");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
+  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Priorité, puis ancienneté");
+  expect((await page.getByRole("article").first().boundingBox())!.y).toBeLessThan(800);
   await page.getByLabel("Rechercher une anomalie").fill("204 eclairage");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
@@ -29,6 +29,9 @@ test("mobile anomalies start newest first with visible inclusive date filters, s
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByText("Fenêtre réparée", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
+  await page.getByRole("button", { name: "Filtres avancés", exact: true }).click();
+  await expect(from).toBeVisible();
+  await expect(to).toBeVisible();
   await page.getByRole("group", { name: "Filtrer par priorité" }).getByRole("button", { name: "Critique", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(1);
   await from.fill("2026-10-02");
@@ -38,8 +41,8 @@ test("mobile anomalies start newest first with visible inclusive date filters, s
   await from.fill("2026-10-01");
   await to.fill("2026-10-10");
   await expect(page.getByRole("article")).toHaveCount(2);
-  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
-  await expect(page.getByRole("article").last()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
+  await expect(page.getByRole("article").last()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
   await from.fill("2026-10-10");
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 204 · Éclairage défectueux");
@@ -48,9 +51,9 @@ test("mobile anomalies start newest first with visible inclusive date filters, s
   await page.getByRole("button", { name: "Réinitialiser les filtres", exact: true }).click();
   await expect(from).toHaveValue("");
   await expect(to).toHaveValue("");
-  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Plus récentes d’abord");
+  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Priorité, puis ancienneté");
   await expect(page.getByRole("article")).toHaveCount(3);
-  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 207 · Store bloqué");
+  await expect(page.getByRole("article").first()).toHaveAccessibleName("Chambre 205 · Fuite urgente");
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
@@ -70,10 +73,10 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
   await page.route("**/api/hotel*", route => route.fulfill({ json: { issues, inspections: [], mode: "local" } }));
   await page.goto("/anomalies");
   const search = page.getByLabel("Rechercher une anomalie"), from = page.getByLabel("Constat à partir du"), to = page.getByLabel("Constat jusqu’au");
+  await page.getByRole("button", { name: "Filtres avancés", exact: true }).click();
   await search.fill("204 eclairage");
   await from.fill("2026-10-10");
   await to.fill("2026-10-12");
-  await page.getByRole("button", { name: "Filtres avancés", exact: true }).click();
   await page.getByRole("combobox", { name: "Catégorie", exact: true }).click();
   await page.getByRole("option", { name: "Électricité", exact: true }).click();
   await page.getByRole("combobox", { name: "Trier par" }).click();
@@ -83,7 +86,7 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
   const shortcuts = page.getByRole("group", { name: "Vues rapides des anomalies" });
   const pending = shortcuts.getByRole("button", { name: /Non résolues/ });
   const critical = shortcuts.getByRole("button", { name: /Critiques ouvertes/ });
-  const unassigned = shortcuts.getByRole("button", { name: /Sans responsable/ });
+  const unassigned = page.getByRole("button", { name: /Sans responsable/ });
   await expect(pending).toHaveText(/Non résolues\s*3$/);
   await expect(critical).toHaveText(/Critiques ouvertes\s*2$/);
   await expect(unassigned).toHaveText(/Sans responsable\s*2$/);
@@ -112,7 +115,7 @@ test("anomaly shortcuts keep the search scope, show matching counts and replace 
   await expect(from).toHaveValue("");
   await expect(to).toHaveValue("");
   await expect(page.getByRole("combobox", { name: "Catégorie", exact: true })).toHaveText("Toutes les catégories");
-  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Plus récentes d’abord");
+  await expect(page.getByRole("combobox", { name: "Trier par" })).toHaveText("Priorité, puis ancienneté");
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
@@ -171,6 +174,8 @@ test("direction records an intervention under its author while the original repo
   await expect(dialog.getByLabel("Votre nom")).toHaveCount(0);
   await expect(dialog.getByLabel("Responsable de l’intervention")).toHaveCount(0);
   await expect(dialog.getByLabel(/^Intervention saisie par\s*\*?$/)).toHaveValue("");
+  await dialog.getByLabel("Technicien chargé du suivi").fill("Paul");
+  await dialog.getByLabel("Réparation prévue le").fill(today());
   await dialog.getByLabel(/^Intervention saisie par\s*\*?$/).fill("Salima");
   await dialog.getByLabel(/^Travaux effectués \/ résolution\s*\*?$/).fill("Store réparé et testé");
   await dialog.getByRole("button", { name: "Annuler", exact: true }).click();
@@ -183,6 +188,8 @@ test("direction records an intervention under its author while the original repo
   expect(saved.reportedBy).toBe("Marie");
   expect(saved.assignee).toBe("Marie");
   expect(saved.history.at(-1).actor).toBe("Salima");
+  expect(saved.technician).toBe("Paul");
+  expect(saved.repairBy).toBe(today());
   expect(saved.history.at(-1).assignee).toBe("Marie");
   expect(saved.history[0].actor).toBe("Marie");
   await expect(page.getByText(/Retrouvez-la avec le filtre Résolu/)).toBeVisible();
@@ -196,4 +203,56 @@ test("direction records an intervention under its author while the original repo
   await expect(dialog.getByText("Salima · Résolu", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Marie · À traiter", { exact: true })).toBeVisible();
   await expect(dialog.getByText(/Responsable indiqué à cette date : Marie/)).toHaveCount(1);
+});
+
+test("maintenance shows room type and occupation, combines filters and follows room and dashboard links", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.request.post("/api/session", { data: { role: "direction", password: "test-direction" } });
+  const date = today();
+  const urgent = sample({ title: "Fuite sous le lavabo", location: "Chambre 305", priority: "critique", category: "Plomberie",
+    description: "Écoulement sous le siphon", technician: "Paul", repairBy: date });
+  const other = sample({ location: "Chambre 201", title: "Éclairage du chevet", status: "en_cours" });
+  const hall = sample({ location: "Accueil", title: "Prise murale", priority: "normale" });
+  const works = { ...workReceipt({ type: "createWorkEvent", id: crypto.randomUUID(), kind: "roomAvailability", room: "305", targetId: "305",
+    date, occurredAt: date + "T08:00:00.000Z", actor: "Léa", notes: "", expectedRevision: 0, expectedPreviousEventId: null, free: true,
+    vacancyReason: "works" }), occupancyImportId: crypto.randomUUID(), roomType: "Double PMR" };
+  await page.route("**/api/hotel*", route => route.fulfill({ json: {
+    mode: "local", issues: [other, hall, urgent], inspections: [], roomInspections: [], workEvents: [works],
+  } }));
+  await page.goto("/anomalies");
+  const cards = page.getByRole("article");
+  await expect(cards.first()).toHaveAccessibleName(urgent.location + " · " + urgent.title);
+  await expect(cards.first()).toContainText("Double PMR");
+  await expect(cards.first()).toContainText("En travaux");
+  await expect(cards.first()).toContainText("Échéance aujourd’hui");
+  await expect(page.getByRole("link", { name: "Bilan PDF" })).toHaveAttribute("href", "/relatorios?scope=maintenance");
+  for (const width of [1440, 320, 390]) {
+    await page.setViewportSize({ width, height: 960 });
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+    await page.screenshot({ path: testInfo.outputPath("interventions-" + width + ".png") });
+  }
+  await page.getByRole("button", { name: /À voir aujourd’hui/ }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole("button", { name: "Réinitialiser les filtres" }).click();
+  const floor = page.getByRole("combobox", { name: "Étage", exact: true });
+  await floor.selectOption("shared");
+  await expect(cards).toHaveAccessibleName(hall.location + " · " + hall.title);
+  await floor.selectOption({ label: "2e étage" });
+  await page.getByRole("combobox", { name: "Occupation", exact: true }).selectOption("works");
+  await expect(cards).toHaveCount(0);
+  await floor.selectOption({ label: "3e étage" });
+  await expect(cards).toHaveCount(1);
+  await page.getByRole("button", { name: "Filtres avancés" }).click();
+  await page.getByRole("combobox", { name: "Technicien" }).selectOption("Paul");
+  await page.getByRole("combobox", { name: "Échéance" }).selectOption("today");
+  await expect(cards).toHaveCount(1);
+  await page.goto("/anomalies?chambre=201");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAccessibleName(other.location + " · " + other.title);
+  await page.goto("/");
+  await page.getByRole("group", { name: "Filtrer les interventions" }).getByRole("button", { name: /Critiques/ }).click();
+  await page.getByRole("link", { name: "Tout voir", exact: true }).click();
+  await expect(page).toHaveURL(/anomalies\?vue=critical/);
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toHaveAccessibleName(urgent.location + " · " + urgent.title);
 });
