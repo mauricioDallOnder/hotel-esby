@@ -44,7 +44,8 @@ test("the cafards menu derives follow-ups from signed-in history and keeps a gel
   await expect(page.getByRole("article")).toHaveCount(2);
   const treated = page.getByRole("article", { name: "Chambre 101", exact: true });
   await expect(treated.getByText("À vérifier", { exact: true })).toBeVisible();
-  await expect(treated.getByText("Vérification à faire", { exact: true })).toBeVisible();
+  await expect(treated.getByText(/^Retard de \d+ j$/)).toBeVisible();
+  await expect(treated.getByRole("button", { name: "Vérifier", exact: true })).toBeVisible();
   await expect(treated.getByText("Produit : Gel", { exact: true })).toBeVisible();
   await expect(treated.locator("dd").filter({ hasText: "02/06/2025" })).toHaveCount(2);
   await expect(page.getByRole("article", { name: "Chambre 103", exact: true }).getByText("Cafards présents", { exact: true })).toBeVisible();
@@ -127,12 +128,13 @@ test("cafards treatments and resolution persist through offline updates without 
   await dialog.getByRole("radiogroup", { name: "État du suivi", exact: true }).getByRole("radio", { name: "Cafards présents", exact: true }).click();
   await dialog.getByLabel("Date de détection", { exact: true }).fill(today());
   await dialog.getByLabel("Observations", { exact: true }).fill("Cafards constatés derrière le frigo.");
+  await dialog.getByLabel(/^Intervenant/).fill("Lou");
   const submittedAt = await page.evaluate(() => Date.now());
   await dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await state(page)).workEvents?.filter(event => event.kind === "cafardFollowup" && event.room === "229").length).toBe(1);
   const first = (await state(page)).workEvents?.find(event => event.kind === "cafardFollowup" && event.room === "229");
-  expect(first?.actor).toBe("Employé");
+  expect(first?.actor).toBe("Lou");
   expect(new Date(first!.occurredAt).getTime()).toBeGreaterThanOrEqual(submittedAt);
   await page.getByLabel("Rechercher une chambre", { exact: true }).fill("229");
   const card = page.getByRole("article", { name: "Chambre 229", exact: true });
@@ -144,8 +146,10 @@ test("cafards treatments and resolution persist through offline updates without 
   await dialog.getByRole("radiogroup", { name: "État du suivi", exact: true }).getByRole("radio", { name: "Produit appliqué", exact: true }).click();
   await expect(dialog.getByLabel("Date d’application du produit")).toHaveValue(today());
   await dialog.getByLabel("Produit utilisé (facultatif)", { exact: true }).fill("Gel test");
+  await dialog.getByLabel(/^Intervenant/).fill("C. Martin");
   await dialog.getByLabel("Observations", { exact: true }).fill("Application du produit derrière le frigo.");
   await dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true }).click();
+  await page.getByRole("button", { name: "Confirmer l’application", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(card.getByText("Produit appliqué", { exact: true })).toBeVisible();
   await expect(card.getByText("En attente d’envoi", { exact: true })).toBeVisible();
@@ -157,6 +161,7 @@ test("cafards treatments and resolution persist through offline updates without 
   await dialog.getByRole("radiogroup", { name: "État du suivi", exact: true }).getByRole("radio", { name: "Résolu", exact: true }).click();
   await expect(dialog.getByLabel("Date de résolution")).toHaveValue(today());
   await dialog.getByLabel("Observations", { exact: true }).fill("Vérification terminée : aucun cafard retrouvé.");
+  await dialog.getByLabel(/^Intervenant/).fill("Lou");
   await dialog.getByRole("button", { name: "Enregistrer le suivi", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(card).toHaveCount(0);
@@ -175,6 +180,7 @@ test("cafards treatments and resolution persist through offline updates without 
   await card.getByRole("button", { name: /^Historique/ }).click();
   await expect(card.getByText("Cafards constatés derrière le frigo.", { exact: true })).toBeVisible();
   await expect(card.getByText("Application du produit derrière le frigo.", { exact: true })).toBeVisible();
+  await expect(card.getByText("Suivi · C. Martin", { exact: true })).toBeVisible();
   await expect(card.getByText("Vérification terminée : aucun cafard retrouvé.", { exact: true })).toHaveCount(2);
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });

@@ -1,7 +1,8 @@
 import jsPDF from "jspdf";
-import { displayDate, statuses, type Issue, type State } from "./domain";
+import { displayDate, type Issue, type State } from "./domain";
+import { cafardReportSummary } from "./cafardReport";
 import { loadPhotoData, photoSource } from "./photos";
-import { indexReportPhotos, reportPeriodEnd, reportRows, reportScopes, type ReportPhoto, type ReportScope } from "./reportData";
+import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, type ReportPhoto, type ReportScope } from "./reportData";
 export { dailyIssues } from "./reportData";
 
 type ReportOptions = {
@@ -99,14 +100,34 @@ export async function buildReport(
 
   const rows = reportRows(state, kind, period, scope);
   const getPhotos = indexReportPhotos(state, end);
+  if (scope === "cafards") {
+    const { metrics, other } = cafardReportSummary(rows);
+    writeLines([`Situation des chambres au ${displayDate(end)}`], 10, "normal", 7, 70);
+    const gap = 2;
+    const width = (TEXT_WIDTH + gap) / metrics.length - gap;
+    metrics.forEach(({ count, label }, index) => {
+      const x = LEFT + (width + gap) * index;
+      doc.setFillColor(235, 244, 241);
+      doc.roundedRect(x, y, width, 18, 1.5, 1.5, "F");
+      doc.setTextColor(23, 62, 54);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(15);
+      doc.text(String(count), x + 3, y + 8);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text(label, x + 3, y + 14);
+    });
+    y += 26;
+    if (other) writeLines([`Signalements sans suivi de chambre · ${other}`], 10, "normal", 9, 70);
+  }
   if (!rows.length) writeLines([reportScopes[scope].empty], 11, "normal", 5, 50);
 
-  for (const [issueIndex, { issue, title, description, status, photos }] of rows.entries()) {
+  for (const [issueIndex, row] of rows.entries()) {
+    const { issue, title, description, photos } = row;
     const attachments = photos ?? getPhotos(issue);
     const continuedIssue = { title, location: issue.location };
     const titleLines = split(title, 12, "bold");
-    const statusLabel = scope === "complete" || scope === "resolved" ? ` · ${statuses[status]}` : "";
-    const metaLines = split(`${issue.location} · Constat du ${displayDate(issue.date)}${statusLabel}`, 9, "italic");
+    const metaLines = split(reportRowCaption(row, scope), 9, "italic");
     const descLines = split(description, 10);
     const headingHeight = titleLines.length * 5.5 + metaLines.length * 4.5 + 3;
     const blockHeight = headingHeight + descLines.length * 4.5 + 4 + Math.ceil(attachments.length / PHOTO_COLUMNS) * PHOTO_ROW_HEIGHT;
@@ -182,6 +203,7 @@ export async function downloadReport(options: ReportOptions) {
     all: options.kind === "daily" ? "rapport-quotidien" : "bilan-mensuel",
     room_clutter: "chambres-encombrees",
     technical: "problemes-techniques",
+    cafards: "suivi-cafards",
     resolved: "problemes-resolus",
     complete: "rapport-complet",
   }[options.scope ?? "all"];

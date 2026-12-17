@@ -17,6 +17,8 @@ import { RoomPriorities } from "@/components/RoomPriorities";
 import { RoomInspectionDialog } from "@/components/RoomInspectionDialog";
 import { RoomChecklistPrintDialog } from "@/components/RoomChecklistPrintDialog";
 import { displayDate } from "@/lib/domain";
+import { cafardCases } from "@/lib/cafards";
+import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
 import { cleaningText, rooms, type RoomEntry } from "@/lib/rooms";
 import { completeRoomInspection, daysSince, nextPlannedRoom, roomRotation } from "@/lib/roomRotation";
 import { issueRoom } from "@/lib/roomIssueMatching";
@@ -28,6 +30,13 @@ import { searchRooms } from "@/lib/roomSearch";
 const filters = { target: "Tournée du jour", due: "À contrôler", uncovered: "Contrôle complet à prévoir", partial: "Visites partielles du jour", never: "Sans contrôle complet", overdue: "En retard", problems: "Problèmes techniques" };
 const workflowFilters = Object.keys(filters) as (keyof typeof filters)[];
 const rotationReasons = { never: "À compléter", overdue: "En retard", followup: "Suivi · 4 j", scheduled: "Planifié", done: "Fait" } as const;
+
+function CafardLink({ room, vacancy }: { room: string; vacancy?: string }) {
+  const label = vacancy ? `${room} · ${vacancy}` : room;
+  return <Button component={Link} href={`/cafards?chambre=${room}`} aria-label={`Suivi cafards · chambre ${label}`}
+    variant="outlined" color="warning" size="small" sx={{ minHeight: 44 }}>{vacancy ? label : "Suivi cafards"}</Button>;
+}
+
 export default function RoomsPage() {
   const { roomInspections = [], issues, hotelName } = useAppContext();
   const { pending, reviewPending } = useEntries();
@@ -62,9 +71,11 @@ export default function RoomsPage() {
       pendingStatus.set(entry.room, "Contrôle en attente d’envoi");
     }
   }
+  const activeCafards = useMemo(() => new Set(cafardCases(currentHistory, workEvents, cafardSeedsFromIssues(issues))
+    .filter(record => record.status !== "resolu").map(record => record.room)), [currentHistory, workEvents, issues]);
   const openByRoom = useMemo(() => {
-    const counts = new Map(rooms.map(n => [n, { technical: 0, room_clutter: 0, cafards: 0 }]));
-    for (const kind of ["technical", "room_clutter", "cafards"] as const) {
+    const counts = new Map(rooms.map(n => [n, { technical: 0, room_clutter: 0 }]));
+    for (const kind of ["technical", "room_clutter"] as const) {
       for (const issue of selectIssues(issues, { ...defaultIssueFilters, kind })) {
         const roomCounts = counts.get(issueRoom(issue) || "");
         if (roomCounts) roomCounts[kind]++;
@@ -113,6 +124,7 @@ export default function RoomsPage() {
   const { groups: matchingGroups, exact, related } = searchRooms(availabilityStates, day, search, group);
   const scopedGroups = matchingGroups.map(g => ({ ...g, rooms: g.rooms.filter(n => eligible.has(n)) }));
   const outsideTour = filter === "all" ? matchingGroups.flatMap(g => g.rooms.filter(n => !eligible.has(n))) : [];
+  const cafardsOutsideTour = outsideTour.filter(n => activeCafards.has(n));
   const scopedRooms = scopedGroups.flatMap(g => g.rooms);
   const counts = {
     all: scopedRooms.length,
@@ -230,6 +242,10 @@ export default function RoomsPage() {
             color={filter === key ? "primary" : "default"} variant={filter === key ? "filled" : "outlined"} />)}
         </Stack>
       </RoomFilters>
+      {cafardsOutsideTour.length > 0 && <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+        <Typography variant="body2" sx={{ fontWeight: 700 }}>Suivi des cafards hors tournée</Typography>
+        {cafardsOutsideTour.map(n => <CafardLink key={n} room={n} vacancy={availabilityStates.get(n)?.vacancyReason === "works" ? "En travaux" : "Libre"} />)}
+      </Stack>}
       {outsideTour.length > 0 && <details key={search.trim() ? "search" : "browse"} open={search.trim() ? true : undefined}>
         <summary style={{ cursor: "pointer" }}>Contrôle manuel · chambres libres ou en travaux ({outsideTour.length})</summary>
         <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, mt: 1 }}>
@@ -259,7 +275,7 @@ export default function RoomsPage() {
                 {record?.occupied === false && <Typography variant="caption">Dernier contrôle · Ménage {cleaningText(record).toLowerCase()}</Typography>}
                 {open.technical > 0 && <Chip label={`${open.technical} problème${open.technical > 1 ? "s" : ""} technique${open.technical > 1 ? "s" : ""}`} color="warning" size="small" variant="outlined" sx={{ maxWidth: "100%", height: "auto", minHeight: 24, "& .MuiChip-label": { whiteSpace: "normal", lineHeight: 1.4, py: 0.25 } }} />}
                 {open.room_clutter > 0 && <Chip label="Chambre encombrée" color="warning" size="small" variant="outlined" />}
-                {open.cafards > 0 && <Chip label="Suivi cafards" color="warning" size="small" variant="outlined" />}
+                {activeCafards.has(n) && <CafardLink room={n} />}
                 {pendingStatus.has(n) && <Typography variant="caption" color="warning.main">{pendingStatus.get(n)}</Typography>}
                 {visibleDeferred.includes(n) && <Typography variant="caption">Reportée à demain</Typography>}
                 <Box sx={{ flex: 1 }} />

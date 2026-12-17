@@ -140,12 +140,60 @@ test("bulk OK includes smoke, minibar presence stays consistent and a new detect
   expect(cases[0].status).toBe("traite");
   expect(cases[0].treatedOn).toBe(treatment.treatedOn);
   expect(cases[0].history.map(event => event.id)).toEqual(expect.arrayContaining([treatment.id, inspection.id]));
-  await page.goto("/cafards");
-  await page.getByLabel("Rechercher une chambre", { exact: true }).fill("125");
+  const link = page.getByRole("link", { name: "Suivi cafards · chambre 125" });
+  await expect(link).toHaveAttribute("href", "/cafards?chambre=125");
+  await link.click();
+  await expect(page.getByLabel("Rechercher une chambre", { exact: true })).toHaveValue("125");
   await expect(page.getByRole("article", { name: "Chambre 125", exact: true })).toHaveCount(1);
   await expect(page.getByRole("article").getByText("Produit appliqué", { exact: true })).toBeVisible();
   await expect(page.getByRole("article").getByText(/Cafards encore observés le/)).toBeVisible();
   await expect(page.getByRole("article").getByText("Produit : Gel fictif", { exact: true })).toBeVisible();
+});
+
+test("the dashboard keeps mixed and shared issues, and active cafard follow-ups stay accessible outside the tour", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const date = "2026-01-03", occurredAt = date + "T12:00:00.000Z";
+  const legacy: Issue = {
+    id: crypto.randomUUID(), room: "101", location: "Chambre 101", title: "Cafards près du lit", description: "Cafards détectés.",
+    category: "Autre", status: "ouvert", priority: "normale", assignee: "", reportedBy: "Test", history: [],
+    date, createdAt: occurredAt, updatedAt: occurredAt, version: 1, photoId: null,
+  };
+  const mixed: Issue = { ...legacy, id: crypto.randomUUID(), room: "102", location: "Chambre 102", title: "Cafards et fuite",
+    roomFindings: [{ key: "bugs", label: "Cafards" }, { key: "leaks", label: "Fuite" }] };
+  const shared: Issue = { ...legacy, id: crypto.randomUUID(), room: undefined, location: "Hall", title: "Cafards dans le hall" };
+  const close = (room: string) => workReceipt({
+    type: "createWorkEvent", id: crypto.randomUUID(), kind: "cafardFollowup", room, targetId: room, date, occurredAt,
+    actor: "Test", notes: "", expectedRevision: 0, expectedPreviousEventId: null, cafardStatus: "resolu",
+    detectedOn: "2026-01-01", treatedOn: "2026-01-02", resolvedOn: date,
+  });
+  const previous = close("103");
+  const recurrence = workReceipt({ ...previous, id: crypto.randomUUID(), expectedRevision: 1, expectedPreviousEventId: previous.id,
+    date: "2026-01-10", occurredAt: "2026-01-10T12:00:00.000Z", cafardStatus: "signale", resolvedOn: null });
+  const vacant = (room: string, vacancyReason: "available" | "works") => workReceipt({
+    type: "createWorkEvent", id: crypto.randomUUID(), kind: "roomAvailability", room, targetId: room,
+    date, occurredAt, actor: "Test", notes: "", expectedRevision: 0, expectedPreviousEventId: null, free: true, vacancyReason,
+  });
+  await page.route("**/api/hotel*", route => route.fulfill({ json: {
+    mode: "local", issues: [legacy, mixed, shared], inspections: [], roomInspections: [],
+    workEvents: [close("101"), previous, recurrence, vacant("102", "works"), vacant("103", "available")],
+  } }));
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Cafards · 2 suivis en cours" })).toHaveAttribute("href", "/cafards");
+  await expect(page.getByRole("heading", { name: legacy.title })).toHaveCount(0);
+  for (const issue of [mixed, shared]) await expect(page.getByRole("heading", { name: issue.title })).toBeVisible();
+  await page.goto("/checklist");
+  const followup = (room: string) => page.getByRole("link", { name: "Suivi cafards · chambre " + room });
+  await expect(followup("102")).toHaveText("102 · En travaux");
+  await expect(followup("103")).toHaveText("103 · Libre");
+  await expect(followup("101")).toHaveCount(0);
+  await page.getByLabel("Rechercher une chambre", { exact: true }).fill("103");
+  await expect(followup("102")).toHaveCount(0);
+  await page.getByRole("button", { name: "Contrôle manuel de la chambre 103" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Dernière détection le 10/01/2026")).toBeVisible();
+  await expect(dialog.getByText("Ancien traitement du 02/01/2026")).toBeVisible();
+  await expect(dialog.getByText(/Vérification après traitement/i)).toHaveCount(0);
 });
 
 test("room rotation cards keep equal dimensions on mobile and desktop and known smoke faults remain individual checks", async ({ page }, testInfo) => {

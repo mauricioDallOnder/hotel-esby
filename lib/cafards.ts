@@ -25,7 +25,14 @@ export type CafardCase = {
   room: string;
   status: CafardStatus;
   detectedOn: string | null;
+  lastDetectedOn?: string | null;
+  episodeStartedOn?: string | null;
+  recurrenceCount?: number;
   treatedOn: string | null;
+  // Keep the historical date for the room, but only schedule a pending visit.
+  activeTreatedOn?: string | null;
+  historicalTreatedOn?: boolean;
+  needsReview?: boolean;
   updatedOn: string | null;
   resolvedOn: string | null;
   product: string;
@@ -44,6 +51,7 @@ export type CafardCase = {
 export function emptyCafardCase(room: string): CafardCase {
   return {
     room, status: "a_verifier", detectedOn: null, treatedOn: null, updatedOn: null, resolvedOn: null,
+    lastDetectedOn: null, episodeStartedOn: null, recurrenceCount: 0, activeTreatedOn: null, historicalTreatedOn: false, needsReview: false,
     product: "", notes: "", history: [], revision: 0, lastFollowupEventId: null, lastEventId: null, observationId: null,
   };
 }
@@ -63,11 +71,12 @@ function calendarDay(value: string | null): Date | null {
  * UTC arithmetic keeps the visit date stable across daylight-saving changes.
  */
 export function cafardTreatmentReminder(
-  record: Pick<CafardCase, "status" | "treatedOn">,
+  record: Pick<CafardCase, "status" | "treatedOn" | "activeTreatedOn">,
   day = today(),
 ): CafardTreatmentReminder | null {
   if (record.status !== "traite" && record.status !== "a_verifier") return null;
-  const application = calendarDay(record.treatedOn), current = calendarDay(day);
+  const application = calendarDay(record.activeTreatedOn === undefined ? record.treatedOn : record.activeTreatedOn);
+  const current = calendarDay(day);
   if (!application || !current) return null;
   application.setUTCDate(application.getUTCDate() + 7);
   const dueOn = application.toISOString().split("T")[0];
@@ -89,7 +98,7 @@ function uniqueById<T extends { id: string }>(records: readonly T[]): T[] {
 }
 
 function matchingTime(date: string, at?: string | null): string | null {
-  if (!at) return null;
+  if (!at || /^\d{4}-\d{2}-\d{2}$/.test(at)) return null;
   const instant = new Date(at);
   return Number.isFinite(instant.getTime()) && today(instant) === date ? instant.toISOString() : null;
 }
@@ -128,6 +137,57 @@ function inspectionHistory(record: Inspection): CafardHistoryEvent {
     actor: record.actor, notes: record.notes || "Cafards détectés lors du contrôle de la chambre.",
     status: "signale", detectedOn: record.date, treatedOn: null, resolvedOn: null, product: "",
   };
+}
+
+// Revisions select the current form, while business dates determine the order
+// of visits. A receipt timestamp or an ID must never imply a same-day return.
+function episodeSummary(record: CafardCase, seed: CafardSeed | undefined, checkpoint: string,
+  observations: Inspection[], updates: Work[]) {
+  type Visit = { kind: "positive" | "resolved" | "application"; date: string; order: string };
+  const visits: Visit[] = [];
+  function add(kind: Visit["kind"], date: string, at?: string) {
+    const order = observationOrder(date, at, kind === "resolved");
+    if (order > checkpoint) visits.push({ kind, date, order });
+  }
+  for (const observation of observations) add("positive", observation.date, observation.inspectedAt);
+  for (const update of updates) {
+    if (update.detectedOn) add("positive", update.detectedOn);
+    if (update.cafardStatus === "signale") add("positive", update.date, update.occurredAt);
+    if (update.cafardStatus === "resolu") add("resolved", update.resolvedOn || update.date, update.occurredAt);
+    if (update.cafardStatus === "traite" && update.treatedOn && update.treatedOn === record.treatedOn)
+      add("application", update.treatedOn, update.occurredAt);
+  }
+  // An exact tie belongs to the resolution. Use the same ordinal comparison
+  // as the current status projection, including its end-of-day fallback.
+  visits.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 :
+    Number(a.kind === "resolved") - Number(b.kind === "resolved"));
+
+  let recurrenceCount = seed?.recurrenceCount ?? 0;
+  let episodeStartedOn = seed?.episodeStartedOn ?? seed?.detectedOn ?? null;
+  let lastDetectedOn = seed?.lastDetectedOn ?? seed?.detectedOn ?? null;
+  let closed = seed?.status === "resolu";
+  let historicalTreatedOn = !!seed?.historicalTreatedOn && record.treatedOn === seed.treatedOn;
+  let closedApplication = closed && !!record.treatedOn && record.treatedOn === seed?.treatedOn;
+  for (const visit of visits) {
+    if (visit.kind === "resolved") {
+      closed = true;
+      closedApplication = !!record.treatedOn && record.treatedOn <= visit.date;
+    } else if (visit.kind === "application") {
+      // An explicit new application can follow a closure on the same day.
+      historicalTreatedOn = closedApplication = false;
+    } else {
+      if (closed) {
+        recurrenceCount++;
+        episodeStartedOn = visit.date;
+        historicalTreatedOn = closedApplication;
+        closed = false;
+      }
+      episodeStartedOn ??= visit.date;
+      lastDetectedOn = visit.date;
+    }
+  }
+  if (closed && record.status !== "resolu" && closedApplication) historicalTreatedOn = true;
+  return { recurrenceCount, episodeStartedOn, lastDetectedOn, historicalTreatedOn };
 }
 
 /**
@@ -173,10 +233,14 @@ export function cafardCases(
       product: seed?.product || "", notes: seed?.notes || "", history,
       revision: latest ? latest.expectedRevision + 1 : 0, lastFollowupEventId: latest?.id || null, lastEventId: latest?.id || null,
       observationId: latestCafardObservationId(observations, room),
+      needsReview: !latest && !!seed?.needsReview,
     };
     // importedAt is an initialization checkpoint, not a fabricated business date.
     // It keeps an old positive control from undoing the user's reviewed room list.
-    let reviewedThrough = seed ? observationOrder(today(new Date(seed.importedAt)), seed.importedAt) : "";
+    const importedDay = seed ? today(new Date(seed.importedAt)) : "";
+    const checkpoint = seed?.updatedOn && seed.updatedOn > importedDay ? observationOrder(seed.updatedOn, null, true)
+      : seed ? observationOrder(importedDay, seed.importedAt) : "";
+    let reviewedThrough = checkpoint;
     if (latest) {
       Object.assign(record, {
         status: latest.cafardStatus!, detectedOn: latest.detectedOn ?? null, treatedOn: latest.treatedOn ?? null,
@@ -185,6 +249,9 @@ export function cafardCases(
       const reviewDate = latest.cafardStatus === "resolu" ? latest.resolvedOn || latest.date : latest.date;
       reviewedThrough = observationOrder(reviewDate, latest.occurredAt, true);
     }
+    Object.assign(record, episodeSummary(record, seed, checkpoint, observations, updates));
+    record.activeTreatedOn = !record.historicalTreatedOn && (record.status === "traite" || record.status === "a_verifier")
+      ? record.treatedOn : null;
     for (const observation of observations) {
       const order = observationOrder(observation.date, observation.inspectedAt);
       if (order <= reviewedThrough) continue;
@@ -192,8 +259,7 @@ export function cafardCases(
       // verification reminder until an explicit review changes that stage.
       // A resolved case instead reopens as signale: its previous application
       // remains historical and must not restart an old reminder.
-      const awaitingTreatmentReview = (record.status === "traite" || record.status === "a_verifier") && !!calendarDay(record.treatedOn);
-      if (!awaitingTreatmentReview) record.status = "signale";
+      if (!calendarDay(record.activeTreatedOn)) record.status = "signale";
       record.lastEventId = observation.id;
       // Keep the original detection and previous applications useful. The new
       // observation has its own dated history row; only the resolution is cleared.

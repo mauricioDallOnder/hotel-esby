@@ -8,7 +8,38 @@ export type CafardDraft = WorkEntry & {
   treatedOn: string | null;
   resolvedOn: string | null;
   product: string;
+  // Local editor state only. The API schema strips it before enqueueing.
+  newApplication?: boolean;
 };
+
+export function cafardFormDates(current: CafardCase) {
+  const treatedOn = current.historicalTreatedOn ? null : current.treatedOn;
+  const detection = current.episodeStartedOn ?? current.detectedOn;
+  return {
+    // A subsequent positive control cannot date an earlier, undated detection.
+    detectedOn: detection && treatedOn && detection > treatedOn ? null : detection,
+    treatedOn,
+    product: current.historicalTreatedOn ? "" : current.product,
+    resolvedOn: current.resolvedOn,
+  };
+}
+
+/** Changing a radio button must never manufacture or move an application.
+ * A provisional application belongs only to its own editor. */
+export function changeCafardStatus(draft: CafardDraft, current: CafardCase, status: CafardStatus): CafardDraft {
+  const saved = cafardFormDates(current);
+  const reopening = current.status === "resolu" && status !== "resolu";
+  const treatedOn = reopening ? null : saved.treatedOn;
+  const enteringApplication = status === "traite" && !treatedOn;
+  return {
+    ...draft, cafardStatus: status, newApplication: enteringApplication,
+    detectedOn: current.status !== "resolu" ? draft.detectedOn : !reopening ? saved.detectedOn
+      : status === "signale" ? draft.date : null,
+    treatedOn: enteringApplication ? draft.date : treatedOn,
+    product: reopening ? "" : saved.product,
+    resolvedOn: status === "resolu" ? saved.resolvedOn || draft.date : null,
+  };
+}
 
 /** Older forms sometimes used the latest inspection as the work predecessor.
  * This exact mismatch can be repaired without replacing the operator's answers;
@@ -36,8 +67,7 @@ export function reloadCafardDraft(
     ...draft,
     ...(keepAnswers ? {} : {
       date: meta.date, cafardStatus: current.status,
-      detectedOn: current.detectedOn, treatedOn: current.treatedOn,
-      resolvedOn: current.resolvedOn, product: current.product,
+      ...cafardFormDates(current), newApplication: false,
     }),
     id: meta.id, occurredAt: meta.occurredAt,
     expectedRevision: current.revision, expectedPreviousEventId: current.lastFollowupEventId,

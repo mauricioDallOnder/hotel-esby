@@ -1,17 +1,18 @@
 import { displayDate, eventAt, statuses, today, type Event, type Issue, type State, type Status } from "./domain";
 import { findingKind, standaloneIssueKind } from "./issueCategory";
 import { aggregateFindingStatus, findingDetailsText, type IssueFinding } from "./issueFindings";
-import { cafardReportRows } from "./cafardReport";
+import { cafardReportRows, type CafardReportDetail } from "./cafardReport";
 import type { ReportPhoto } from "./reportPhotos";
 export { reportPhotos, indexReportPhotos, type ReportPhoto } from "./reportPhotos";
 
-export type ReportScope = "all" | "technical" | "room_clutter" | "resolved" | "complete";
+export type ReportScope = keyof typeof reportScopes;
 export type ReportKind = "daily" | "monthly";
 
 export const reportScopes = {
   all: { label: "Tous les problèmes à traiter", heading: "Problèmes à traiter", empty: "Aucun problème en attente." },
   technical: { label: "Problèmes techniques", heading: "Problèmes techniques à traiter", empty: "Aucun problème technique en attente." },
   room_clutter: { label: "Chambres encombrées", heading: "Chambres encombrées", empty: "Aucune chambre encombrée en attente." },
+  cafards: { label: "Suivi des cafards", heading: "Suivi des cafards", empty: "Aucun suivi en cours ou résolu sur la période." },
   resolved: { label: "Problèmes résolus", heading: "Problèmes résolus sur la période", empty: "Aucun problème résolu sur la période." },
   complete: { label: "Rapport complet", heading: "Rapport complet des problèmes", empty: "Aucun problème en attente ou résolu sur la période." },
 } as const;
@@ -24,8 +25,10 @@ export function dailyIssues(state: State, date: string): Issue[] {
       issue.history.some(event => today(new Date(event.at)) === date)));
 }
 
-export function reportPeriodEnd(kind: ReportKind, period: string): string {
+export function reportPeriodEnd(kind: ReportKind, period: string, currentDay = today()): string {
   if (kind === "daily") return period;
+  // A monthly report in progress must not label a future verification as overdue.
+  if (period === currentDay.slice(0, 7)) return currentDay;
   const [year, month] = period.split("-").map(Number);
   return `${period}-${new Date(Date.UTC(year, month, 0)).getUTCDate()}`;
 }
@@ -38,7 +41,14 @@ export type ReportRow = {
   description: string;
   status: Status;
   photos?: ReportPhoto[];
+  cafard?: CafardReportDetail;
 };
+
+export function reportRowCaption({ issue, status, cafard }: ReportRow, scope: ReportScope) {
+  if (cafard) return issue.date ? "Détection du " + displayDate(issue.date) : "Date de détection inconnue";
+  const withStatus = scope === "complete" || scope === "resolved" || scope === "cafards";
+  return `${issue.location} · Constat du ${displayDate(issue.date)}${withStatus ? " · " + statuses[status] : ""}`;
+}
 
 function statusIn(event: Event, key?: string): Status {
   if (!key || event.status === "resolu") return event.status;
@@ -88,12 +98,14 @@ export function reportRows(state: State, kind: ReportKind, period: string, scope
     const items: (IssueFinding | undefined)[] = findings.length ? findings : [undefined];
     for (const finding of items) {
       if (mixedCafards && finding && findingKind(finding) === "cafards") continue;
-      if (categoryOnly && (finding ? findingKind(finding) : standaloneIssueKind(issue)) !== scope) continue;
+      // Cafards without a known room (for example a common area) cannot
+      // become a room case. Retain the original finding and its own status.
+      if ((categoryOnly || scope === "cafards") && (finding ? findingKind(finding) : standaloneIssueKind(issue)) !== scope) continue;
       const storedStatus = latestSnapshot && finding && !last?.findingStates && status !== "resolu" ? finding.status : undefined;
       const itemStatus = storedStatus ?? (last ? statusIn(last, finding?.key) : status);
       const detail = finding ? findingDetailsText([finding]) : issue.description;
       if (itemStatus === "resolu") {
-        if (scope !== "complete" && scope !== "resolved") continue;
+        if (scope !== "complete" && scope !== "resolved" && scope !== "cafards") continue;
         const resolution = resolutionSince(history, start, finding?.key) ?? legacyResolution;
         if (!resolution) continue;
         const details = resolutions.get(resolution);
@@ -126,7 +138,7 @@ export function reportRows(state: State, kind: ReportKind, period: string, scope
     row.status = aggregateFindingStatus(selectedStates, status);
     rows.push(row);
   }
-  return rows.concat(cafards.rows);
+  return scope === "cafards" ? cafards.rows.concat(rows) : rows.concat(cafards.rows);
 }
 
 export function reportPendingIssues(state: State, kind: ReportKind, period: string, scope: "all" | "technical" | "room_clutter" = "all"): Issue[] {

@@ -99,7 +99,13 @@ Si l’onglet revient au premier plan à la fin d’un cycle, le message « ling
 
 [![Écran Suivi des cafards : état, application du produit et vérifications](docs/images/demo-cafards.png)](docs/images/demo-cafards.png)
 
-**Ce que vous voyez :** les chambres concernées, les dates de détection et de traitement, les observations et les vérifications à réaliser. Les nouvelles observations rejoignent l'historique du même dossier, plutôt que de créer plusieurs fiches contradictoires.
+**Préparer les visites.** Dans l’alerte de la vue d’ensemble, choisissez **Ouvrir le suivi des cafards**. La liste **Retours dus** affiche les chambres en retard puis celles à vérifier aujourd’hui. Combinez le numéro, l’étage, l’état et l’échéance. Le bouton **Par priorité** permet de passer au classement par étage. Chaque fiche indique l’occupation et, si le fichier de séjours le précise, le type de chambre. La checklist donne aussi accès aux suivis en cours, y compris pour les chambres libres ou en travaux.
+
+**Sur place.** Appuyez sur **Vérifier** ou **Mettre à jour**, choisissez l’état et indiquez votre nom ou vos initiales dans **Intervenant**. Pour un traitement, utilisez **Nouvelle application**, vérifiez la date, puis confirmez l’application après avoir choisi **Enregistrer le suivi**. Le retour est prévu sept jours calendaires après l’application, selon la date à Paris. Changer d’état conserve la date du traitement. Pour clôturer le suivi après vérification, choisissez **Résolu**.
+
+**Relire le dossier.** Ouvrez **Historique** pour voir les visites, les intervenants et les observations. Une nouvelle présence après résolution ouvre un nouvel épisode. La mention **Récidives fréquentes** apparaît à partir de deux réouvertures confirmées. Les contrôles positifs successifs d’un même épisode comptent une seule fois. Le filtre **Historique à confirmer** permet de retrouver les anciennes observations ambiguës.
+
+**Après une coupure réseau.** Si un envoi est bloqué, ouvrez **Comparer les versions**. Comparez la saisie avec le suivi enregistré et la dernière détection. Confirmez ou annulez chaque envoi dans l’ordre, en attendant la confirmation du précédent.
 
 ### 5. Les objets récupérés restent identifiables
 
@@ -116,6 +122,8 @@ Sur la fiche, **Voir les photos** ouvre la galerie. Les photos restent consultab
 [![Écran Rapports sur téléphone : période et type de contenu à exporter](docs/images/demo-rapports.png)](docs/images/demo-rapports.png)
 
 Dans **Rapports**, choisissez un jour ou un mois, puis le contenu du PDF. Vous pouvez isoler les **problèmes techniques**, les **chambres encombrées** ou les **problèmes résolus**. Le **rapport complet** réunit les problèmes encore à traiter à la fin de la période et ceux résolus pendant celle-ci. Les photos des visites liées à un même signalement sont regroupées.
+
+Le bouton **Rapport** de la page **Suivi des cafards** ouvre directement le bilan quotidien ou mensuel. La direction peut consulter les suivis en cours, les retours dus, les chambres avec au moins une récidive et les résolutions de la période. Le PDF utilise les données confirmées à la date du bilan et les photos du dernier épisode. Vérifiez les envois en attente avant de l’exporter.
 
 ---
 
@@ -180,6 +188,8 @@ Les chronomètres de lingerie indiquent un **temps prévu** : ils ne commandent 
 **Récupération des anomalies issues d’un contrôle.** Publiez la nouvelle version du même déploiement Apps Script avant de mettre à jour l’application. Lors du renvoi d’une intervention, l’action `recoverRoomIssueV1` peut reconstituer la fiche initiale et consigner l’intervention sous le même identifiant si le contrôle d’origine en atteste la création et la version.
 
 **PDF des chambres libres.** L’export parcourt l’historique de disponibilité une seule fois et prend en charge les contrôles anciens qui conservent une seule référence de photo.
+
+**Suivi des cafards.** Les vues utilisent les contrôles, les anciennes anomalies et les interventions déjà enregistrées. Le champ existant `actor` reçoit le nom ou les initiales saisis. Les données historiques restent intactes. L’ordre de reprise des envois en conflit est conservé sur l’appareil.
 
 **Photos des anomalies résolues.** Les photos restent attachées aux fiches après résolution. L’ancien déclencheur `cleanResolvedIssuePhotos` reste compatible et ne supprime plus de fichiers. Prévoir un suivi de l’espace Drive. Cette modification ne restaure pas les images déjà supprimées.
 

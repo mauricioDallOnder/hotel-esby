@@ -16,7 +16,7 @@ function day(value: string | undefined): string | null {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? value : null;
 }
 function instant(value: string | undefined): string | null {
-  if (!value) return null;
+  if (!value || day(value)) return null;
   const parsed = new Date(value);
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
 }
@@ -37,17 +37,33 @@ function absent(text: string): boolean {
 }
 function applied(text: string): boolean {
   if (!product.test(text) || !application.test(text)) return false;
-  return !/\b(?:pas|non|sans)\s+(?:\w+\s+){0,3}(?:application|aplication|applique|appliquee)\b/.test(text) &&
-    !/\b(?:a|doit|doivent|sera|seront)\s+(?:etre\s+)?appliquer?\b/.test(text) &&
-    !/\b(?:application|aplication)\s+(?:(?:de|du)\s+\w+\s+)?(?:prevue|a prevoir|a faire|a realiser)\b/.test(text) &&
-    !/\b(?:application|aplication)\b.*\b(?:non|pas|jamais)\s+(?:realisee|effectuee|faite)\b/.test(text);
+  if (/\b(?:annulation|annulees?|annules?|report|reportees?|reportes?|prevues?|prevus?|prevoir|a faire|a realiser|en attente|impossible|demain)\b/.test(text)) return false;
+  if (/\b(?:a confirmer|non confirmee?|a programmer|a planifier|envisagees?|envisages?|si necessaire)\b/.test(text)) return false;
+  if (/\b(?:doit|doivent|sera|seront|devrait|devraient)\s+(?:etre\s+)?(?:appliqu|pulveris)/.test(text)) return false;
+  if (/\b(?:pas|non|sans|jamais|aucune?)\s+(?!(?:de\s+)?(?:cafards?|blattes?)\b)(?:\w+\s+){0,4}(?:app?licati|appliqu|pulveris)/.test(text)) return false;
+  return !/\b(?:non|pas|jamais)\s+(?:ete\s+)?(?:realisees?|effectuees?|faites?|eu lieu)\b/.test(text);
 }
 function positive(text: string): boolean {
   return pests.test(text) && !absent(text) && !planned(text) &&
-    (!applied(text) || /\b(?:presence|presents?|detectes?|observes?|trouves?|continuent|persistent)\b/.test(text));
+    (!(product.test(text) && application.test(text)) || /\b(?:presence|presents?|detectes?|observes?|trouves?|continuent|persistent)\b/.test(text));
 }
 function persistent(text: string): boolean {
   return positive(text) && /\b(?:toujours|encore|continu\w*|persist\w*|restent|reappar\w*)\b/.test(text);
+}
+
+// A negative result in one part of a room cannot settle a contradictory
+// observation in another. Keep the note for a person to review.
+function observationsIn(value = "", flagged = false) {
+  const parts = value.split(/[.!?;,\n]+|\b(?:mais|cependant|pourtant|et)\b/i).map(normalizeIssueText).filter(Boolean);
+  const detected = flagged || parts.some(positive);
+  const negative = parts.some(absent);
+  const question = value.includes("?") && (negative || detected || parts.some(applied));
+  const uncertain = parts.some(text => application.test(text) && product.test(text) && /\b(?:a confirmer|non confirmee?)\b/.test(text));
+  const needsReview = (negative && detected) || question || uncertain;
+  return {
+    detected: detected && !needsReview, absent: negative && !needsReview,
+    persistent: !needsReview && parts.some(persistent), needsReview,
+  };
 }
 
 type Observation = {
@@ -58,9 +74,34 @@ type Observation = {
   detected: boolean;
   absent: boolean;
   persistent: boolean;
+  needsReview: boolean;
   applied: boolean;
   product: string;
 };
+
+// Never use the issue ID to decide between opposite results without a
+// reliable visit order. These observations are local copies of the sources.
+function markConflicts(observations: Observation[]) {
+  const untimed = new Set(observations.filter(event => !event.at && (event.detected || event.absent)).map(event => event.date));
+  const groups = new Map<string, Observation[]>();
+  for (const event of observations) {
+    if (!event.date || (!event.detected && !event.absent)) continue;
+    const key = untimed.has(event.date) ? event.date : event.at || event.date;
+    const group = groups.get(key) || [];
+    group.push(event);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
+    if (!group.some(event => event.absent) || !group.some(event => event.detected)) continue;
+    const fragments = group.flatMap(event => event.notes.match(/[^.!?;,\n]+[.!?;,]?/g) || [])
+      .map(fragment => fragment.trim()).filter(fragment => pests.test(normalizeIssueText(fragment)));
+    const notes = [...new Set(fragments)].join("\n");
+    for (const event of group) {
+      event.needsReview = true;
+      event.notes = notes;
+    }
+  }
+}
 
 /** Derive the initial follow-up only from anomaly data already loaded after login. */
 export function cafardSeedsFromIssues(issues: readonly Issue[]): CafardSeed[] {
@@ -77,23 +118,22 @@ export function cafardSeedsFromIssues(issues: readonly Issue[]): CafardSeed[] {
     let group = grouped.get(room);
     if (!group) { group = { ids: new Set(), observations: [] }; grouped.set(room, group); }
     group.ids.add(issue.id);
-    const initial = description.some(text => pests.test(text)) ? description : title;
+    const initial = description.some(text => pests.test(text)) ? issue.description : issue.title;
     const date = day(issue.date), created = instant(issue.createdAt);
     group.observations.push({
       date, at: created && date === today(new Date(created)) ? created : null,
       sourceIssueId: issue.id, notes: issue.description || issue.title || "",
-      detected: flagged || initial.some(positive), absent: !flagged && initial.some(absent),
-      persistent: false, applied: false, product: "",
+      ...observationsIn(initial, flagged), applied: false, product: "",
     });
     for (const event of history) {
       const at = instant(event.at);
-      if (!at) continue;
-      const text = clauses(event.note), treatment = text.some(applied);
-      const detected = text.some(positive), negative = text.some(absent), persists = text.some(persistent);
-      if (!treatment && !detected && !negative && !persists) continue;
+      const observedOn = at ? today(new Date(at)) : day(event.at);
+      if (!observedOn) continue;
+      const assessment = observationsIn(event.note);
+      const text = clauses(event.note), treatment = !assessment.needsReview && text.some(applied);
+      if (!treatment && !assessment.detected && !assessment.absent && !assessment.needsReview) continue;
       group.observations.push({
-        date: today(new Date(at)), at, sourceIssueId: issue.id, notes: event.note,
-        detected, absent: negative && !detected, persistent: persists || (negative && detected),
+        date: observedOn, at, sourceIssueId: issue.id, notes: event.note, ...assessment,
         applied: treatment, product: treatment && text.some(value => applied(value) && /\bgel\b/.test(value)) ? "Gel" : "",
       });
     }
@@ -102,15 +142,31 @@ export function cafardSeedsFromIssues(issues: readonly Issue[]): CafardSeed[] {
   return [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([room, group]) => {
     const observations = group.observations.sort((a, b) => (a.date || "").localeCompare(b.date || "") ||
       (a.at || "").localeCompare(b.at || "") || a.sourceIssueId.localeCompare(b.sourceIssueId));
-    const detections = observations.filter(event => event.detected && event.date).map(event => event.date!);
+    markConflicts(observations);
+    const detections = observations.filter(event => !event.needsReview && event.detected && event.date).map(event => event.date!);
     const treatments = new Map<string, { date: string; product: string; sourceIssueIds: string[] }>();
     let status: CafardStatus = "a_verifier", updatedOn: string | null = null, resolvedOn: string | null = null;
+    let recurrenceCount = 0, episodeStartedOn: string | null = detections[0] ?? null;
+    let historicalTreatedOn = false, needsReview = false;
     let notes = "", importedAt = FLOW_STARTED_AT;
     for (const event of observations) {
       if (event.at && event.at > importedAt) importedAt = event.at;
       if (event.date) updatedOn = event.date;
       notes = event.notes;
+      if (event.needsReview) {
+        needsReview = true;
+        if (status === "resolu" && treatments.size) historicalTreatedOn = true;
+        status = "a_verifier";
+        resolvedOn = null;
+        continue;
+      }
+      if (event.detected && event.date && status === "resolu") {
+        recurrenceCount++;
+        episodeStartedOn = event.date;
+        historicalTreatedOn = treatments.size > 0;
+      }
       if (event.applied && event.date) {
+        historicalTreatedOn = false;
         const key = event.date + "|" + event.product;
         const treatment = treatments.get(key) || { date: event.date, product: event.product, sourceIssueIds: [] };
         if (!treatment.sourceIssueIds.includes(event.sourceIssueId)) treatment.sourceIssueIds.push(event.sourceIssueId);
@@ -126,7 +182,8 @@ export function cafardSeedsFromIssues(issues: readonly Issue[]): CafardSeed[] {
     }
     const applications = [...treatments.values()], latest = applications.at(-1);
     return {
-      room, status, detectedOn: detections.sort()[0] || null, treatedOn: latest?.date || null,
+      room, status, detectedOn: detections[0] ?? null, treatedOn: latest?.date || null,
+      lastDetectedOn: detections.at(-1) ?? null, episodeStartedOn, recurrenceCount, historicalTreatedOn, needsReview,
       updatedOn, resolvedOn, product: latest?.product || "", notes, importedAt,
       sourceIssueIds: [...group.ids].sort(), treatments: applications,
     };

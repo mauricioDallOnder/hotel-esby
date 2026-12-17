@@ -634,10 +634,12 @@ permite registrar a data da detecção, a aplicação do produto, a data de cada
 atualização e a resolução, além do produto e das observações. O histórico
 preserva os acompanhamentos anteriores e as aplicações já registradas.
 
-O filtro **État du suivi** permite consultar os acompanhamentos em curso, todos
-os estados ou um estado específico. A opção **À vérifier après traitement**
-mostra somente os quartos cuja verificação já está prevista para hoje ou atrasada.
-A busca por número de quarto pode ser combinada com esse filtro.
+O atalho **Retours dus** (`/cafards?etat=due`) mostra as verificações atrasadas
+e as previstas para hoje. A checklist abre a ficha com o filtro de quarto
+(`/cafards?chambre=101`). Combine a busca por quarto com **Étage**, **État du suivi**
+e **Échéance**. A ocupação e o tipo de quarto vêm da mesma consulta da tela
+**Occupation**. **Récidives fréquentes** indica duas ou mais reaberturas
+confirmadas após uma resolução.
 
 Para fichas em **Produit appliqué**, ou em **À vérifier** com uma aplicação
 registrada, o aplicativo calcula uma verificação **7 dias corridos após a
@@ -648,10 +650,21 @@ fica na ficha e no formulário. O cálculo usa o dia de **Europe/Paris** e se
 atualiza com a página aberta ou ao voltar ao aplicativo. Datas desconhecidas
 não geram um prazo inventado.
 
-Depois da visita, atualize o estado para **Résolu** ou **Cafards présents**,
-conforme o resultado. Para uma nova aplicação, mantenha **Produit appliqué** e
-informe a nova data: o prazo de sete dias será recalculado. Os avisos são
-exibidos no aplicativo; não alteram o estado nem criam registros automaticamente.
+Depois da visita, indique o nome ou as iniciais em **Intervenant** e escolha
+**Résolu** ou **Cafards présents**, conforme o resultado. Para registrar outro
+tratamento, use **Nouvelle application** e confirme os dados. Alternar entre
+estados preserva a data original. Uma aplicação de um episódio encerrado fica
+no histórico sem gerar prazo para uma nova detecção.
+
+O botão **Rapport** abre `/relatorios?scope=cafards`. A prévia e o PDF usam
+dados confirmados até a data de referência. Os casos com pelo menos uma
+reincidência entram no indicador **Chambres avec récidive**. O filtro de
+reincidências frequentes na tela de visitas exige duas.
+
+Quando houver conflito entre várias atualizações offline do mesmo quarto,
+confira cada uma na ordem de criação em **Comparer les versions**. A recuperação
+mantém a data e a hora originais da visita. O aplicativo só libera a próxima
+revisão depois da confirmação ou do cancelamento do envio anterior.
 
 Ao marcar **Détectés** em cafards/nuisibles no controle do quarto, o próprio
 controle alimenta esse menu. Essa resposta não cria uma nova anomalia. Outros
@@ -676,9 +689,9 @@ Os novos acompanhamentos explícitos prevalecem sobre essa referência inicial.
 As atualizações usam a fila existente, inclusive sem conexão, e são salvas como
 eventos imutáveis de `cafardFollowup` em **Suivi quotidien**. Há controle de
 revisão e reenvio idempotente. A interface mostra os envios pendentes ou recusados.
-O Apps Script atualizado oferece `commitCafardFollowupV2`, que também confere
-se houve nova detecção desde a abertura do formulário. Não há nova aba ou migração;
-a implantação do script deve acompanhar esta versão do aplicativo.
+A versão do Apps Script que oferece `commitCafardFollowupV2` também confere
+se houve nova detecção desde a abertura do formulário. A tela de visitas e o
+relatório reutilizam esse contrato, as abas e o campo `actor` existentes.
 
 ## Responsável pela anomalia
 

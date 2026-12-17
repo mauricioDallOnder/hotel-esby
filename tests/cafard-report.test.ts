@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cafardReportRows } from "../lib/cafardReport";
+import { cafardReportRows, cafardReportSummary } from "../lib/cafardReport";
 import type { Issue, State } from "../lib/domain";
+import { reportPeriodEnd, reportRows } from "../lib/reportData";
 import type { RoomInspection, WorkEvent } from "../lib/rooms";
 
 const day = "2026-11-09";
@@ -43,12 +44,12 @@ test("one current case replaces only legacy pest-only issues and retains each or
   const state: State = { issues: [old, mixed, legacyOnlyRoom], roomInspections: [control, unrelated, future], inspections: [] };
   const before = structuredClone(state);
   const { rows, replacedIssueIds, mixedIssueIds } = cafardReportRows(state, day, day, "complete");
-  assert.deepEqual([...replacedIssueIds], [old.id]);
+  assert.deepEqual(replacedIssueIds, new Set([old.id, legacyOnlyRoom.id]));
   assert.deepEqual([...mixedIssueIds], [mixed.id]);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].issue.room, "203");
-  assert.equal(rows[0].status, "ouvert");
-  assert.deepEqual(rows[0].photos?.map(({ sourceId, index, collection }) => [sourceId, index, collection]),
+  assert.deepEqual(rows.map(row => row.issue.room), ["201", "203"]);
+  assert.equal(rows[0].issue.id, "cafards:" + legacyOnlyRoom.id);
+  assert.equal(rows[1].status, "ouvert");
+  assert.deepEqual(rows[1].photos?.map(({ sourceId, index, collection }) => [sourceId, index, collection]),
     [[old.id, 0, "issues"], [control.id, 1, "roomInspections"]]);
   for (const scope of ["technical", "room_clutter"] as const) {
     assert.deepEqual(cafardReportRows(state, day, day, scope), { rows: [], replacedIssueIds: new Set(), mixedIssueIds: new Set() });
@@ -85,4 +86,60 @@ test("a treatment with an unknown detection date keeps the date of the observati
   const [row] = cafardReportRows({ issues: [], inspections: [], workEvents: [treatment] }, day, day, "all").rows;
   assert.equal(row.issue.date, "");
   assert.match(row.description, /Dernier suivi le 09\/11\/2026/);
+});
+
+test("the pending list and management report use the actual room status of a legacy-only treatment", () => {
+  const old = legacy({ status: "resolu", history: [
+    { at: "2026-11-06T09:30:00Z", actor: "Alex", note: "Gel appliqué.", assignee: "", status: "resolu", priority: "normale" },
+    { at: "2026-11-18T09:30:00Z", actor: "Camille", note: "Aucun cafard détecté.", assignee: "", status: "resolu", priority: "normale" },
+  ] });
+  const state = { issues: [old], inspections: [] };
+  const [pending] = reportRows(state, "daily", "2026-11-12", "all");
+  assert.equal(pending.cafard?.status, "a_verifier");
+  assert.equal(pending.cafard?.due, false);
+  assert.match(pending.description, /Vérification prévue le 13\/11\/2026/);
+  const rows = reportRows(state, "daily", "2026-11-13", "cafards");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].cafard?.due, true);
+  assert.match(rows[0].description, /Dernier suivi le 06\/11\/2026 · Alex/);
+  assert.doesNotMatch(rows[0].description, /Aucun cafard/);
+  assert.equal(reportRows(state, "daily", "2026-11-18", "all").length, 0);
+  const [resolved] = reportRows(state, "monthly", "2026-11", "cafards");
+  assert.match(resolved.description, /Résolu le 18\/11\/2026 · Camille/);
+  assert.equal(reportRows(state, "monthly", "2026-12", "cafards").length, 0);
+  assert.equal(reportPeriodEnd("monthly", "2026-11", "2026-11-12"), "2026-11-12");
+});
+
+test("a recurrence uses the new detection date and photos, including after a same-day resolution", () => {
+  const first = inspection({ inspectedAt: "2026-11-09T08:30:00Z", photoIds: ["earlier"] });
+  const second = inspection({ inspectedAt: "2026-11-09T15:00:00Z", photoIds: ["new"], notes: "Nouvelle détection." });
+  const prior = inspection({ date: "2026-11-06", inspectedAt: "2026-11-06T09:00:00Z", photoIds: ["older"] });
+  const state: State = { issues: [], inspections: [], workEvents: [followup()], roomInspections: [first, second, prior] };
+  for (const scope of ["cafards", "complete", "all"] as const) {
+    const [row] = reportRows(state, "daily", day, scope);
+    assert.equal(row.issue.date, day);
+    assert.equal(row.issue.id, "cafards:" + second.id);
+    assert.equal(row.cafard?.recurrent, true);
+    assert.equal(row.cafard?.dueOn, null);
+    assert.match(row.description, /Récidive le 09\/11\/2026/);
+    assert.match(row.description, /Application antérieure le 07\/11\/2026 · Gel/);
+    assert.deepEqual(row.photos?.map(photo => photo.photoId), ["new"]);
+  }
+});
+
+test("management reports separate rooms from shared areas and keep unrelated repairs out of the case", () => {
+  const mixed = legacy({ room: "202", location: "Chambre 202", description: "Cafards\nRobinet à réparer",
+    roomFindings: [{ key: "bugs", label: "Cafards" }, { key: "taps", label: "Robinet à réparer" }] });
+  const common = legacy({ room: undefined, location: "Hall", title: "Blattes dans le hall" });
+  const treatment = followup({ targetId: "205", room: "205", cafardStatus: "traite", resolvedOn: null, notes: "Gel." });
+  const state = { issues: [mixed, common], inspections: [], workEvents: [followup(), treatment] };
+  const rows = reportRows(state, "monthly", "2026-11", "cafards");
+  assert.deepEqual(rows.map(row => row.issue.location), ["Chambre 205", "Chambre 202", "Chambre 203", "Hall"]);
+  assert.doesNotMatch(rows.map(row => row.description).join("\n"), /Robinet/);
+  assert.deepEqual(cafardReportSummary(rows).metrics.map(metric => metric.count), [2, 1, 0, 1]);
+  assert.equal(cafardReportSummary(rows).other, 1);
+  const all = reportRows(state, "monthly", "2026-11", "complete");
+  assert.equal(all.filter(row => row.issue.room === "202").length, 2);
+  assert.equal(all.filter(row => row.issue.id === mixed.id && row.description.includes("Robinet")).length, 1);
+  assert.equal(all.filter(row => row.issue.room === "202" && row.description.includes("Cafards")).length, 1);
 });

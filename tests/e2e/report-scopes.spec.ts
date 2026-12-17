@@ -65,6 +65,7 @@ test("daily report downloads include the photos of exactly the requested issues"
     { label: "Tous les problèmes à traiter", prefix: "rapport-quotidien", issues: [technical, clutter, pests] },
     { label: "Problèmes techniques", prefix: "problemes-techniques", issues: [technical] },
     { label: "Chambres encombrées", prefix: "chambres-encombrees", issues: [clutter] },
+    { label: "Suivi des cafards", prefix: "suivi-cafards", issues: [pests] },
     { label: "Problèmes résolus", prefix: "problemes-resolus", issues: [repaired] },
     { label: "Rapport complet", prefix: "rapport-complet", issues: [technical, clutter, pests, repaired] },
   ];
@@ -72,7 +73,7 @@ test("daily report downloads include the photos of exactly the requested issues"
     await test.step(scope.label, async () => {
       await page.getByRole("combobox", { name: "Contenu", exact: true }).click();
       await page.getByRole("option", { name: scope.label, exact: true }).click();
-      const includesResolvedCase = scope.prefix === "rapport-complet" || scope.prefix === "problemes-resolus";
+      const includesResolvedCase = ["rapport-complet", "problemes-resolus", "suivi-cafards"].includes(scope.prefix);
       await expect(page.getByText("Cafards · Chambre 205", { exact: true })).toHaveCount(includesResolvedCase ? 1 : 0);
       photoRequests.length = 0;
       const downloading = page.waitForEvent("download");
@@ -85,6 +86,27 @@ test("daily report downloads include the photos of exactly the requested issues"
     });
   }
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+});
+
+test("the Cafards link opens a management report with the monthly verification schedule and a downloadable PDF", async ({ page }) => {
+  const { technical } = await loadExamples(page, "/relatorios?scope=cafards");
+  await expect(page.getByRole("combobox", { name: "Contenu", exact: true })).toHaveText("Suivi des cafards");
+  await page.getByLabel("Date", { exact: true }).fill(reportDay);
+  const preview = page.getByRole("region", { name: "Aperçu du PDF" });
+  await expect(preview.getByRole("article")).toHaveCount(2);
+  await expect(preview).toContainText("Vérification prévue le 27/10/2025");
+  await expect(preview).toContainText("Dernier suivi le 20/10/2025 · Alex");
+  await expect(preview).not.toContainText(technical.title);
+  await page.getByRole("combobox", { name: "Type de rapport", exact: true }).click();
+  await page.getByRole("option", { name: "Bilan mensuel", exact: true }).click();
+  await page.getByLabel("Mois", { exact: true }).fill("2025-10");
+  await expect(preview).toContainText("Vérification à faire depuis le 27/10/2025");
+  await expect(preview).toContainText("Résolu le 20/10/2025 · Alex");
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await page.route("**/api/photos/**", route => route.fulfill({ contentType: "image/png", body: photo }));
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Télécharger le PDF", exact: true }).click();
+  expect((await downloading).suggestedFilename()).toBe("suivi-cafards-2025-10.pdf");
 });
 
 test("mobile navigation separates technical problems and clutter, including after resetting filters", async ({ page }) => {

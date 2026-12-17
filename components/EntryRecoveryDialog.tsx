@@ -74,7 +74,11 @@ export function EntryRecoveryDialog({ item, pending, onCheck, onResolve, onClose
           {currentDetection.notes && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{currentDetection.notes}</Typography>}
           <Typography variant="body2">Tenez compte de cette détection avant de confirmer l’état du suivi.</Typography>
         </Alert>}
-        {review && review.dependentIds.length > 0 && <Alert severity="info">{review.dependentIds.length} autre(s) demande(s) dépendent de cet envoi. Elles resteront à vérifier, même si vous annulez celui-ci.</Alert>}
+        {review && review.dependentIds.length > 0 && <Alert severity="info">
+          {entry.type === "createWorkEvent" && entry.kind === "cafardFollowup"
+            ? "Les mises à jour suivantes de cette chambre restent sur cet appareil. Vérifiez chaque envoi dans l’ordre après confirmation ou annulation du précédent."
+            : `${review.dependentIds.length} autre(s) demande(s) dépendent de cet envoi. Elles resteront à vérifier, même si vous annulez celui-ci.`}
+        </Alert>}
         {review?.kind === "missing" && workBlockReason && <Typography variant="body2">{workBlockReason}</Typography>}
         {canReplace && !discarding && <FormControlLabel sx={{ alignItems: "flex-start" }} control={<Checkbox checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />}
           label="J’ai comparé les informations. Je confirme que ma demande ci-dessus décrit bien l’état à enregistrer maintenant." />}

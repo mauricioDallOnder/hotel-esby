@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasCafardDraftIdentityMixup, reloadCafardDraft, type CafardDraft } from "../lib/cafardDraft";
+import { cafardFormDates, changeCafardStatus, hasCafardDraftIdentityMixup, reloadCafardDraft, type CafardDraft } from "../lib/cafardDraft";
 import { emptyCafardCase, type CafardCase } from "../lib/cafards";
 import { createId } from "../lib/domain";
 
@@ -84,4 +84,37 @@ test("reload refuses another room or reuse of the original submission ID", () =>
   assert.throws(() => reloadCafardDraft(draft, { ...current, room: "111" }, meta), /autre chambre/);
   assert.throws(() => reloadCafardDraft({ ...draft, targetId: "111" }, current, meta), /autre chambre/);
   assert.throws(() => reloadCafardDraft(draft, current, { ...meta, id: draft.id }), /nouvel identifiant/);
+});
+
+test("switching between states keeps the real treatment or removes an unconfirmed proposal", () => {
+  const { current, draft } = fixture();
+  for (const status of ["a_verifier", "signale", "resolu"] as const) {
+    const updated = changeCafardStatus(draft, current, status);
+    const back = changeCafardStatus(updated, current, "traite");
+    assert.equal(back.treatedOn, current.treatedOn);
+    assert.equal(back.product, current.product);
+    assert.equal(back.newApplication, false);
+    assert.equal(back.resolvedOn, null);
+  }
+  const original = emptyCafardCase(draft.room);
+  const proposal = changeCafardStatus(draft, original, "traite");
+  assert.equal(proposal.treatedOn, draft.date);
+  assert.equal(proposal.newApplication, true);
+  const cancelled = changeCafardStatus({ ...proposal, product: "Essai" }, original, "a_verifier");
+  assert.equal(cancelled.treatedOn, null);
+  assert.equal(cancelled.product, "");
+  assert.equal(cancelled.newApplication, false);
+});
+
+test("a reopened case starts with its new detection and no active treatment", () => {
+  const { current, draft } = fixture();
+  const resolved = { ...current, status: "resolu" as const, resolvedOn: "2026-11-10" };
+  const reopened = changeCafardStatus(draft, resolved, "signale");
+  assert.equal(reopened.detectedOn, draft.date);
+  assert.equal(reopened.treatedOn, null);
+  assert.equal(reopened.resolvedOn, null);
+  assert.equal(cafardFormDates({ ...current, detectedOn: null, episodeStartedOn: draft.date }).detectedOn, null);
+  assert.deepEqual(cafardFormDates({ ...current, historicalTreatedOn: true, episodeStartedOn: draft.date }), {
+    detectedOn: draft.date, treatedOn: null, product: "", resolvedOn: null,
+  });
 });

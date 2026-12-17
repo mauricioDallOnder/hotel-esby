@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createId } from "../lib/domain";
-import { cafardCases, type CafardSeed } from "../lib/cafards";
+import { cafardCases, cafardTreatmentReminder, type CafardSeed } from "../lib/cafards";
 import { roomChecks, workEntrySchema, type RoomEntry, type RoomInspection, type WorkEntry } from "../lib/rooms";
 
 function inspection(patch: Partial<RoomEntry> = {}): RoomEntry {
@@ -65,6 +65,9 @@ test("positive inspections produce one case per room and duplicate receipts do n
   assert.deepEqual(cases.map(record => record.room), ["101", "102"]);
   assert.equal(cases[0].status, "signale");
   assert.equal(cases[0].detectedOn, "2025-10-19");
+  assert.equal(cases[0].lastDetectedOn, "2025-10-23");
+  assert.equal(cases[0].episodeStartedOn, "2025-10-19");
+  assert.equal(cases[0].recurrenceCount, 0);
   assert.equal(cases[0].updatedOn, "2025-10-23");
   assert.equal(cases[0].notes, "Toujours présents.");
   assert.equal(cases[0].history.length, 2);
@@ -148,10 +151,15 @@ test("late or backdated inspections cannot reopen a resolved case but a later sa
   const delayed: RoomInspection = { ...earlier, version: 1, submissionHash: "a".repeat(64), updatedAt: "2025-11-08T11:00:00.000Z", photoIds: [], photoId: null };
   const noTime = inspection({ date: "2025-11-05", inspectedAt: undefined });
   const backdated = inspection({ date: "2025-11-04", inspectedAt: "2025-11-08T12:00:00.000Z" });
-  assert.equal(cafardCases([delayed, noTime, backdated], [closure], [])[0].status, "resolu");
+  const before = cafardCases([delayed, noTime, backdated], [closure], [])[0];
+  assert.equal(before.status, "resolu");
+  assert.equal(before.recurrenceCount, 0);
   const later = inspection({ date: "2025-11-05", inspectedAt: "2025-11-05T11:00:00.000Z", notes: "Cafards revenus." });
   const record = cafardCases([later, delayed, noTime, backdated, later], [closure], [])[0];
   assert.equal(record.status, "signale");
+  assert.equal(record.recurrenceCount, 1);
+  assert.equal(record.episodeStartedOn, later.date);
+  assert.equal(record.historicalTreatedOn, true);
   assert.equal(record.resolvedOn, null);
   assert.equal(record.detectedOn, "2025-10-19");
   assert.equal(record.treatedOn, "2025-10-29");
@@ -162,6 +170,58 @@ test("late or backdated inspections cannot reopen a resolved case but a later sa
   assert.equal(record.history.filter(event => event.id === later.id).length, 1);
   assert.equal(record.history.find(event => event.id === delayed.id)?.at, earlier.inspectedAt);
   assert.equal(record.history.find(event => event.id === backdated.id)?.at, null);
+});
+
+test("seuls les retours après résolution ouvrent un nouvel épisode, sans réactiver un ancien rappel", () => {
+  const close = followup({ cafardStatus: "resolu", treatedOn: "2025-10-29", resolvedOn: "2025-11-05" });
+  const returned = inspection({ date: "2025-11-06", inspectedAt: "2025-11-06T09:00:00Z" });
+  const repeated = inspection({ date: "2025-11-07", inspectedAt: "2025-11-07T09:00:00Z" });
+  const review = followup({ expectedRevision: 1, date: "2025-11-08", occurredAt: "2025-11-08T10:00:00Z",
+    cafardStatus: "a_verifier", treatedOn: close.treatedOn });
+  const current = cafardCases([repeated, returned, repeated], [review, close])[0];
+  assert.equal(current.status, "a_verifier");
+  assert.equal(current.recurrenceCount, 1);
+  assert.equal(current.episodeStartedOn, returned.date);
+  assert.equal(current.lastDetectedOn, repeated.date);
+  assert.equal(current.treatedOn, close.treatedOn);
+  assert.equal(current.historicalTreatedOn, true);
+  assert.equal(current.activeTreatedOn, null);
+  assert.equal(cafardTreatmentReminder(current, review.date), null);
+
+  const nextClosure = followup({ expectedRevision: 2, date: "2025-11-09", occurredAt: "2025-11-09T10:00:00Z",
+    cafardStatus: "resolu", resolvedOn: "2025-11-09", treatedOn: close.treatedOn });
+  const manual = followup({ expectedRevision: 3, date: "2025-11-10", occurredAt: "2025-11-10T09:00:00Z",
+    cafardStatus: "signale", treatedOn: close.treatedOn });
+  const oldApplication = followup({ expectedRevision: 4, date: manual.date, occurredAt: "2025-11-10T09:30:00Z",
+    cafardStatus: "a_verifier", treatedOn: manual.treatedOn });
+  const waiting = cafardCases([returned, repeated], [close, review, nextClosure, manual, oldApplication])[0];
+  assert.equal(waiting.recurrenceCount, 2);
+  assert.equal(waiting.historicalTreatedOn, true);
+  assert.equal(cafardTreatmentReminder(waiting, manual.date), null);
+  const application = followup({ expectedRevision: 4, date: manual.date, occurredAt: "2025-11-10T10:00:00Z",
+    cafardStatus: "traite", treatedOn: manual.date });
+  const treated = cafardCases([returned, repeated], [nextClosure, review, manual, close, application])[0];
+  assert.equal(treated.recurrenceCount, 2);
+  assert.equal(treated.episodeStartedOn, manual.date);
+  assert.equal(treated.lastDetectedOn, manual.date);
+  assert.equal(treated.historicalTreatedOn, false);
+  assert.equal(treated.activeTreatedOn, manual.date);
+  assert.deepEqual(cafardTreatmentReminder(treated, manual.date), { dueOn: "2025-11-17", due: false });
+});
+
+test("une date sans heure ne suffit pas à prouver un retour le jour de la clôture", () => {
+  const close = followup({ cafardStatus: "resolu", date: "2025-11-06", occurredAt: "2025-11-06T09:00:00Z",
+    resolvedOn: "2025-11-05", treatedOn: "2025-11-05" });
+  const control = inspection({ date: "2025-11-05", inspectedAt: "2025-11-05T11:00:00Z" });
+  assert.equal(cafardCases([control], [close])[0].recurrenceCount, 0);
+  assert.equal(cafardCases([control], [{ ...close, occurredAt: control.date }])[0].recurrenceCount, 0);
+  const timed = { ...close, date: control.date, occurredAt: "2025-11-05T09:00:00Z" };
+  const reopened = cafardCases([control], [timed])[0];
+  assert.equal(reopened.recurrenceCount, 1);
+  assert.equal(reopened.historicalTreatedOn, true);
+  const renewal = followup({ cafardStatus: "traite", date: control.date, treatedOn: control.date, expectedRevision: 1,
+    occurredAt: "2025-11-05T12:00:00Z" });
+  assert.equal(cafardCases([control], [renewal, timed])[0].activeTreatedOn, control.date);
 });
 
 test("same-day ordering uses Paris midnight and the resolution date rather than a later receipt", () => {

@@ -1,5 +1,6 @@
 "use client";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Alert,
   Accordion,
@@ -25,7 +26,8 @@ import {
   today,
 } from "@/lib/domain";
 import { PageTitle } from "@/components/HotelUI";
-import { indexReportPhotos, reportPeriodEnd, reportRows, reportScopes, type ReportScope } from "@/lib/reportData";
+import { cafardReportSummary } from "@/lib/cafardReport";
+import { indexReportPhotos, reportPeriodEnd, reportRowCaption, reportRows, reportScopes, type ReportScope } from "@/lib/reportData";
 
 // Use the Paris calendar date directly, including at a change of month or year.
 function previousPeriod(day: string, daily: boolean) {
@@ -35,9 +37,18 @@ function previousPeriod(day: string, daily: boolean) {
 }
 
 export default function ReportsPage() {
+  return <Suspense fallback={<Typography role="status">Chargement des rapports…</Typography>}><ReportSelection /></Suspense>;
+}
+
+function ReportSelection() {
+  const initialScope = useSearchParams().get("scope") === "cafards" ? "cafards" : "all";
+  return <ReportForm key={initialScope} initialScope={initialScope} />;
+}
+
+function ReportForm({ initialScope }: { initialScope: ReportScope }) {
   const { issues, inspections, roomInspections, workEvents, hotelName } = useAppContext();
   const [kind, setKind] = useState<"daily" | "monthly">("daily");
-  const [scope, setScope] = useState<ReportScope>("all");
+  const [scope, setScope] = useState<ReportScope>(initialScope);
   const currentDay = today();
   const [date, setDate] = useState(currentDay);
   const [month, setMonth] = useState(currentDay.slice(0, 7));
@@ -74,6 +85,7 @@ export default function ReportsPage() {
     ...row, photoCount: (row.photos ?? getPhotos(row.issue)).length,
   })) : [], [valid, reportState, kind, period, scope, getPhotos]);
   const photoTotal = preview.reduce((sum, row) => sum + row.photoCount, 0);
+  const cafardSummary = scope === "cafards" ? cafardReportSummary(preview) : null;
   const activity = summary ? [
     { label: "Anomalies reportées du mois précédent", value: summary.pendingStart.length },
     { label: "Anomalies créées dans le mois", value: summary.newIssues.length },
@@ -164,6 +176,7 @@ export default function ReportsPage() {
             <Typography variant="body2" color="text.secondary">
               {scope === "resolved" ? "Inclut les réparations des fiches encore ouvertes. Exclut les éléments rouverts avant la fin de la période."
                 : scope === "complete" ? "Regroupe par fiche les problèmes en attente en fin de période et les résolutions de la période."
+                : scope === "cafards" ? "Une fiche par chambre en cours ou résolue sur la période. Les vérifications à faire apparaissent en premier. Les photos concernent le dernier épisode."
                 : "Problèmes en attente en fin de période, avec les photos enregistrées jusqu’à cette date."}
             </Typography>
             {valid ? (
@@ -200,6 +213,18 @@ export default function ReportsPage() {
                   Aperçu du PDF · {periodLabel}
                 </Typography>
                 <Typography variant="h6" component="h2">{reportScopes[scope].heading}</Typography>
+                {cafardSummary && <>
+                  <Typography variant="body2" color="text.secondary">Situation des chambres au {displayDate(end)}</Typography>
+                  <Box component="dl" sx={{ m: 0, mt: 2, display: "grid", gap: 1, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))" } }}>
+                    {cafardSummary.metrics.map(({ label, count }) => (
+                      <Box key={label} sx={{ p: 1.25, borderRadius: 2, bgcolor: "action.hover", display: "flex", flexDirection: "column-reverse", justifyContent: "flex-end" }}>
+                        <Typography component="dt" variant="body2">{label}</Typography>
+                        <Typography component="dd" variant="h5" sx={{ m: 0, fontWeight: 700, color: "primary.main" }}>{count}</Typography>
+                      </Box>
+                    ))}
+                  </Box>
+                  {cafardSummary.other > 0 && <Typography variant="body2" sx={{ mt: 1 }}>Signalements sans suivi de chambre · {cafardSummary.other}</Typography>}
+                </>}
               </Box>
               {!preview.length ? (
                 <Box sx={{ px: 2, py: 4, textAlign: "center" }}>
@@ -208,20 +233,19 @@ export default function ReportsPage() {
                     Pour voir d’autres fiches, changez la période ou le contenu.
                   </Typography>
                 </Box>
-              ) : preview.map(({ issue, title, description, status, photoCount }) => (
-                <Box key={issue.id} component="article" sx={{ p: { xs: 2, sm: 2.5 }, "& + article": { borderTop: 1, borderColor: "divider" } }}>
+              ) : preview.map(row => (
+                <Box key={row.issue.id} component="article" sx={{ p: { xs: 2, sm: 2.5 }, "& + article": { borderTop: 1, borderColor: "divider" } }}>
                   <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-                    <Typography component="h3" sx={{ fontWeight: 700 }}>{title}</Typography>
+                    <Typography component="h3" sx={{ fontWeight: 700 }}>{row.title}</Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
-                      <PhotoLibraryOutlined fontSize="small" /> {photoCount} photo{photoCount > 1 ? "s" : ""}
+                      <PhotoLibraryOutlined fontSize="small" /> {row.photoCount} photo{row.photoCount > 1 ? "s" : ""}
                     </Typography>
                   </Stack>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                    {issue.location} · Constat du {displayDate(issue.date)}
-                    {(scope === "complete" || scope === "resolved") && ` · ${statuses[status]}`}
+                    {reportRowCaption(row, scope)}
                   </Typography>
-                  {description && description !== title && (
-                    <Typography variant="body2" sx={{ mt: 1, whiteSpace: "pre-wrap" }}>{description}</Typography>
+                  {row.description && row.description !== row.title && (
+                    <Typography variant="body2" sx={{ mt: 1, whiteSpace: "pre-wrap" }}>{row.description}</Typography>
                   )}
                 </Box>
               ))}

@@ -462,3 +462,24 @@ test("a canonical pest resolution and an outstanding repair share a room without
     assert.equal(text.includes("ROBINET_EN_PANNE"), scope === "complete");
   }
 });
+
+test("the Cafards PDF includes its room summary, author, active deadline and only the selected evidence", async () => {
+  const old = issue({ title: "Présence de cafards", description: "Présence de cafards", status: "resolu",
+    date: "2026-10-10", photoIds: ["gel"], history: [
+      { ...historyEvent("2026-10-11T08:30:00Z", "resolu"), note: "Gel appliqué." },
+    ] });
+  const unrelated = issue({ title: "PANNE_TECHNIQUE" });
+  const doc = await buildReport({ ...options([old, unrelated]), scope: "cafards" }, async (_request, _index, photo) => {
+    assert.equal(photo.sourceId, old.id);
+    return image;
+  });
+  const content = pages(doc);
+  const text = content.map(page => page.text).join(" ");
+  assert.match(text, /Situation des chambres au 20\/10\/2026/);
+  assert.match(text, /1 Suivis en cours 1 Vérifications à faire 0 Chambres avec récidive 0 Résolus sur la période/);
+  assert.match(text, /Cafards · Chambre 204/);
+  assert.match(text, /Vérification à faire depuis le 18\/10\/2026/);
+  assert.match(text, /Dernier suivi le 11\/10\/2026 · Marie/);
+  assert.doesNotMatch(text, /PANNE_TECHNIQUE/);
+  assert.equal(imageCount(content), 1);
+});

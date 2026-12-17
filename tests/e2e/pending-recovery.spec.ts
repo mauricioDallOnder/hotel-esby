@@ -146,6 +146,57 @@ test("a refused checklist reopens its full local contents and is atomically repl
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
+test("two offline cafard updates in conflict can be compared and reconfirmed one at a time", async ({ page }) => {
+  const first = workEntrySchema.parse({
+    type: "createWorkEvent", id: crypto.randomUUID(), kind: "cafardFollowup", room: "114", targetId: "114",
+    expectedRevision: 0, expectedPreviousEventId: null, cafardObservationId: null, cafardStatus: "signale",
+    date: today(), detectedOn: today(), treatedOn: null, resolvedOn: null,
+    actor: "Agent", occurredAt: new Date().toISOString(), notes: "Présence près du lavabo.",
+  });
+  const second = workEntrySchema.parse({ ...first, id: crypto.randomUUID(), expectedRevision: 1, expectedPreviousEventId: first.id,
+    cafardStatus: "traite", treatedOn: first.date, product: "Gel", notes: "Application près du lavabo." });
+  const remote = receipt({ ...first, id: crypto.randomUUID(), notes: "Détection par un collègue." });
+  const control = await fixture(page, { issues: [], inspections: [], workEvents: [remote] },
+    [first, second].map((entry, queuedAt) => ({ entry, queuedAt, protocol: 2, attempted: false })));
+  await expect.poll(async () => (await queued(page)).filter(item => item.blocked).length).toBe(2);
+  const open = async (count: number, index: number) => {
+    await page.getByRole("button", { name: `Voir tous les envois (${count})`, exact: true }).click();
+    await page.getByRole("dialog", { name: /^Envois de cet appareil/ }).getByRole("button", { name: "Vérifier et résoudre" }).nth(index).click();
+  };
+  const review = page.getByRole("dialog", { name: /^Vérifier l’envoi · Cafards/ });
+  const submit = review.getByRole("button", { name: "Confirmer une nouvelle modification" });
+  const confirm = async () => {
+    await expect(submit).toBeDisabled();
+    await review.getByRole("checkbox", { name: /J’ai comparé/ }).check();
+    await submit.click();
+    await expect(review).toHaveCount(0);
+  };
+  await open(2, 1);
+  await expect(review).toContainText("Vérifiez d’abord le premier envoi");
+  await expect(submit).toHaveCount(0);
+  await review.getByRole("button", { name: "Fermer" }).click();
+  await open(2, 0);
+  await expect(review).toContainText(first.notes);
+  await expect(review).toContainText(remote.notes);
+  await confirm();
+  await expect.poll(async () => (await queued(page)).length).toBe(1);
+  expect((await queued(page))[0]).toMatchObject({ blocked: true, attempted: false, entry: second });
+  expect(control.writes).toHaveLength(2);
+  const accepted = control.state.workEvents!.at(-1)!;
+  expect(accepted).toMatchObject({ notes: first.notes, expectedPreviousEventId: remote.id });
+  expect(accepted.id).not.toBe(first.id);
+
+  await page.reload();
+  await open(1, 0);
+  await expect(review).toContainText(second.notes);
+  await expect(review).toContainText(accepted.notes);
+  expect(control.writes).toHaveLength(2);
+  await confirm();
+  await expect.poll(async () => (await queued(page)).length).toBe(0);
+  expect(control.writes).toHaveLength(3);
+  expect(control.state.workEvents!.at(-1)).toMatchObject({ notes: second.notes, expectedPreviousEventId: accepted.id, product: second.product });
+});
+
 test("a conflict holds the next request in the same batch and keeps it held after cancelling its predecessor", async ({ page }) => {
   const base = workEntrySchema.parse({ type: "createWorkEvent", id: crypto.randomUUID(), targetId: crypto.randomUUID(), kind: "collectedItem",
     expectedRevision: 0, expectedPreviousEventId: null, room: "114", date: "2026-10-20", occurredAt: "2026-10-20T10:00:00.000Z", actor: "Agent", notes: "État initial",

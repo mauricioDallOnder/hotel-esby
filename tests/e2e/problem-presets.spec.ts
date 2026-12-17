@@ -337,6 +337,7 @@ test("cafards opens the existing follow-up and returns to the same technical tex
   await dialog.getByLabel(/^Lieu précis\s*\*?$/).fill("Chambre 114");
   await dialog.getByRole("button", { name: "Ouvrir le suivi des cafards existant", exact: true }).click();
   await followup.getByLabel("Observations", { exact: true }).fill("Nouvelle vérification fictive, même suivi.");
+  await followup.getByLabel(/^Intervenant/).fill("Camille");
   await followup.getByRole("button", { name: "Enregistrer le suivi", exact: true }).click();
   await expect(followup).toHaveCount(0);
   await expect.poll(() => api.entries.length).toBe(1);

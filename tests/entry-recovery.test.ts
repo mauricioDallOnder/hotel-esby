@@ -6,8 +6,8 @@ import path from "node:path";
 import vm from "node:vm";
 import { test, type TestContext } from "node:test";
 import { createId, type Issue, type State } from "../lib/domain";
-import { buildRecoveredWorkEntry, canReplaceWorkRequest, inspectEntryRecovery, isCompleteEntryReceipt, recoveryStateIdentity, workRequestDetails } from "../lib/entryRecovery";
-import type { PendingEntry } from "../lib/entryQueue";
+import { buildRecoveredWorkEntry, canReplaceWorkRequest, inspectEntryRecovery, isCompleteEntryReceipt, recoveredWorkRequest, recoveryStateIdentity, workRequestDetails } from "../lib/entryRecovery";
+import { blockPendingBranch, comparePendingEntries, pendingBlocker, type PendingEntry } from "../lib/entryQueue";
 import { parseEntry, roomChecks, roomIssue, workEntrySchema, type RoomEntry, type RoomInspection, type WorkEntry, type WorkEvent } from "../lib/rooms";
 import { executeEntry, readPhoto, readState } from "../lib/storage";
 
@@ -35,6 +35,60 @@ function saved(entry: WorkEntry): WorkEvent {
 }
 function queued(entry: RoomEntry | WorkEntry): PendingEntry { return { entry, protocol: 2, attempted: true, blocked: true, blockedReason: "conflict" }; }
 const empty = (): State => ({ issues: [], inspections: [], workEvents: [], familyEvents: [], roomInspections: [] });
+
+test("offline cafard updates require separate reviews in their original order, even after a second conflict", async () => {
+  const first = workEntrySchema.parse({
+    type: "createWorkEvent", id: createId(), kind: "cafardFollowup", room: "114", targetId: "114",
+    expectedRevision: 0, expectedPreviousEventId: null, cafardObservationId: null, cafardStatus: "signale",
+    date: "2026-10-20", detectedOn: "2026-10-20", treatedOn: null, resolvedOn: null,
+    actor: "Agent", occurredAt: "2026-10-20T10:00:00.000Z", notes: "Présence près du lavabo.",
+  });
+  const second = workEntrySchema.parse({ ...first, id: createId(), expectedRevision: 1, expectedPreviousEventId: first.id,
+    cafardStatus: "traite", treatedOn: first.date, product: "Gel", notes: "Application près du lavabo." });
+  const blocked = blockPendingBranch([queued(first), { entry: second, attempted: false }], queued(first));
+  const snapshot = structuredClone(blocked);
+  const remote = saved({ ...first, id: createId(), notes: "Observation d’un collègue" });
+  const current = saved({ ...first, id: createId(), expectedRevision: 1, expectedPreviousEventId: remote.id });
+  const state = { ...empty(), workEvents: [remote, current] };
+  const review = await inspectEntryRecovery(blocked[0], state, blocked);
+  const later = await inspectEntryRecovery(blocked[1], state, blocked);
+  assert.equal(canReplaceWorkRequest(later, blocked), false);
+  assert.equal(canReplaceWorkRequest(review, blocked), true);
+  assert.equal(canReplaceWorkRequest(review, [blocked[0], { entry: second }]), false);
+  const meta = { id: createId(), at: "2026-10-21T10:00:00.000Z", date: "2026-10-21" };
+  assert.throws(() => recoveredWorkRequest(review, blocked, { ...meta, id: second.id }), /nouvel identifiant/);
+  const replacement = recoveredWorkRequest(review, blocked, meta);
+  const waiting = [blocked[1], replacement];
+  assert.equal(replacement.entry.notes, first.notes);
+  assert.equal((replacement.entry as WorkEntry).date, first.date);
+  assert.equal((replacement.entry as WorkEntry).occurredAt, first.occurredAt);
+  assert.equal(pendingBlocker(replacement.entry, waiting, replacement.cafardRecovery), undefined);
+  assert.equal(pendingBlocker(first, waiting), blocked[1]);
+  const extra = queued({ ...second, id: createId() });
+  assert.equal(pendingBlocker(replacement.entry, [...waiting, extra], replacement.cafardRecovery), extra);
+  assert.equal(canReplaceWorkRequest(later, waiting), false);
+
+  // The replacement now targets server revision 2, above the second local update's 1.
+  const refusedAgain = blockPendingBranch(waiting, replacement);
+  assert.equal(refusedAgain.length, 2);
+  assert.equal([...refusedAgain].reverse().sort(comparePendingEntries)[0].entry.id, meta.id);
+  assert.equal(canReplaceWorkRequest(await inspectEntryRecovery(refusedAgain[1], state, refusedAgain), refusedAgain), false);
+  assert.equal(canReplaceWorkRequest(await inspectEntryRecovery(refusedAgain[0], state, refusedAgain), refusedAgain), true);
+  assert.deepEqual(blocked, snapshot);
+
+  const accepted = saved(replacement.entry as WorkEntry);
+  const fresh = { ...state, workEvents: [...state.workEvents, accepted] };
+  const replay = await inspectEntryRecovery(refusedAgain[0], fresh, refusedAgain);
+  assert.equal(replay.kind, "saved");
+  assert.equal(canReplaceWorkRequest(replay, refusedAgain), false);
+  const remaining = [blocked[1]];
+  const refreshed = await inspectEntryRecovery(blocked[1], fresh, remaining);
+  assert.notEqual(recoveryStateIdentity(refreshed), recoveryStateIdentity(later));
+  const last = buildRecoveredWorkEntry(refreshed, remaining, { ...meta, id: createId() });
+  assert.equal(last.expectedPreviousEventId, accepted.id);
+  assert.equal(last.notes, second.notes);
+  assert.equal(last.treatedOn, second.treatedOn);
+});
 
 test("vacancy conflict review distinguishes works and keeps its observation in the confirmed replacement", async () => {
   const base = workEntrySchema.parse({ ...work(), kind: "roomAvailability", targetId: "114", room: "114", done: undefined,
