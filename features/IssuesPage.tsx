@@ -103,10 +103,7 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
     <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 1, mb: 1.5 }}>
       <Typography component="h1" sx={{ fontSize: { xs: 22, sm: 30 }, fontWeight: 800, letterSpacing: "-0.03em" }}>{title}</Typography>
       {roomCondition ? <Button component={Link} href="/checklist" variant="contained">Contrôler une chambre</Button> :
-        <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", alignItems: "center", gap: 1 }}>
-          <Button variant="contained" size="small" startIcon={<Add />} onClick={() => openDialog("new")}>Signaler une anomalie</Button>
-          <Button component={Link} href="/relatorios?scope=maintenance" size="small">Bilan PDF</Button>
-        </Stack>}
+        <Button variant="contained" size="small" startIcon={<Add />} onClick={() => openDialog("new")}>Signaler une anomalie</Button>}
     </Stack>
     <Stack spacing={1.5}>
       {message && <Alert severity="success" onClose={() => setMessage("")}>{message}</Alert>}

@@ -61,6 +61,55 @@ test("the archive includes earlier closures and all episodes up to the cutoff, w
   assert.deepEqual(state, before);
 });
 
+test("open room reports use the cutoff status and keep all episodes of a reopened room", () => {
+  const resolved = { cafardStatus: "resolu", resolvedOn: closed } as const;
+  const state: State = {
+    issues: [], inspections: [], roomInspections: [control(first, "Dans le tiroir."), control(next, "Nouvelle présence.")],
+    workEvents: [visit(treated), visit(closed, { ...resolved, expectedRevision: 1 }),
+      visit(closed, { ...resolved, room: "101", targetId: "101" })],
+  };
+  const pending = reportRows(state, "daily", treated, "cafards", "open");
+  assert.deepEqual(pending.map(row => row.cafard?.status), ["traite"]);
+  assert.deepEqual(pending[0].cafard?.history?.map(item => item.date), [first, treated]);
+  assert.deepEqual(reportRows(state, "daily", closed, "cafards", "open"), []);
+  assert.deepEqual(reportRows(state, "monthly", "2026-11", "cafards", "open"), []);
+  for (const [kind, period] of [["daily", next], ["monthly", "2026-12"]] as const) {
+    const archive = reportRows(state, kind, period, "cafards");
+    assert.deepEqual(archive, reportRows(state, kind, period, "cafards", "all"));
+    assert.deepEqual(archive.map(row => row.issue.room), ["101", "203"]);
+    const open = reportRows(state, kind, period, "cafards", "open");
+    assert.deepEqual(open, [archive[1]]);
+    assert.equal(open[0].cafard?.recurrent, true);
+    assert.deepEqual(open[0].cafard?.history?.map(item => item.action),
+      ["Cafards présents", "Produit appliqué · Gel", "Résolu", "Cafards présents"]);
+  }
+  for (const scope of ["complete", "resolved"] as const) {
+    const rows = reportRows(state, "daily", closed, scope);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(reportRows(state, "daily", closed, scope, "open"), rows);
+  }
+});
+
+test("open common-area reports use the pest finding status even when a separate repair remains open", () => {
+  const hall = original({ room: undefined, location: "Hall", status: "resolu", history: [
+    note(treated, "Gel appliqué."), { ...note(closed, "Aucun cafard."), status: "resolu" },
+  ] });
+  const corridor = original({ room: undefined, location: "Couloir", status: "en_cours", roomFindings: [
+    { key: "bugs", label: "Cafards", status: "resolu" }, { key: "taps", label: "Robinet", status: "ouvert" },
+  ] });
+  const kitchen = original({ room: undefined, location: "Cuisine", status: "en_cours" });
+  const state: State = { issues: [hall, corridor, kitchen], inspections: [] };
+  const earlier = reportRows(state, "daily", treated, "cafards", "open");
+  assert.equal(earlier.find(row => row.issue.id === hall.id)?.status, "en_cours");
+  for (const [kind, period] of [["daily", closed], ["monthly", "2026-11"]] as const) {
+    const archive = reportRows(state, kind, period, "cafards");
+    assert.deepEqual(archive.map(row => row.status), ["resolu", "resolu", "en_cours"]);
+    const open = reportRows(state, kind, period, "cafards", "open");
+    assert.deepEqual(open.map(row => row.issue.location), ["Cuisine"]);
+    assert.deepEqual(open[0].photos, []);
+  }
+});
+
 test("dates known only from a review have no invented actor, and an unknown detection stays unknown", () => {
   const state: State = { issues: [], inspections: [], workEvents: [
     visit(closed, { cafardStatus: "resolu", resolvedOn: closed, notes: "Contrôle." }),
@@ -106,7 +155,9 @@ test("a control linked to a mixed ticket appears once, unrelated repairs stay ou
     history: [{ ...note(first, inspection.notes), inspectionId: inspection.id }, note(treated, "Robinet réparé."),
       note(closed, "Aucun cafard au sol, mais un cafard sous le lit.")],
   });
-  const [row] = reportRows({ issues: [mixed], inspections: [], roomInspections: [inspection] }, "daily", next, "cafards");
+  const state: State = { issues: [mixed], inspections: [], roomInspections: [inspection] };
+  const [row] = reportRows(state, "daily", next, "cafards");
   assert.equal(row.cafard?.needsReview, true);
   assert.deepEqual(row.cafard?.history?.map(item => item.action), ["Cafards présents", "À confirmer"]);
+  assert.deepEqual(reportRows(state, "daily", next, "cafards", "open"), [row]);
 });

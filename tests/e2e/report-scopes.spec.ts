@@ -89,7 +89,7 @@ test("daily report downloads include the photos of exactly the requested issues"
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
-test("the maintenance summary links to the as-of preview and monthly PDF", async ({ page }) => {
+test("the maintenance report bookmark opens the as-of preview and monthly PDF", async ({ page }) => {
   const planned = issue("206", "Poignée cassée", { technician: "Sam", priority: "haute", repairBy: "2025-10-22" });
   const { repaired, clutter } = await loadExamples(page, "/relatorios?scope=maintenance", [planned]);
   await expect(page.getByRole("combobox", { name: "Contenu", exact: true })).toHaveText("Suivi de la maintenance");
@@ -113,7 +113,7 @@ test("the maintenance summary links to the as-of preview and monthly PDF", async
   expect((await downloading).suggestedFilename()).toBe("suivi-maintenance-2025-10.pdf");
 });
 
-test("the Cafards link opens a management report with the monthly verification schedule and a downloadable PDF", async ({ page }) => {
+test("the Cafards report bookmark includes resolved rooms and the monthly verification schedule by default", async ({ page }) => {
   const { technical } = await loadExamples(page, "/relatorios?scope=cafards");
   await expect(page.getByRole("combobox", { name: "Contenu", exact: true })).toHaveText("Suivi des cafards");
   await page.getByLabel("Date", { exact: true }).fill(reportDay);
@@ -140,6 +140,59 @@ test("the Cafards link opens a management report with the monthly verification s
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "Télécharger le PDF", exact: true }).click();
   expect((await downloading).suggestedFilename()).toBe("suivi-cafards-2025-10.pdf");
+});
+
+test("Rapports filters the Cafards preview and download to unresolved rooms without changing other reports", async ({ page }, testInfo) => {
+  const { technical, repaired } = await loadExamples(page, "/cafards", [issue("206", "Cafards près du lavabo")]);
+  await expect(page.getByRole("heading", { name: "Suivi des cafards", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ouvrir le menu", exact: true }).click();
+  await page.getByRole("link", { name: "Rapports", exact: true }).click();
+  await expect(page).toHaveURL(/\/relatorios$/);
+  const select = async (label: string, value: string) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click();
+    await page.getByRole("option", { name: value, exact: true }).click();
+  };
+  const status = page.getByRole("combobox", { name: "État du suivi", exact: true });
+  const preview = page.getByRole("region", { name: "Aperçu du PDF" });
+  const cards = preview.getByRole("article");
+  await page.getByLabel("Date", { exact: true }).fill(reportDay);
+  await expect(status).toHaveCount(0);
+  await select("Contenu", "Suivi des cafards");
+  await expect(status).toHaveText("Tous les suivis");
+  await expect(cards).toHaveCount(3);
+  const resolved = preview.getByRole("article", { name: "Chambre 205", exact: true });
+  await expect(resolved).toContainText("Aucun cafard observé.");
+
+  await select("État du suivi", "En cours (non résolus)");
+  await expect(cards).toHaveCount(2);
+  await expect(preview.getByRole("article", { name: "Chambre 203", exact: true })).toContainText("Gel");
+  await expect(preview.getByRole("article", { name: "Chambre 206", exact: true })).toBeVisible();
+  await expect(resolved).toHaveCount(0);
+  await expect(preview).not.toContainText("Suivis résolus");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await expect(page.locator("body")).toHaveJSProperty("scrollWidth", width);
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: testInfo.outputPath(`suivi-cafards-en-cours-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Télécharger le PDF", exact: true }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe(`suivi-cafards-en-cours-${reportDay}.pdf`);
+  expect((await readFile((await download.path())!)).subarray(0, 5).toString()).toBe("%PDF-");
+
+  await select("État du suivi", "Tous les suivis");
+  await expect(resolved).toBeVisible();
+  await select("État du suivi", "En cours (non résolus)");
+  await select("Contenu", "Suivi de la maintenance");
+  await expect(status).toHaveCount(0);
+  await expect(cards).toHaveCount(2);
+  await expect(preview).toContainText(technical.title);
+  await expect(preview).toContainText(repaired.title);
+  await select("Contenu", "Rapport complet");
+  await expect(status).toHaveCount(0);
+  await expect(preview.getByText("Cafards · Chambre 205", { exact: true })).toBeVisible();
 });
 
 test("mobile navigation separates technical problems and clutter, including after resetting filters", async ({ page }) => {

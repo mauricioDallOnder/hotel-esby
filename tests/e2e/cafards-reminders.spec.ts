@@ -206,7 +206,7 @@ test("the floor and recurrence filters find reopened rooms with their imported t
   await expect(cards).toHaveCount(1);
   await cards.getByRole("button", { name: /^Historique/ }).click();
   await expect(cards.getByRole("listitem")).toHaveCount(4);
-  await expect(page.getByRole("link", { name: "Rapport", exact: true })).toHaveAttribute("href", "/relatorios?scope=cafards");
+  await expect(page.getByRole("link", { name: "Rapport", exact: true })).toHaveCount(0);
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 });
 
