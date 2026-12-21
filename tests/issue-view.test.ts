@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createId, today, type Issue } from "../lib/domain";
-import { defaultIssueFilters, issueAge, issueFiltersFor, issueShortcuts, lastIntervention, selectIssues, type IssueFilters } from "../lib/issueView";
+import { defaultIssueFilters, issueAge, issueFiltersFor, issueShortcuts, issueView, lastIntervention, selectIssues, type IssueFilters } from "../lib/issueView";
 
 const issue = (patch: Partial<Issue> = {}): Issue => ({ id: createId(), version: 1, title: "Éclairage défectueux", location: "Chambre 204", description: "Ampoule de la salle de bain", category: "Électricité", priority: "normale", status: "ouvert", assignee: "", reportedBy: "Marie", date: "2026-10-10", createdAt: "2026-10-10T10:00:00Z", updatedAt: "2026-10-10T10:00:00Z", photoId: null,
   history: [{ at: "2026-10-10T10:00:00Z", actor: "Marie", note: "Anomalie signalée.", status: "ouvert", priority: "normale", assignee: "" }], ...patch });
@@ -28,6 +28,29 @@ test("technical issues start with the newest reports, while the general and clut
   assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, sort: "priority" }).map(i => i.id), [c.id, b.id, a.id, e.id]);
   assert.deepEqual(selectIssues(source, { ...defaultIssueFilters, sort: "priority", status: "all" }).map(i => i.id), [c.id, b.id, a.id, e.id, d.id]);
   assert.deepEqual(source, [a, b, c, d, e]);
+});
+
+test("technical cards group by room after filtering and sorting, keeping the complete records for edits", () => {
+  const older = issue({ location: "204", priority: "critique", date: "2026-10-01" });
+  const mixed = issue({ room: "204", date: "2026-10-20", roomFindings: [
+    { key: "room_clutter", label: "Chambre encombrée" },
+    { key: "lights", label: "Éclairage en panne" },
+  ] });
+  const other = issue({ location: "Chambre 205", date: "2026-10-15" });
+  const hall = issue({ location: "Couloir 204 / 205", date: "2026-10-14" });
+  const secondHall = issue({ location: hall.location, date: "2026-10-13" });
+  const closed = issue({ status: "resolu" });
+  const source = [older, hall, secondHall, other, mixed, closed];
+  const filters = issueFiltersFor("technical");
+  const { groups, shortcuts } = issueView(source, filters);
+  assert.deepEqual(groups.map(group => group.items.map(item => item.original.id)), [[mixed.id, older.id], [other.id], [hall.id], [secondHall.id]]);
+  assert.equal(groups[0].items[0].original, mixed);
+  assert.deepEqual(groups[0].items[0].card.roomFindings?.map(item => item.key), ["lights"]);
+  assert.equal(mixed.roomFindings?.length, 2);
+  assert.equal(shortcuts[0].count, 5);
+  assert.deepEqual(issueView(source, { ...filters, sort: "priority" }).groups[0].items.map(item => item.original), [older, mixed]);
+  assert.deepEqual(issueView(source, { ...filters, status: "resolu" }).groups[0].items.map(item => item.original), [closed]);
+  assert.equal(issueView(source, defaultIssueFilters).groups.length, 5);
 });
 
 test("status, category, priority and inclusive date range combine", () => {

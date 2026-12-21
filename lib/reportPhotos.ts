@@ -25,7 +25,7 @@ export function indexReportPhotos(state: Partial<State>, end: string) {
     }
   }
 
-  return (issue: Issue): ReportPhoto[] => {
+  return (selection: Issue | Issue[]): ReportPhoto[] => {
     const photos: ReportPhoto[] = [];
     const seen = new Set<string>();
     function add(record: Pick<Issue, "id" | "date" | "photoId" | "photoIds">, collection: ReportPhoto["collection"]) {
@@ -35,8 +35,11 @@ export function indexReportPhotos(state: Partial<State>, end: string) {
         photos.push({ photoId, sourceId: record.id, index, collection, date: record.date });
       });
     }
-    if (issue.date <= end) add(issue, "issues");
-    for (const record of byIssue.get(issue.id) || []) add(record, "roomInspections");
+    // A single visit can share its files with several distinct repairs.
+    for (const issue of Array.isArray(selection) ? selection : [selection]) {
+      if (issue.date <= end) add(issue, "issues");
+      for (const record of byIssue.get(issue.id) || []) add(record, "roomInspections");
+    }
     return photos;
   };
 }

@@ -67,6 +67,26 @@ function scopeCard(issue: Issue, findings: IssueFinding[], status: Status) {
     description: findingDetailsText(findings) };
 }
 
+export type IssueGroup = {
+  key: string;
+  room?: string;
+  items: { original: Issue; card: Issue }[];
+};
+
+// Keep the first matching issue's sort position and never split a room across pages.
+// The filtered card is for display only. Edits always target its complete original.
+function groupCards(filtered: Issue[], cards: Map<string, Issue>, kind: IssueFilters["kind"]) {
+  const groups = new Map<string, IssueGroup>();
+  for (const original of filtered) {
+    const room = issueRoom(original);
+    const key = kind === "technical" && room ? "room:" + room : original.id;
+    const group = groups.get(key) || { key, room, items: [] };
+    group.items.push({ original, card: cards.get(original.id)! });
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 export function issueView(issues: readonly Issue[], filters: IssueFilters, context: Context = {}) {
   const words = normalizeIssueText(filters.query).split(" ").filter(Boolean);
   const floor = roomGroups.find(group => group.label === filters.floor);
@@ -118,7 +138,7 @@ export function issueView(issues: readonly Issue[], filters: IssueFilters, conte
     return { id: preset.id, label: preset.label, filters: next, count: counts[preset.id],
       selected: filters.status === next.status && filters.priority === next.priority };
   });
-  return { filtered, shortcuts, cards };
+  return { filtered, shortcuts, cards, groups: groupCards(filtered, cards, filters.kind) };
 }
 
 export function selectIssues(issues: readonly Issue[], filters: IssueFilters) { return issueView(issues, filters).filtered; }

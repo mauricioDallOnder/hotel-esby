@@ -20,7 +20,6 @@ import { useWorkEvents } from "@/lib/useWorkEvents";
 import { latestRoomTypes } from "@/lib/work";
 import { roomAvailabilityView } from "@/lib/roomAvailabilityView";
 import { rooms } from "@/lib/rooms";
-import { issueRoom } from "@/lib/roomIssueMatching";
 import { recurrenceIndex } from "@/lib/maintenance";
 import { cafardSeedsFromIssues } from "@/lib/cafardsLegacy";
 
@@ -96,7 +95,7 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
   function reset() { setFilters(initialFilters); setLimit(24); }
   const view = useMemo(() => issueView(issues, filters, { availability, excludedCafards, recurrences }),
     [issues, filters, availability, excludedCafards, recurrences]);
-  const { filtered, cards } = view;
+  const { filtered, groups } = view;
   const showDraft = activeDraft && (!activeDraft.issueId || role === "direction") &&
     (!roomCondition || filtered.some(issue => issue.id === activeDraft.issueId) ||
       (activeDraft.issueId && !issues.some(issue => issue.id === activeDraft.issueId)));
@@ -126,15 +125,12 @@ function IssueList({ start, roomCondition }: { start: IssueFilters; roomConditio
       <IssueControls filters={filters} view={view} onChange={change} onReset={reset} changed={changed} />
       {!filtered.length ? <EmptyState title={roomCondition ? "Aucune chambre encombrée dans cette sélection" : "Aucune anomalie dans cette sélection"}
         detail={roomCondition ? "Pour signaler un encombrement, cochez « Oui » lors du contrôle de la chambre." : "Modifiez les filtres pour retrouver un signalement, ou signalez un nouveau problème."} /> : <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "repeat(2, minmax(0, 1fr))" }, gap: 2, alignItems: "start" }}>
-        {filtered.slice(0, limit).map(original => {
-          const card = cards.get(original.id)!;
-          const room = issueRoom(card);
-          return <IssueCard key={card.id} issue={card} photos={photosFor(original)} direction={role === "direction"}
-            day={day} recurrences={recurrences(card)} roomType={room ? types.get(room)?.roomType : undefined}
-            availability={room ? availability.get(room) : undefined} onOpen={() => openDialog(original)} />;
-        })}
+        {groups.slice(0, limit).map(group => <IssueCard key={group.key} group={group}
+          photos={photosFor(group.items.map(item => item.original))} direction={role === "direction"}
+          day={day} recurrences={recurrences} roomType={group.room ? types.get(group.room)?.roomType : undefined}
+          availability={group.room ? availability.get(group.room) : undefined} onOpen={openDialog} />)}
       </Box>}
-      {filtered.length > limit && <Button variant="outlined" onClick={() => setLimit(n => n + 24)}>Afficher plus · {filtered.length - limit} restante(s)</Button>}
+      {groups.length > limit && <Button variant="outlined" onClick={() => setLimit(n => n + 24)}>Afficher plus · {groups.length - limit} fiche(s) restante(s)</Button>}
     </Stack>
     {dialog && <IssueDialog key={dialog.draft?.key || dialog.issue?.id || "new"} draftKey={dialog.draft?.key} draftIssueId={dialog.draft?.issueId}
       issue={dialog.issue} onOpenExisting={openDialog} onClose={() => setDialog(null)} onSaved={saved => setMessage(dialog.issue || dialog.draft?.issueId
