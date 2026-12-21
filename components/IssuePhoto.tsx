@@ -21,23 +21,23 @@ export function IssuePhoto({
   collection?: "issues" | "roomInspections" | "inventory";
   photoCount?: number;
 }) {
-  const source = photoSource(issueId, index, collection);
+  const sourceAt = (selected: number) => photoSource(issueId, selected, collection);
   // A different attachment gets fresh loading/error state, including reused dialogs.
-  return <PhotoFrame key={source} issueId={issueId} collection={collection} source={source} index={index} alt={alt} width={width} lazy={lazy} photoCount={photoCount} />;
+  return <GalleryPhoto key={sourceAt(index)} sourceAt={sourceAt} index={index} alt={alt} width={width} lazy={lazy} photoCount={Math.max(index + 1, photoCount)} />;
 }
 
-function PhotoFrame({ issueId, collection, source, index, alt, width, lazy, photoCount }: {
-  issueId: string; collection: "issues" | "roomInspections" | "inventory"; source: string; index: number; alt: string; width: string; lazy: boolean; photoCount: number;
+export function GalleryPhoto({ sourceAt, index, alt, width = "100%", lazy = true, photoCount }: {
+  sourceAt: (index: number) => string; index: number; alt: string; width?: string; lazy?: boolean; photoCount: number;
 }) {
   const [ready, setReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const altAt = (selected: number) => selected === index ? alt : /\bphoto\s+\d+/i.test(alt)
     ? alt.replace(/(\bphoto\s+)\d+/i, (_, prefix: string) => `${prefix}${selected + 1}`) : `${alt} · photo ${selected + 1}`;
   return <Box sx={{ minWidth: 0, width, flexShrink: 0 }}>
-    <PhotoImage source={source} index={index} alt={alt} lazy={lazy} onReady={setReady} />
+    <PhotoImage source={sourceAt(index)} index={index} alt={alt} lazy={lazy} onReady={setReady} />
     <Button size="small" disabled={!ready} onClick={() => setExpanded(true)} aria-label={`Agrandir : ${alt}`} sx={{ minHeight: 44 }}>Agrandir la photo {index + 1}</Button>
-    {expanded && <PhotoGalleryDialog count={Math.max(index + 1, photoCount)} initialIndex={index}
-      sourceAt={selected => photoSource(issueId, selected, collection)} altAt={altAt} onClose={() => setExpanded(false)} />}
+    {expanded && <PhotoGalleryDialog count={photoCount} initialIndex={index}
+      sourceAt={sourceAt} altAt={altAt} onClose={() => setExpanded(false)} />}
   </Box>;
 }
 

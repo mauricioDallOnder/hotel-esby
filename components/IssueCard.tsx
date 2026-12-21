@@ -1,42 +1,81 @@
 "use client";
 
-import { useState } from "react";
-import { Box, Button, Chip, Collapse, Paper, Stack, Typography } from "@mui/material";
+import { useState, type ReactNode } from "react";
+import { Box, Button, Chip, Collapse, Divider, Paper, Stack, Typography } from "@mui/material";
 import { displayDate, statuses, type Issue } from "@/lib/domain";
 import { findingDetailsText, issueFindingProgress, issueFindingStatus } from "@/lib/issueFindings";
-import { issueAge, lastIntervention, occupancyLabels, occupancyOf } from "@/lib/issueView";
+import { issueAge, lastIntervention, occupancyLabels, occupancyOf, type IssueGroup } from "@/lib/issueView";
+import { photoSource } from "@/lib/photos";
 import type { ReportPhoto } from "@/lib/reportPhotos";
 import type { RoomAvailabilityState } from "@/lib/roomAvailabilityView";
-import { issueRoom } from "@/lib/roomIssueMatching";
 import { IssueBadges } from "./HotelUI";
 import { InventoryItemLink } from "./InventoryItemLink";
-import { IssuePhoto } from "./IssuePhoto";
+import { GalleryPhoto } from "./IssuePhoto";
 
 type Props = {
-  issue: Issue; onOpen: () => void; direction: boolean; photos: ReportPhoto[];
-  roomType?: string; availability?: RoomAvailabilityState; day: string; recurrences: number;
+  group: IssueGroup; onOpen: (issue: Issue) => void; direction: boolean; photos: ReportPhoto[];
+  roomType?: string; availability?: RoomAvailabilityState; day: string; recurrences: (issue: Issue) => number;
 };
 
-export function IssueCard({ issue, onOpen, direction, photos, roomType, availability, day, recurrences }: Props) {
+export function IssueCard({ group, onOpen, direction, photos, roomType, availability, day, recurrences }: Props) {
   const [photosOpen, setPhotosOpen] = useState(false);
+  const { room, items } = group;
+  const multiple = items.length > 1;
+  const first = items[0].card;
+  const label = multiple ? `Chambre ${room} · ${items.length} signalements` : first.location + " · " + first.title;
+  const pending = items.filter(({ card }) => card.status !== "resolu");
+  const border = !pending.length ? "success.main" : pending.some(({ card }) => card.priority === "critique") ? "error.main"
+    : pending.some(({ card }) => card.priority === "haute") ? "warning.main" : "info.main";
+  const roomInfo = room && <Box sx={{ flexShrink: 0, width: { xs: 84, sm: 104 }, borderRight: "1px solid", borderColor: "divider", pr: 1 }}>
+    <Typography variant="h5" sx={{ fontWeight: 800, lineHeight: 1.2 }}>
+      <Typography component="span" variant="caption" color="text.secondary" sx={{ display: "block" }}>Chambre </Typography>{room}
+    </Typography>
+    {roomType && <Typography variant="body2" sx={{ fontWeight: 700 }}>{roomType}</Typography>}
+    <Typography variant="caption" color="text.secondary">{occupancyLabels[occupancyOf(availability)]}</Typography>
+  </Box>;
+  const sources = photos.map(photo => photoSource(photo.sourceId, photo.index, photo.collection));
+  const toggle = sources.length > 0 && <Button size="small" onClick={() => setPhotosOpen(!photosOpen)} aria-expanded={photosOpen}>
+    {photosOpen ? "Masquer les photos" : "Voir les photos (" + sources.length + ")"}
+  </Button>;
+  const gallery = <Collapse in={photosOpen} unmountOnExit>
+    <Stack key={sources.join("|")} spacing={1}>{sources.map((source, index) => <GalleryPhoto key={source}
+      sourceAt={selected => sources[selected]} index={index} photoCount={sources.length}
+      alt={(multiple ? "Chambre " + room : first.title) + " · photo " + (index + 1)} />)}</Stack>
+  </Collapse>;
+  return <Paper component="article" aria-label={label} variant="outlined"
+    sx={{ p: { xs: 1.5, sm: 2 }, minWidth: 0, borderLeft: "4px solid", borderLeftColor: border, overflowWrap: "anywhere" }}>
+    <Stack spacing={1.5} divider={<Divider />}>
+      {multiple && <Box>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+          {roomInfo}
+          <Box>
+            <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 750 }}>{items.length} signalements</Typography>
+            {toggle}
+          </Box>
+        </Stack>
+        {gallery}
+      </Box>}
+      {items.map(({ original, card }) => <IssueEntry key={original.id} issue={card} room={room} direction={direction}
+        day={day} recurrences={recurrences(card)} onOpen={() => onOpen(original)}
+        roomInfo={!multiple && roomInfo} toggle={!multiple && toggle} />)}
+    </Stack>
+    {!multiple && gallery}
+  </Paper>;
+}
+
+function IssueEntry({ issue, room, direction, day, recurrences, onOpen, roomInfo, toggle }: {
+  issue: Issue; room?: string; direction: boolean; day: string; recurrences: number;
+  onOpen: () => void; roomInfo: ReactNode; toggle: ReactNode;
+}) {
   const last = lastIntervention(issue), age = issueAge(issue, day);
-  const room = issueRoom(issue), progress = issueFindingProgress(issue);
+  const progress = issueFindingProgress(issue);
   const done = issue.status === "resolu";
   const urgent = !done && issue.priority === "critique";
-  const border = done ? "success.main" : urgent ? "error.main" : issue.priority === "haute" ? "warning.main" : "info.main";
   const ageLabel = age === undefined ? "Date inconnue" : age === 0 ? "Signalée aujourd’hui" : "Signalée il y a " + age + " j";
   const grouped = issue.roomFindingsActive !== false && progress.total > 1;
-  return <Paper component="article" aria-label={issue.location + " · " + issue.title} variant="outlined"
-    sx={{ p: { xs: 1.5, sm: 2 }, minWidth: 0, borderLeft: "4px solid", borderLeftColor: border, overflowWrap: "anywhere" }}>
-    <Stack spacing={1.25}>
+  return <Stack role="group" aria-label={issue.title} spacing={1.25}>
       <Stack direction="row" spacing={1.5}>
-        {room && <Box sx={{ flexShrink: 0, width: { xs: 84, sm: 104 }, borderRight: "1px solid", borderColor: "divider", pr: 1 }}>
-          <Typography variant="h5" sx={{ fontWeight: 800, lineHeight: 1.2 }}>
-            <Typography component="span" variant="caption" color="text.secondary" sx={{ display: "block" }}>Chambre </Typography>{room}
-          </Typography>
-          {roomType && <Typography variant="body2" sx={{ fontWeight: 700 }}>{roomType}</Typography>}
-          <Typography variant="caption" color="text.secondary">{occupancyLabels[occupancyOf(availability)]}</Typography>
-        </Box>}
+        {roomInfo}
         <Box sx={{ minWidth: 0 }}>
           <IssueBadges issue={issue} />
           <Typography variant="subtitle1" component="h2" sx={{ mt: 0.75, fontWeight: 750, lineHeight: 1.25 }}>{issue.title}</Typography>
@@ -66,15 +105,8 @@ export function IssueCard({ issue, onOpen, direction, photos, roomType, availabi
         {last && <Typography variant="body2" sx={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{last.note}</Typography>}
       </Box>
       <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }}>
-        {photos.length > 0 && <Button size="small" onClick={() => setPhotosOpen(!photosOpen)} aria-expanded={photosOpen}>
-          {photosOpen ? "Masquer les photos" : "Voir les photos (" + photos.length + ")"}
-        </Button>}
+        {toggle}
         <Button variant={urgent ? "contained" : "outlined"} onClick={onOpen} sx={{ flex: "1 0 auto", minHeight: 42 }}>{direction ? "Ouvrir le suivi" : "Consulter"}</Button>
       </Stack>
-      <Collapse in={photosOpen} unmountOnExit><Stack spacing={1}>{photos.map((photo, index) => <IssuePhoto key={photo.photoId}
-        issueId={photo.sourceId} collection={photo.collection} index={photo.index}
-        photoCount={photos.filter(item => item.sourceId === photo.sourceId && item.collection === photo.collection).length}
-        alt={issue.title + " · photo " + (index + 1)} />)}</Stack></Collapse>
-    </Stack>
-  </Paper>;
+  </Stack>;
 }

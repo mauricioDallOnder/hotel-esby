@@ -125,13 +125,17 @@ Sur la fiche, **Voir les photos** ouvre la galerie. Les photos restent consultab
 
 ### Interventions et réparations
 
+Dans **Problèmes techniques**, les signalements d’une même chambre apparaissent sur une seule carte. **Voir les photos** rassemble les images des signalements affichés et des visites associées. Une photo commune à plusieurs problèmes apparaît une seule fois. Les compteurs indiquent le nombre de signalements et les espaces communs conservent une carte par signalement.
+
+Pour enregistrer une réparation, choisissez **Ouvrir le suivi** sous le problème concerné, sélectionnez **Résolu**, renseignez votre nom et les travaux effectués, puis choisissez **Enregistrer le suivi**. Les autres problèmes de la chambre gardent leur état et leur historique. Le filtre **Résolu** permet de retrouver la réparation.
+
 Dans **Problèmes techniques**, le tri **Plus récentes d’abord** s’applique à l’ouverture et après **Réinitialiser les filtres**. Les constats du même jour sont classés du dernier enregistré au premier. Dans **Trier par**, la deuxième option, **Priorité, puis ancienneté**, affiche les fiches critiques en tête, puis les priorités hautes et normales. À priorité égale, le constat le plus ancien passe en premier.
 
 Utilisez **Non résolues**, **Critiques ouvertes** ou **En cours** pour retrouver les réparations à faire. Vous pouvez combiner l’étage et l’occupation ou sélectionner **Espaces communs**. **Filtres avancés** permet de choisir une chambre, une priorité, une catégorie et les dates du constat.
 
 L’équipe de l’hôtel effectue les réparations. **Signalé par** indique qui a constaté le problème. **Intervention saisie par** identifie la personne qui enregistre chaque intervention dans l’historique.
 
-Dans une fiche regroupée, les filtres de texte et d’état portent sur le même défaut. Ouvrez **Historique** et choisissez un problème pour suivre sa prise en charge, ses résolutions et ses réouvertures. Les notes et photos restent communes à la fiche. Pour une réparation partielle, modifiez la ligne concernée. **Marquer tous les problèmes résolus** affiche les éléments restants à confirmer avant l’enregistrement.
+Certaines anciennes fiches contiennent plusieurs défauts dans un seul signalement. Les filtres de texte et d’état portent alors sur le même défaut. Ouvrez **Historique** et choisissez un problème pour suivre sa prise en charge, ses résolutions et ses réouvertures. Les notes et photos restent communes à la fiche. Pour une réparation partielle, modifiez la ligne concernée. **Marquer tous les problèmes résolus** affiche les éléments restants de cette fiche à confirmer avant l’enregistrement.
 
 Le filtre **Récidives** repère les réouvertures et les nouveaux constats du même défaut après réparation dans la même chambre. Le rapprochement utilise les références d’inventaire et le détail du défaut lorsqu’ils sont disponibles. Les observations successives d’une panne encore ouverte ne comptent pas comme récidives. Une description différente peut demander une vérification manuelle.
 

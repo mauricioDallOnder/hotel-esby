@@ -292,6 +292,20 @@ test("a shared inspection keeps distinct source indices for each linked issue", 
   assert.deepEqual(getPhotos(second).map(p => [p.sourceId, p.index]), [[shared.id, 0], [shared.id, 1]]);
 });
 
+test("a room gallery lists shared files once and keeps each unique file's source slot across visits", () => {
+  const first = issue({ photoIds: ["a", "b", "c"] });
+  const second = issue({ photoIds: ["a", "b", "c"] });
+  const manual = issue({ photoIds: ["c", "extra"] });
+  const visit = roomControl(first.id, ["a", "b", "c"], { relatedIssueIds: [first.id, second.id] });
+  const later = roomControl(second.id, ["b", "follow-up"]);
+  const getPhotos = indexReportPhotos({ roomInspections: [visit, later] }, date);
+  assert.deepEqual(getPhotos([first, second, manual]).map(p => [p.photoId, p.collection, p.sourceId, p.index]), [
+    ["a", "issues", first.id, 0], ["b", "issues", first.id, 1], ["c", "issues", first.id, 2],
+    ["follow-up", "roomInspections", later.id, 1], ["extra", "issues", manual.id, 1],
+  ]);
+  assert.deepEqual(getPhotos([first]).map(p => p.photoId), ["a", "b", "c"]);
+});
+
 test("clutter reports include all original and explicitly linked control photos once, within the period", async t => {
   const clutter = issue({ title: "Chambre encombrée d’affaires", description: "Des bagages occupent une grande partie de la chambre.",
     room: "204", roomFindings: [{ key: "room_clutter", label: "Chambre encombrée d’affaires", problemType: "room_cluttered" }] });
