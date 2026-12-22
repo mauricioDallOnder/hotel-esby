@@ -5,7 +5,7 @@ function mainMenu(page: Page) {
 }
 
 const menuOrder = [
-  "Vue d’ensemble", "Chambres", "Problèmes techniques", "Chambres encombrées",
+  "Vue d’ensemble", "Chambres", "Vie collective", "Problèmes techniques", "Chambres encombrées",
   "Suivi des cafards", "Inventaire des équipements", "Objets récupérés", "Rapports",
 ];
 

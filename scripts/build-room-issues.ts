@@ -27,7 +27,24 @@ const inventory = ts.transpileModule(readFileSync("lib/inventory.ts", "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2019, module: ts.ModuleKind.CommonJS },
 }).outputText;
 const inventoryBundle = `// BEGIN GENERATED INVENTORY — npm run build:apps-script\nvar InventoryLogic = (function () {\nvar exports = {};\n${inventory}\nreturn exports;\n})();\n// END GENERATED INVENTORY\n`;
-const generated = (original + roomIssueBundle() + workBundle() + inventoryBundle).replace(/\r\n/g, "\n");
+function collectiveBundle() {
+  const modules = ["collective", "collectiveStays", "collectiveRegister"].map(name => {
+    const code = ts.transpileModule(readFileSync(`lib/${name}.ts`, "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2019, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    return `modules["./${name}"] = (function () {\nvar exports = {};\n${code}\nreturn exports;\n})();`;
+  });
+  return `// BEGIN GENERATED VIE COLLECTIVE — npm run build:apps-script
+var CollectiveLogic = (function () {
+var modules = {};
+function require(name) { return modules[name]; }
+${modules.join("\n")}
+return modules["./collectiveRegister"];
+})();
+// END GENERATED VIE COLLECTIVE
+`;
+}
+const generated = (original + roomIssueBundle() + workBundle() + inventoryBundle + collectiveBundle()).replace(/\r\n/g, "\n");
 if (process.argv.includes("--check")) {
   if (current !== generated) throw new Error("Run npm run build:apps-script before committing.");
 } else writeFileSync(path, generated);

@@ -3,6 +3,7 @@ import DashboardOutlined from "@mui/icons-material/DashboardOutlined";
 import HotelOutlined from "@mui/icons-material/HotelOutlined";
 import MeetingRoomOutlined from "@mui/icons-material/MeetingRoomOutlined";
 import GroupsOutlined from "@mui/icons-material/GroupsOutlined";
+import Diversity3Outlined from "@mui/icons-material/Diversity3Outlined";
 import LocalLaundryServiceOutlined from "@mui/icons-material/LocalLaundryServiceOutlined";
 import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
 import HandymanOutlined from "@mui/icons-material/HandymanOutlined";
@@ -28,6 +29,7 @@ export const familyMenu = { label: "Absences et départs", path: "/familles", hi
 const navigation: MenuItem[] = [
   { label: "Vue d’ensemble", path: "/", icon: DashboardOutlined, keywords: "accueil tableau de bord" },
   { label: "Chambres", path: "/checklist", relatedPaths: ["/occupation"], section: "Contrôles", icon: HotelOutlined, keywords: "checklist contrôle visite tournée inspection historique" },
+  { label: "Vie collective", path: "/vie-collective", icon: Diversity3Outlined, keywords: "observations suivi synthèse résidents vie collective" },
   { label: "Problèmes techniques", path: "/anomalies", icon: HandymanOutlined, keywords: "anomalies maintenance interventions réparations" },
   { label: "Chambres encombrées", path: "/etat-general-de-chambre", icon: LuggageOutlined, keywords: "état général encombrement bagages" },
   { label: "Suivi des cafards", path: "/cafards", icon: PestControlOutlined, keywords: "traitement nuisibles" },

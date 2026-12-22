@@ -5,6 +5,7 @@ import CheckCircleRounded from "@mui/icons-material/CheckCircleRounded";
 import CancelRounded from "@mui/icons-material/CancelRounded";
 import HelpOutlineRounded from "@mui/icons-material/HelpOutlineRounded";
 import { IssuePhoto } from "./IssuePhoto";
+import RoomCollectiveSection from "./RoomCollectiveSection";
 import { displayDate, issuePhotoIds, statuses, type Issue } from "@/lib/domain";
 import { applianceCleaningLabels, carpetLabels, cleaningText, conditionLabels, isSafetyEquipment, microwaveFunctionCheck, roomCheckResultLabel, roomChecks, roomFindings, roomProblems, roomRecordTime, roomVisitChanges, type RoomEntry, type RoomInspection } from "@/lib/rooms";
 import { inspectionFindingItem, openRoomIssues } from "@/lib/roomIssueMatching";
@@ -68,6 +69,7 @@ export function RoomHistoryDialog({ room, history, issues = [], onClose }: { roo
     <DialogTitle id="room-history-title">{room ? `Historique · chambre ${room}` : "Historique des contrôles"}</DialogTitle>
     <DialogContent dividers>
       {!record ? <Stack spacing={2}>
+        {room && <RoomCollectiveSection room={room} />}
         <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1 }}><Chip label={`${records.length} contrôle(s)`} />{room && <Chip label={`${open.length} anomalie(s) ouverte(s)`} color={open.length ? "warning" : "default"} />}</Stack>
         {open.length > 0 && <details><summary style={{ cursor: "pointer" }}>Anomalies à suivre actuellement</summary><Stack spacing={1} sx={{ mt: 1 }}>{open.map(i => <Alert severity="warning" key={i.id}><strong>{i.title}</strong> · {statuses[i.status]}<Typography variant="body2">{i.description}</Typography></Alert>)}</Stack></details>}
         <TextField label="Rechercher dans l’historique" placeholder="Chambre, inspecteur, observation…" value={query} onChange={e => { setQuery(e.target.value); setLimit(30); }} />

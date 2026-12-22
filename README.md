@@ -93,6 +93,20 @@ Pour la journée importée, une case vide indique une chambre libre. Le rouge un
 
 Dans **Occupation** et **Checklist**, saisissez un nom ou un numéro. Le numéro exact apparaît en premier, suivi des chambres liées au séjour en cours, repérées par la mention **Liée à la…**. Les liens reposent sur le même groupe de numéros inscrit sur chaque ligne de la fiche de séjours. Un nom commun ne suffit pas. Pour les anciennes importations, réimportez une fiche à jour après vérification de l’aperçu. Une correction manuelle du séjour écarte le lien concerné jusqu’à la prochaine importation cohérente.
 
+### Vie collective
+
+Pendant une ronde, ouvrez **Vie collective → Ajouter une observation**. Saisissez le numéro de chambre, sélectionnez un ou plusieurs faits et, si nécessaire, les interventions effectuées. Vérifiez l’origine et le statut avant d’enregistrer. L’heure de Paris est proposée automatiquement. Choisissez **Enregistrer et ajouter une autre** pour poursuivre la ronde.
+
+Décrivez uniquement les faits utiles au suivi. Distinguez une constatation directe d’un signalement. Ne saisissez ni nom d’enfant ni renseignement personnel inutile. **Ajouter un suivi** conserve le texte initial et complète la chronologie sans compter un nouveau fait. Les agents peuvent consigner les interventions et marquer une situation comme résolue. La correction du constat d’origine et la suppression sont réservées à la direction.
+
+Pour répondre à une question, tapez les trois chiffres du numéro dans **Vie collective**. La synthèse concerne l’occupation en cours. Elle est aussi accessible depuis la fiche d’occupation et l’historique individuel des contrôles. Les filtres portent sur la date des faits et les suivis jusqu’à la fin de la période. Le statut affiché est le statut actuel. Un fait peut relever de plusieurs types, mais ne compte qu’une fois dans le total. La comparaison porte sur deux périodes complètes de même durée comportant chacune des observations. Seules les améliorations saisies sont mentionnées.
+
+**Copier la synthèse** prépare un texte en français. **Exporter en PDF** reprend les filtres et propose la synthèse, le détail ou les deux. Vérifiez l’aperçu et le destinataire avant de partager un document confidentiel. Le partage natif est proposé si le téléphone accepte les fichiers PDF. Sinon, téléchargez le fichier. Aucun envoi automatique n’est effectué.
+
+**Départs et changements de chambre.** Actualisez d’abord **Chambres → Occupation**. En cas de remplacement, clôturez l’ancien séjour avant d’enregistrer le suivant, même si les noms se ressemblent. Si une fiche importée le jour même ouvre une occupation, le suivi commence à l’heure de l’import. Les faits antérieurs ne peuvent pas être attribués à cette nouvelle occupation.
+
+En cas de transfert, ouvrez la nouvelle chambre dans **Vie collective → Vérifier l’occupation et consulter les archives** avec le profil Direction. Choisissez l’ancienne chambre et le séjour terminé, vérifiez l’identité du ménage dans le registre de l’hôtel puis confirmez. Les faits conservent leur chambre d’origine. Ce même écran permet de dissocier un transfert erroné, de vérifier une occupation sans identité exploitable ou de consulter explicitement une archive. Une chambre vide n’affiche pas l’historique précédent.
+
 ### 3. La lingerie suivie machine par machine (accès masqué)
 
 [![Écran Lingerie : lave-linge, sèche-linge et temps restants](docs/images/demo-lingerie.png)](docs/images/demo-lingerie.png)
@@ -199,6 +213,12 @@ Les accès **Employé** et **Direction** disposent de droits différents afin de
 L'application actuelle est configurée pour un établissement donné : **son installation dans un autre hôtel demande une adaptation et une configuration préalables**. Les machines, les listes de chambres et les règles de travail présentées ici sont des exemples du fonctionnement existant.
 
 ### Informations importantes avant toute utilisation réelle
+
+**Activation de Vie collective.** En mode Sheets, redéployez d’abord le fichier `google-apps-script/Code.gs` du dépôt sur le déploiement existant. L’onglet **Vie collective** est créé à la première utilisation ou par `setup()`. Les données restent dans le classeur de l’hôtel. Vérifiez que son accès est limité aux personnes habilitées, car les rôles de l’application ne protègent pas un accès direct au classeur. En mode local, le registre se trouve dans `collective.json`, séparé de l’état général et des sauvegardes hors ligne du navigateur. La consultation et la saisie nécessitent une connexion. Les PDF sont produits sur l’appareil.
+
+Les comptes partagés indiquent **Employé** ou **Direction**. Pour attribuer les saisies à leur auteur, configurez le secret serveur `APP_STAFF_ACCOUNTS` avec un tableau JSON d’objets ayant chacun un `id` stable et unique, un `label` court, un `role` (`employe` ou `direction`) et un `password` individuel distinct des mots de passe partagés. La connexion reste identique. Pour réserver le registre aux comptes nominatifs, activez `COLLECTIVE_REQUIRE_STAFF=1`. N’inscrivez aucun mot de passe dans le dépôt. Seule la session détermine l’auteur.
+
+**Conservation.** Aucun délai n’est fixé par défaut. Après validation par l’établissement, `COLLECTIVE_RETENTION_DAYS` peut recevoir un nombre entier positif de jours après la fin du séjour. À la prochaine consultation du registre, les fiches échues et leurs suivis sont effacés. Il ne reste que l’identifiant technique, la version, la date et l’auteur de la suppression. Gérez séparément les sauvegardes du classeur, les versions et les copies téléchargées. Après une modification des règles partagées, exécutez `npm run build:apps-script` puis `npm run check:apps-script`.
 
 L'application utilise des accès protégés et des services Google pour conserver des données et des photos. Un futur établissement doit définir qui peut y accéder, les règles de conservation, les autorisations et les mesures de confidentialité applicables. **Une démonstration ne doit pas utiliser les données personnelles de résidents réels sans autorisation.**
 

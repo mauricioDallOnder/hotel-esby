@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { absenceDeleteSchema, originalRoomIssue, parseEntry, roomIssue, type Entry, type EntryChange, type WorkEvent } from "./rooms";
@@ -13,6 +13,8 @@ import type { PhotoCollection } from "./photos";
 import { ReadCache } from "./readCache";
 import { inventoryReceipt, planInventory, publicInventoryItem, receptionLocation, type InventoryRecord } from "./inventory";
 import { inventoryCommandSchema } from "./inventorySchema";
+import { parisNow, type CollectiveRequest } from "./collective";
+import { planCollective, type CollectiveActor, type RegisterResult, type RegisterRow } from "./collectiveRegister";
 import {
   applyCommand,
   DomainError,
@@ -124,6 +126,8 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’inventaire.", 503);
     if (!result.ok && payload.action === "importOccupancy" && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer l’import des séjours.", 503);
+    if (!result.ok && payload.action === "collectiveV1" && result.error === "Action invalide.")
+      throw new DomainError("Redéployez le fichier Google Apps Script pour activer la vie collective.", 503);
     if (!result.ok && ["commitCollectedItemPhotos", "collectedItemPhoto"].includes(String(payload.action)) && result.error === "Action invalide.")
       throw new DomainError("Redéployez le fichier Google Apps Script pour activer les photos des objets récupérés.", 503);
     if (!result.ok && ["commitIssueV2", "commitIssueV3", "commitIssueV4", "commitRoomInspection", "commitRoomInspectionV2", "commitRoomInspectionV3", "commitRoomInspectionV4", "commitRoomInspectionV5", "commitRoomInspectionV6", "commitRoomInspectionV7", "commitWorkEvent", "commitWorkEventV2", "commitCafardFollowupV2", "commitCafardFollowupV3", "commitLaundryCycle", "commitLaundryCycleV2", "commitLaundryCycleV3"].includes(String(payload.action)) && result.error === "Action invalide.")
@@ -141,6 +145,33 @@ export async function google<T>(payload: Record<string, unknown>, timeoutMs = 55
         
     return result.data;
   }
+}
+
+// Kept outside State: the general hotel endpoint and its persistent offline cache
+// must never contain a behavioral observation, including after logout.
+export async function collectiveOperation(command: CollectiveRequest, user: CollectiveActor) {
+  const retentionDays = Number(process.env.COLLECTIVE_RETENTION_DAYS) || undefined;
+  if (storageMode() === "sheets") {
+    return google<RegisterResult>({action:"collectiveV1", command, user, retentionDays});
+  }
+  const file = path.join(directory(), "collective.json");
+  let rows: RegisterRow[] = [];
+  try { rows = JSON.parse(readFileSync(file, "utf8")); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  const {workEvents = [], familyEvents = [], roomInspections = []} = localState();
+  const plan = planCollective({workEvents, familyEvents, roomInspections}, rows, command, user, parisNow(),
+    crypto.randomUUID(), retentionDays);
+  if (plan.writes.length) {
+    const updated = new Map(rows.map(row => [row.id, row]));
+    for (const row of plan.writes) updated.set(row.id, row);
+    mkdirSync(directory(), {recursive:true});
+    const tmp = file + "." + crypto.randomUUID() + ".tmp";
+    try {
+      writeFileSync(tmp, JSON.stringify([...updated.values()]), {mode:0o600, flag:"wx"});
+      renameSync(tmp, file);
+    } finally { rmSync(tmp, {force:true}); }
+  }
+  return plan.result;
 }
 
 export async function readState({ fresh = false } = {}): Promise<State> {
