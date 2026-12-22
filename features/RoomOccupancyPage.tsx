@@ -6,6 +6,7 @@ import { RoomFilters, useRoomFilters } from "@/components/RoomFilters";
 import { Alert, Box, Button, Chip, Paper, Stack, Typography } from "@mui/material";
 import { PageTitle } from "@/components/HotelUI";
 import { RoomAvailabilityCheckbox } from "@/components/RoomAvailabilityCheckbox";
+import RoomCollectiveSection from "@/components/RoomCollectiveSection";
 import { OccupancyImportDialog } from "@/components/OccupancyImportDialog";
 import { rooms } from "@/lib/rooms";
 import { useRoomObservations } from "@/lib/useRoomObservations";
@@ -31,6 +32,7 @@ export default function RoomOccupancyPage() {
     <Stack spacing={2}>
       {notice && <Alert severity="success" onClose={() => setNotice("")}>{notice}</Alert>}
       <RoomFilters {...controls} counts={counts} total={rooms.length} visible={visibleCount} />
+      {exact && visibleGroups.some(group => group.rooms.some(room => room === exact)) && <RoomCollectiveSection key={exact} room={exact} />}
       {!visibleGroups.length && <Alert severity="info">Aucune chambre ne correspond à ces filtres.</Alert>}
       {visibleGroups.map(g => <Box component="section" key={g.label} aria-label={g.label}>
         <Typography variant="h6" component="h2" sx={{ mb: 1.5 }}>{g.label} · {g.rooms.length}</Typography>

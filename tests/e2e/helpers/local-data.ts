@@ -48,7 +48,7 @@ export function prepareE2ELocalData(environment: Record<string, string | undefin
 export function resetE2ELocalData(data: E2ELocalData, issues: Issue[] = []) {
   assertOwned(data);
   // Check every target before changing anything. Never follow a replacement symlink.
-  for (const name of ["hotel.json", "laundry-notifications.json", "inventory.json", "photos"]) {
+  for (const name of ["hotel.json", "laundry-notifications.json", "inventory.json", "collective.json", "photos"]) {
     const target = path.join(data.directory, name);
     let stat;
     try { stat = lstatSync(target); }
@@ -67,6 +67,7 @@ export function resetE2ELocalData(data: E2ELocalData, issues: Issue[] = []) {
     rmSync(path.join(data.directory, "photos"), { recursive: true, force: true });
     rmSync(path.join(data.directory, "laundry-notifications.json"), { force: true });
     rmSync(path.join(data.directory, "inventory.json"), { force: true });
+    rmSync(path.join(data.directory, "collective.json"), { force: true });
   } finally {
     rmSync(temporary, { force: true });
   }

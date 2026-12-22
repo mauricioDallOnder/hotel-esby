@@ -2,7 +2,7 @@ import {
   sessionRole,
   configuredRoles,
   clearSession,
-  passwordMatches,
+  loginIdentity,
   setSession,
 } from "@/lib/auth";
 
@@ -49,13 +49,14 @@ export async function POST(request: Request) {
       })
       .parse(await readBody(request, 1000));
 
-    if (!passwordMatches(password, role)) {
+    const identity = loginIdentity(password, role);
+    if (!identity) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
 
       throw new DomainError("Mot de passe incorrect.", 401);
     }
 
-    await setSession(role);
+    await setSession(role, identity.id);
 
     return Response.json({
       ok: true,

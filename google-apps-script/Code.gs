@@ -2,7 +2,7 @@
 // Run setup() once, then deploy as a web app. Never put API_TOKEN in client code.
 //https://script.google.com/macros/s/AKfycby8og5t12Q7D9_Nspi-CPu0j5bXygWcoCqPKeOP0sMy5mrRvQPkMfUd96cucJqrT7Xg/exec
 const SPREADSHEET_ID = '1mF0nUV0FihRnNJD0V6KnK7iJAjUleksrW-sPZvSd61I';
-const TABLES = { issues: 'Anomalies', inspections: 'Rondes', familyEvents: 'Absences et départs', roomInspections: 'Contrôles chambres', workEvents: 'Suivi quotidien', inventory: 'Inventaire' };
+const TABLES = { issues: 'Anomalies', inspections: 'Rondes', familyEvents: 'Absences et départs', roomInspections: 'Contrôles chambres', workEvents: 'Suivi quotidien', inventory: 'Inventaire', collective: 'Vie collective' };
 const HEADERS = ['ID', 'Version', 'Date', 'Lieu / zone', 'Titre / inspecteur', 'Statut', 'Priorité', 'Responsable', 'Photo Drive', 'Modifié le'].concat(Array.from({length: 12}, (_, i) => 'Données ' + (i + 1)));
 
 function setup() {
@@ -62,9 +62,9 @@ function records_(collection, source, requestedId) {
     let record;
     try { record = JSON.parse(row.slice(10, 22).map(chunk => String(chunk).slice(1)).join('')); }
     catch (_) { throw new Error('Données illisibles dans ' + TABLES[collection] + '. Vérifiez les colonnes de données.'); }
-    if (collection === 'issues' || collection === 'roomInspections') {
+    if (collection === 'issues' || collection === 'roomInspections' || collection === 'collective') {
       // Keep ambiguous history readable for reconciliation. Never pick an arbitrary copy for a write.
-      if ((source && ids.has(row[0])) || record.id !== row[0] || Number(row[1]) !== record.version)
+      if (((source || collection === 'collective') && ids.has(row[0])) || record.id !== row[0] || Number(row[1]) !== record.version)
         throw new Error('Identifiant en double ou version incohérente dans ' + TABLES[collection] + '. Faites vérifier la feuille avant de réessayer.');
       ids.add(row[0]);
     }
@@ -94,6 +94,11 @@ function doPost(e) {
     if (!input || typeof input !== 'object') throw requestError_('Requête invalide.');
     const token = PropertiesService.getScriptProperties().getProperty('API_TOKEN');
     if (!token || input.token !== token) return json_({ ok: false, code: 401, error: 'Accès refusé.' });
+    if (input.collection === 'collective') throw requestError_('Collection réservée.');
+    if (input.action === 'collectiveV1') {
+      lock = LockService.getScriptLock(); lock.waitLock(20000);
+      return collectiveAction_(input);
+    }
     if (String(input.action || '').indexOf('laundryPush') === 0) return laundryPushAction_(input);
     if (input.action === 'list') return json_({ ok: true, data: { issues: records_('issues'), inspections: records_('inspections'), familyEvents: records_('familyEvents'), roomInspections: records_('roomInspections'), workEvents: records_('workEvents'), maxIssuePhotos: 3, entryVersion: 4, deletedFamilyEventIds: deletedAbsences_() } });
     if (input.action === 'photo' || input.action === 'collectedItemPhoto') {
@@ -389,6 +394,11 @@ function recordRow_(collection, record, isEntry) {
       const photos = photoIds_(record).map(id => 'https://drive.google.com/file/d/' + id + '/view').join('\n');
       row = [record.id, record.version, record.date, record.room || '', record.notes, record.kind, '', record.actor, photos, record.updatedAt].map(safe).concat(chunks.map(chunk => 'j' + chunk));
     }
+    if (collection === 'collective') {
+      // Only technical metadata in the visible columns. The workbook itself must stay private.
+      const kind = {observation:'Observation', verification:'Vérification', removed:'Suppression'}[record.kind];
+      row = [record.id, record.version, kind, '', '', '', '', '', '', record.updatedAt].map(safe).concat(chunks.map(chunk => 'j' + chunk));
+    }
     return row;
 }
 function writeRecord_(collection, record, isEntry, current) {
@@ -677,8 +687,30 @@ function dispatchLaundryNotifications() {
 }
 
 const ROOM_CHECK_KEYS = ['taps', 'switches', 'leaks', 'lights', 'smoke', 'damage', 'window', 'bed', 'mattress', 'fridge', 'door_handle_clear', 'door_closer', 'radiator_clear', 'room_clutter'];
+// The authenticated Next route supplies the validated command and session identity.
+// The same script lock as the roster import protects the stay check and the write.
+function collectiveAction_(input) {
+  try {
+    const rows = records_('collective');
+    const workEvents = records_('workEvents').filter(e => e.kind === 'roomAvailability');
+    const tracked = new Set(workEvents.map(e => e.room));
+    const source = {
+      workEvents,
+      familyEvents: records_('familyEvents').filter(e => e.kind === 'depart'),
+      roomInspections: ROOM_GROUPS.every(group => group.rooms.every(room => tracked.has(room))) ? [] : records_('roomInspections')
+    };
+    const plan = CollectiveLogic.planCollective(source, rows, input.command, input.user,
+      Utilities.formatDate(new Date(), 'Europe/Paris', "yyyy-MM-dd'T'HH:mm"), Utilities.getUuid(), input.retentionDays);
+    for (const row of plan.writes) writeRecord_('collective', row, false, rows.find(old => old.id === row.id));
+    return json_({ok:true, data:plan.result});
+  } catch (error) {
+    return json_({ok:false, code:error.registerError ? error.code : 503,
+      error:error.registerError ? error.message : 'Le registre de vie collective est indisponible.'});
+  }
+}
 function headers_(collection) {
   const data = HEADERS.slice(10);
+  if (collection === 'collective') return ['ID', 'Version', 'Type de ligne', 'Réservé 1', 'Réservé 2', 'Réservé 3', 'Réservé 4', 'Réservé 5', 'Réservé 6', 'Modifié le'].concat(data);
   if (collection === 'inventory') return ['ID', 'Version', 'N° inventaire', 'Emplacement', 'Équipement', 'Ajouté le', 'Déplacements', 'Auteur', 'Photo Drive', 'Modifié le'].concat(data, ['Date de mise en service']);
   if (collection === 'workEvents') return ['ID', 'Version', 'Date', 'Chambre', 'Texte', 'Type de suivi', 'Réservé', 'Auteur', 'Réservé 2', 'Enregistré le'].concat(data);
   if (collection === 'familyEvents') return ['ID', 'Version', 'Date', 'Chambre', 'Famille', 'Événement', 'Signalé par', 'Observations', 'Photo Drive', 'Modifié le'].concat(data, ['Retour prévu']);
@@ -2041,3 +2073,418 @@ function publicInventoryItem(record) {
 return exports;
 })();
 // END GENERATED INVENTORY
+// BEGIN GENERATED VIE COLLECTIVE — npm run build:apps-script
+var CollectiveLogic = (function () {
+var modules = {};
+function require(name) { return modules[name]; }
+modules["./collective"] = (function () {
+var exports = {};
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.statusLabels = exports.interventionLabels = exports.originLabels = exports.categoryLabels = void 0;
+exports.parisNow = parisNow;
+exports.fitsStay = fitsStay;
+exports.categoryLabels = {
+    noise: "Nuisances sonores", children: "Enfants dans les couloirs", running: "Courses dans les couloirs",
+    shouting: "Cris et disputes", incivility: "Incivilités", disrespect: "Propos irrespectueux",
+    rules: "Non-respect du règlement intérieur", quiet: "Non-respect des horaires de tranquillité",
+    damage: "Dégradations", cleanliness: "Problèmes de propreté", clutter: "Encombrement des parties communes",
+    conflict: "Conflits entre résidents", aggression: "Comportement agressif", improvement: "Amélioration constatée", other: "Autre",
+};
+exports.originLabels = {
+    direct: "Constatation directe", resident: "Signalement d’un résident",
+    staff: "Signalement d’un membre du personnel", management: "Signalement de la direction", other: "Autre",
+};
+exports.interventionLabels = {
+    none: "Aucune intervention", verbal: "Rappel verbal", rules: "Rappel du règlement intérieur",
+    family: "Échange avec la famille", management: "Direction informée", other: "Autre",
+};
+exports.statusLabels = { pending: "À suivre", ongoing: "En cours", resolved: "Résolu" };
+const parisClock = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit",
+    hourCycle: "h23", hour: "2-digit", minute: "2-digit",
+});
+/** Same civil minute as the Paris hotel register and datetime-local fields, regardless of device zone. */
+function parisNow(date = new Date()) {
+    return parisClock.format(date).replace(" ", "T");
+}
+function fitsStay(stay, room, at) {
+    return stay.segments.some(segment => segment.room === room && segment.from <= at && (!segment.until || at < segment.until));
+}
+
+return exports;
+})();
+modules["./collectiveStays"] = (function () {
+var exports = {};
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.stayRegister = stayRegister;
+const collective_1 = require("./collective");
+function midnightAfter(day) {
+    return new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10) + "T00:00";
+}
+function eventTime(date, instant) {
+    if (instant && Number.isFinite(Date.parse(instant))) {
+        const local = (0, collective_1.parisNow)(new Date(instant));
+        if (local.startsWith(date))
+            return local;
+    }
+    return date + "T00:00";
+}
+/** Build intervals from the full server ledger, never from the compact browser snapshot.
+ * A reservation label alone can neither transfer a stay nor join two rooms. */
+function stayRegister(source, checks, now) {
+    const decisions = new Map(checks.map(check => [check.id, check]));
+    const segments = [];
+    const byRoom = new Map();
+    const departures = new Map();
+    const inspection = new Map();
+    const vacant = new Set();
+    const unknown = new Set();
+    const revisions = new Set();
+    for (const event of source.workEvents) {
+        if (event.kind !== "roomAvailability")
+            continue;
+        if (!event.id || revisions.has(event.id) || event.targetId !== event.room && event.targetId !== undefined)
+            throw new Error("Les identifiants d’occupation doivent être vérifiés.");
+        revisions.add(event.id);
+        const history = byRoom.get(event.room) || [];
+        history.push(event);
+        byRoom.set(event.room, history);
+    }
+    for (const event of source.familyEvents) {
+        if (event.kind !== "depart")
+            continue;
+        const dates = departures.get(event.room) || [];
+        dates.push(eventTime(event.date, event.updatedAt));
+        departures.set(event.room, dates);
+    }
+    for (const item of source.roomInspections) {
+        if (item.date > now.slice(0, 10) || byRoom.has(item.room))
+            continue;
+        const prior = inspection.get(item.room);
+        if (!prior || item.date + item.updatedAt > prior.date + prior.updatedAt)
+            inspection.set(item.room, item);
+    }
+    for (const [room, item] of inspection) {
+        if (item.occupied === false)
+            vacant.add(room);
+        // An inspection by itself cannot identify a family.
+        else if (item.occupied === true)
+            unknown.add(room);
+    }
+    for (const [room, events] of byRoom) {
+        events.sort((a, b) => a.expectedRevision - b.expectedRevision);
+        const ends = (departures.get(room) || []).sort();
+        let open;
+        let lastAt = "";
+        const close = (until) => {
+            if (open && (!open.until || open.until > until))
+                open.until = until;
+            open = undefined;
+        };
+        for (const [index, e] of events.entries()) {
+            // When the roster is recorded on its effective day, the upload is the first
+            // confirmed time. Midnight would assign earlier facts or departures to a new stay.
+            const at = eventTime(e.date, e.occurredAt);
+            if (at < lastAt || at > now || (index && (events[index - 1].expectedRevision + 1 !== e.expectedRevision ||
+                (e.expectedPreviousEventId !== undefined && e.expectedPreviousEventId !== events[index - 1].id)))) {
+                if (open)
+                    open.confirmed = false;
+                open = undefined;
+                unknown.add(room);
+                break;
+            }
+            lastAt = at;
+            const departed = open && ends.find(end => end >= open.from && end < at);
+            if (departed)
+                close(departed);
+            const continuation = open && e.free === false && !!e.guestName && open.last.guestName === e.guestName &&
+                (!open.until || at < open.until) && JSON.stringify(e.linkedRooms) === JSON.stringify(open.last.linkedRooms);
+            if (!continuation)
+                close(at);
+            if (e.free !== false)
+                continue;
+            if (!open) {
+                open = { id: e.id, room, from: at, confirmed: !!e.guestName || decisions.has(e.id), last: e,
+                    group: e.linkedRooms && e.occupancyImportId ? e.occupancyImportId : undefined };
+                segments.push(open);
+            }
+            open.last = e;
+            open.until = e.stayUntil ? midnightAfter(e.stayUntil) : undefined;
+        }
+        const last = events[events.length - 1];
+        if (unknown.has(room))
+            continue;
+        if (open) {
+            const departed = ends.find(end => end >= open.from);
+            if (departed && (!open.until || departed < open.until))
+                open.until = departed;
+            if (departed && departed <= now)
+                vacant.add(room);
+            else if (!open.confirmed || (open.until && open.until <= now))
+                unknown.add(room);
+        }
+        else if (last.free === true)
+            vacant.add(room);
+        else
+            unknown.add(room);
+    }
+    const links = new Map();
+    const batches = new Map(segments.filter(s => s.group).map(s => [s.group + "/" + s.room, s]));
+    for (const s of segments) {
+        if (!s.group || !s.last.linkedRooms)
+            continue;
+        const peers = s.last.linkedRooms.map(room => batches.get(s.group + "/" + room));
+        if (peers.every(p => (p === null || p === void 0 ? void 0 : p.confirmed) && p.last.guestName === s.last.guestName &&
+            JSON.stringify(p.last.linkedRooms) === JSON.stringify(s.last.linkedRooms)))
+            links.set(s.id, peers[0].id);
+    }
+    const byId = new Map(segments.map(s => [s.id, s]));
+    // Only a recorded Direction decision can carry a closed stay to a new segment.
+    for (const check of checks) {
+        const dst = byId.get(check.id), src = check.previousId && byId.get(check.previousId);
+        if (src && dst && src.confirmed && dst.confirmed && src.until && src.until <= dst.from && src.from < dst.from)
+            links.set(dst.id, src.id);
+    }
+    const canonical = (id) => {
+        const seen = new Set();
+        while (links.has(id) && links.get(id) !== id && !seen.has(id)) {
+            seen.add(id);
+            id = links.get(id);
+        }
+        return id;
+    };
+    const stays = new Map();
+    const candidates = new Map();
+    for (const segment of segments) {
+        const { room, from, until, confirmed } = segment;
+        if (from > now || (until && from >= until))
+            continue;
+        const current = !until || until > now;
+        const events = byRoom.get(room);
+        if (current && !vacant.has(room) && events[events.length - 1].id === segment.last.id)
+            candidates.set(room, segment);
+        if (!confirmed)
+            continue;
+        const id = canonical(segment.id);
+        const stay = stays.get(id) || { id, from, until, rooms: [], segments: [] };
+        if (stay.from > from)
+            stay.from = from;
+        if (!until || (stay.until && stay.until < until))
+            stay.until = until;
+        if (current && !unknown.has(room) && !vacant.has(room))
+            stay.rooms.push(room);
+        stay.segments.push({ room, from, until });
+        stays.set(id, stay);
+    }
+    return { stays, canonical, vacant: [...vacant], unverified: [...unknown], candidates, segments };
+}
+
+return exports;
+})();
+modules["./collectiveRegister"] = (function () {
+var exports = {};
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.planCollective = planCollective;
+const collective_1 = require("./collective");
+const collectiveStays_1 = require("./collectiveStays");
+function fail(message, code = 409) {
+    throw Object.assign(new Error(message), { code, registerError: true });
+}
+function deny() { return fail("Vous n’avez pas accès à cette occupation.", 403); }
+function conflict() { return fail("La fiche a changé. Actualisez avant de réessayer."); }
+function observationFields(row) {
+    const { room, occurredAt, categories, origin, description, interventions, status } = row;
+    return { room, occurredAt, categories, origin, description, interventions, status };
+}
+function visible(row, stayId) {
+    const { id, actor, createdAt, updatedAt, version, resolvedAt, followUps } = row;
+    return { ...observationFields(row), id, actor, createdAt, updatedAt, version, resolvedAt, followUps, stayId };
+}
+/** Run under the storage lock. The data sent to browsers never includes guest names,
+ * archived records from other stays, occupancy source rows or technical audit fields. */
+function planCollective(source, rows, command, user, now, followId, retentionDays) {
+    const { actor, actorId, direction } = user;
+    if (!actor || !actorId || typeof direction !== "boolean" ||
+        !["list", "review", "verify", "archive", "export", "create", "edit", "follow", "resolve", "delete"].includes(command.type))
+        deny();
+    const byId = new Map(rows.map(row => [row.id, row]));
+    if (byId.size !== rows.length)
+        fail("Identifiants en double. Faites vérifier le registre.", 409);
+    const checks = rows.filter((row) => row.kind === "verification");
+    const registry = (0, collectiveStays_1.stayRegister)(source, checks, now);
+    const { canonical, vacant, unverified, stays, candidates } = registry;
+    const writes = [];
+    const remove = (row, author) => ({
+        kind: "removed", id: row.id, actorId: author, updatedAt: now, version: row.version + 1,
+    });
+    const expired = new Set();
+    if (retentionDays && Number.isSafeInteger(retentionDays) && retentionDays > 0) {
+        const cutoff = Date.parse(now + "Z") - retentionDays * 86400000;
+        for (const stay of stays.values()) {
+            if (!stay.rooms.length && stay.until && Date.parse(stay.until + "Z") <= cutoff)
+                expired.add(stay.id);
+        }
+        for (const row of rows) {
+            if (row.kind === "observation" && expired.has(canonical(row.stayId))) {
+                const erased = remove(row, "retention");
+                byId.set(row.id, erased);
+                writes.push(erased);
+            }
+        }
+    }
+    const access = (stayId) => {
+        const stay = stays.get(stayId);
+        if (!stay || expired.has(stayId) || (!stay.rooms.length && (!direction || !stay.until || stay.until > now)))
+            deny();
+        return stay;
+    };
+    function snapshot(archiveId) {
+        const room = command.type === "list" && command.room;
+        const scope = archiveId ? [access(archiveId)] :
+            [...stays.values()].filter(stay => room ? stay.rooms.includes(room) : stay.rooms.length);
+        const allowed = new Set(scope.map(stay => stay.id));
+        const observations = [];
+        for (const row of byId.values()) {
+            if (row.kind !== "observation")
+                continue;
+            const stayId = canonical(row.stayId);
+            if (allowed.has(stayId) && (0, collective_1.fitsStay)(stays.get(stayId), row.room, row.occurredAt))
+                observations.push(visible(row, stayId));
+        }
+        return { result: { actor, direction, vacant, unverified, stays: scope, observations }, writes };
+    }
+    if (command.type === "list")
+        return snapshot();
+    if (command.type === "archive") {
+        if (!direction || access(command.stayId).rooms.length)
+            deny();
+        return snapshot(command.stayId);
+    }
+    if (command.type === "export") {
+        const stay = access(command.stayId);
+        const versions = new Map(command.versions.map(row => [row.id, row.version]));
+        if (versions.size !== command.versions.length)
+            conflict();
+        for (const row of byId.values()) {
+            if (row.kind !== "observation" || canonical(row.stayId) !== command.stayId)
+                continue;
+            if (!(0, collective_1.fitsStay)(stay, row.room, row.occurredAt))
+                continue;
+            if (versions.get(row.id) !== row.version)
+                conflict();
+            versions.delete(row.id);
+        }
+        if (versions.size)
+            conflict();
+        return { result: { authorized: true }, writes };
+    }
+    if (command.type === "review" || command.type === "verify") {
+        if (!direction)
+            deny();
+        const segment = candidates.get(command.room);
+        const prior = segment && byId.get(segment.id);
+        if (prior && prior.kind !== "verification")
+            conflict();
+        const previousId = prior === null || prior === void 0 ? void 0 : prior.previousId;
+        if (command.type === "review") {
+            const candidate = segment && { id: segment.id, from: segment.from, confirmed: segment.confirmed, previousId };
+            const archives = [...stays.values()].filter(s => !s.rooms.length && s.until && s.until <= now &&
+                !expired.has(s.id) && s.segments.some(seg => seg.room === command.room)).sort((a, b) => b.from.localeCompare(a.from));
+            return { result: { candidate, archives }, writes };
+        }
+        if (!segment || command.id !== segment.id || previousId !== command.expectedLink)
+            conflict();
+        if (command.previousId) {
+            const previous = access(command.previousId);
+            if (previous.rooms.length || !previous.until || previous.until > segment.from || previous.from >= segment.from ||
+                previous.id === segment.id || canonical(segment.id) !== segment.id || !segment.confirmed) {
+                fail("Vérifiez les dates et les occupations avant de relier les deux séjours.");
+            }
+        }
+        else if (segment.confirmed && !previousId)
+            conflict();
+        const verification = { kind: "verification", id: segment.id, previousId: command.previousId,
+            version: ((prior === null || prior === void 0 ? void 0 : prior.version) || 0) + 1, updatedAt: now, actorId,
+            changes: [...((prior === null || prior === void 0 ? void 0 : prior.changes) || []), { at: now, actorId, action: command.previousId ? "link" : previousId ? "unlink" : "confirm" }] };
+        return { result: { authorized: true }, writes: [...writes, verification] };
+    }
+    const current = byId.get(command.id);
+    if ((command.type === "delete" || command.type === "edit") && !direction)
+        deny();
+    let next;
+    const audit = { at: now, actorId, action: command.type };
+    const anchor = (stayId, fields) => {
+        const stay = access(stayId);
+        if (fields.occurredAt > now)
+            fail("L’observation ne peut pas être datée dans le futur.", 400);
+        if (!(0, collective_1.fitsStay)(stay, fields.room, fields.occurredAt))
+            fail("Cette date ne correspond pas à l’occupation de la chambre. Vérifiez le séjour.");
+        const segment = registry.segments.find(s => s.room === fields.room && canonical(s.id) === stayId &&
+            s.from <= fields.occurredAt && (!s.until || fields.occurredAt < s.until));
+        if (!segment)
+            conflict();
+        return segment.id;
+    };
+    if (command.type === "create") {
+        const { stayId } = command;
+        const fields = { id: command.id, ...observationFields(command) };
+        const segmentId = anchor(stayId, fields);
+        if (current) {
+            if (current.kind !== "observation" || current.stayId !== segmentId || current.audit[0].actorId !== actorId ||
+                Object.entries(fields).some(([key, value]) => JSON.stringify(current[key]) !== JSON.stringify(value)))
+                conflict();
+            return snapshot(access(stayId).rooms.length ? undefined : stayId);
+        }
+        next = { ...fields, kind: "observation", stayId: segmentId, actor, createdAt: now, updatedAt: now, version: 1,
+            ...(fields.status === "resolved" ? { resolvedAt: now } : {}), followUps: [], audit: [audit] };
+    }
+    else {
+        if (!current || current.kind !== "observation")
+            deny();
+        const stayId = canonical(current.stayId);
+        access(stayId);
+        if (current.version !== command.version)
+            conflict();
+        if (command.type === "delete")
+            next = remove(current, actorId);
+        else {
+            next = { ...current, updatedAt: now, version: current.version + 1, audit: [...current.audit, audit] };
+            if (command.type === "edit") {
+                const fields = observationFields(command);
+                if (current.followUps.some(item => item.at < fields.occurredAt))
+                    fail("Un suivi précède cette date.", 400);
+                audit.changed = Object.keys(fields).filter(key => JSON.stringify(current[key]) !==
+                    JSON.stringify(fields[key]));
+                next = { ...next, ...fields, stayId: anchor(stayId, fields) };
+            }
+            else if (command.type === "follow") {
+                const { notes, status, interventions } = command;
+                next.followUps = [...current.followUps, { id: followId, at: now, actor, notes, status, interventions }];
+                next.status = status;
+            }
+            else if (command.type === "resolve")
+                next.status = "resolved";
+            else
+                deny();
+            if (next.status === "resolved")
+                next.resolvedAt = current.resolvedAt || now;
+            else
+                delete next.resolvedAt;
+        }
+    }
+    if (JSON.stringify(next).length > 420000)
+        fail("Cette fiche a atteint la capacité du registre.", 413);
+    byId.set(next.id, next);
+    writes.push(next);
+    const id = next.kind === "observation" ? next.stayId : (current === null || current === void 0 ? void 0 : current.kind) === "observation" && current.stayId;
+    return snapshot(id && !access(canonical(id)).rooms.length ? canonical(id) : undefined);
+}
+
+return exports;
+})();
+return modules["./collectiveRegister"];
+})();
+// END GENERATED VIE COLLECTIVE
