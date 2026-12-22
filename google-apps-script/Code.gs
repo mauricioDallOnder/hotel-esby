@@ -2081,16 +2081,18 @@ modules["./collective"] = (function () {
 var exports = {};
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.statusLabels = exports.interventionLabels = exports.originLabels = exports.categoryLabels = void 0;
+exports.statusLabels = exports.interventionLabels = exports.originLabels = exports.categoryLabels = exports.activeCategoryLabels = void 0;
 exports.parisNow = parisNow;
 exports.fitsStay = fitsStay;
-exports.categoryLabels = {
+exports.activeCategoryLabels = {
     noise: "Nuisances sonores", children: "Enfants dans les couloirs", running: "Courses dans les couloirs",
     shouting: "Cris et disputes", incivility: "Incivilités", disrespect: "Propos irrespectueux",
     rules: "Non-respect du règlement intérieur", quiet: "Non-respect des horaires de tranquillité",
     damage: "Dégradations", cleanliness: "Problèmes de propreté", clutter: "Encombrement des parties communes",
-    conflict: "Conflits entre résidents", aggression: "Comportement agressif", improvement: "Amélioration constatée", other: "Autre",
+    conflict: "Conflits entre résidents", aggression: "Comportement agressif", absence: "Absence de l’hôtel", other: "Autre",
 };
+// Preserve the meaning of older observations without offering the retired type for new ones.
+exports.categoryLabels = { ...exports.activeCategoryLabels, improvement: "Amélioration constatée" };
 exports.originLabels = {
     direct: "Constatation directe", resident: "Signalement d’un résident",
     staff: "Signalement d’un membre du personnel", management: "Signalement de la direction", other: "Autre",
@@ -2414,6 +2416,9 @@ function planCollective(source, rows, command, user, now, followId, retentionDay
     const current = byId.get(command.id);
     if ((command.type === "delete" || command.type === "edit") && !direction)
         deny();
+    if ((command.type === "create" || command.type === "edit") && command.categories.includes("improvement") &&
+        (command.type === "create" || (current === null || current === void 0 ? void 0 : current.kind) !== "observation" || !current.categories.includes("improvement")))
+        fail("Ce type d’observation n’est plus disponible.", 400);
     let next;
     const audit = { at: now, actorId, action: command.type };
     const anchor = (stayId, fields) => {

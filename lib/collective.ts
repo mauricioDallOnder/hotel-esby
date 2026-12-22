@@ -1,10 +1,12 @@
-export const categoryLabels = {
+export const activeCategoryLabels = {
   noise: "Nuisances sonores", children: "Enfants dans les couloirs", running: "Courses dans les couloirs",
   shouting: "Cris et disputes", incivility: "Incivilités", disrespect: "Propos irrespectueux",
   rules: "Non-respect du règlement intérieur", quiet: "Non-respect des horaires de tranquillité",
   damage: "Dégradations", cleanliness: "Problèmes de propreté", clutter: "Encombrement des parties communes",
-  conflict: "Conflits entre résidents", aggression: "Comportement agressif", improvement: "Amélioration constatée", other: "Autre",
+  conflict: "Conflits entre résidents", aggression: "Comportement agressif", absence: "Absence de l’hôtel", other: "Autre",
 } as const;
+// Preserve the meaning of older observations without offering the retired type for new ones.
+export const categoryLabels = { ...activeCategoryLabels, improvement: "Amélioration constatée" } as const;
 export const originLabels = {
   direct: "Constatation directe", resident: "Signalement d’un résident",
   staff: "Signalement d’un membre du personnel", management: "Signalement de la direction", other: "Autre",

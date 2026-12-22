@@ -120,6 +120,9 @@ export function planCollective(
 
   const current = byId.get(command.id);
   if ((command.type === "delete" || command.type === "edit") && !direction) deny();
+  if ((command.type === "create" || command.type === "edit") && command.categories.includes("improvement") &&
+      (command.type === "create" || current?.kind !== "observation" || !current.categories.includes("improvement")))
+    fail("Ce type d’observation n’est plus disponible.", 400);
   let next: RegisterRow;
   const audit: Audit = { at: now, actorId, action: command.type };
   const anchor = (stayId: string, fields: ObservationFields) => {

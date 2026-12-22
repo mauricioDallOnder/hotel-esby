@@ -7,7 +7,7 @@ import FilterListRounded from "@mui/icons-material/FilterListRounded";
 import ScheduleRounded from "@mui/icons-material/ScheduleRounded";
 import PendingActionsRounded from "@mui/icons-material/PendingActionsRounded";
 import CheckCircleOutlineRounded from "@mui/icons-material/CheckCircleOutlineRounded";
-import { categoryLabels, interventionLabels, originLabels, statusLabels, type CollectiveStatus, type CollectiveStay } from "@/lib/collective";
+import { activeCategoryLabels, categoryLabels, interventionLabels, originLabels, statusLabels, type CollectiveStatus, type CollectiveStay } from "@/lib/collective";
 import { periodLabels, type CollectiveFilters, type CollectivePeriod } from "@/lib/collectiveSummary";
 import { displayDate, today } from "@/lib/domain";
 import { roomGroups, rooms } from "@/lib/rooms";
@@ -51,7 +51,7 @@ export function RoomField({ value, onChange, stays, search, options }: {
 }
 
 export function SelectField<K extends string>({ label, all, value, onChange, choices }: {
-  label: string; all?: string; value?: K; onChange: (value: K) => void; choices: Record<K, string>;
+  label: string; all?: string; value?: K; onChange: (value: K) => void; choices: Partial<Record<K, string>>;
 }) {
   return <TextField fullWidth select label={label} value={value || ""} onChange={event => onChange(event.target.value as K)}
     slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
@@ -60,8 +60,8 @@ export function SelectField<K extends string>({ label, all, value, onChange, cho
   </TextField>;
 }
 
-export function Filters({ stay, filters, change }: {
-  stay?: CollectiveStay; filters: CollectiveFilters; change: (value: CollectiveFilters) => void;
+export function Filters({ stay, filters, change, hasImprovements }: {
+  stay?: CollectiveStay; filters: CollectiveFilters; change: (value: CollectiveFilters) => void; hasImprovements: boolean;
 }) {
   const [more, setMore] = useState(false);
   const fields = useId();
@@ -93,7 +93,8 @@ export function Filters({ stay, filters, change }: {
         choices={Object.fromEntries(roomOptions.map(room => [room, room]))} onChange={filter("room")} />}
       <SelectField label="Étage" all="Tous les étages" value={filters.floor}
         choices={Object.fromEntries(roomGroups.map(group => [group.rooms[0][0], group.label]))} onChange={filter("floor")} />
-      <SelectField label="Type d’observation" all="Tous les types" value={filters.category} choices={categoryLabels} onChange={filter("category")} />
+      <SelectField label="Type d’observation" all="Tous les types" value={filters.category}
+        choices={hasImprovements || filters.category === "improvement" ? categoryLabels : activeCategoryLabels} onChange={filter("category")} />
       <SelectField label="Origine" all="Toutes les origines" value={filters.origin} choices={originLabels} onChange={filter("origin")} />
       <SelectField label="Intervention effectuée" all="Toutes les interventions" value={filters.intervention} choices={interventionLabels} onChange={filter("intervention")} />
       <SelectField label="Statut" all="Tous les statuts" value={filters.status} choices={statusLabels} onChange={filter("status")} />

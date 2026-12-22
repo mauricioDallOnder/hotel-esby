@@ -45,6 +45,19 @@ test("French singular, 1er, private fields absent from copied text, no improveme
   assert.equal(result.first, result.last);
 });
 
+test("hotel absences use French singular and plural and remain distinct from historical improvements", () => {
+  const first = event("2026-12-01T10:00", {categories:["absence"], origin:"staff"});
+  const next = event("2026-12-04T20:00", {categories:["absence"]});
+  const legacy = event("2026-12-02T18:00", {categories:["improvement"]});
+  assert.match(summarize([first]).text, /L’observation concerne une absence de l’hôtel/);
+  const selected = summarize([legacy, first, next], {category:"absence"});
+  assert.equal(selected.total, 2);
+  assert.deepEqual(selected.filterLabels, ["Type · Absence de l’hôtel"]);
+  assert.match(selected.text, /Deux observations concernent des absences de l’hôtel/);
+  assert.doesNotMatch(selected.text, /amélioration|départ/i);
+  assert.equal(summarize([legacy], {category:"absence"}).total, 0);
+});
+
 test("one event with multiple categories, actions and follow-ups counts once and notes remain chronological", () => {
   const row = event("2026-12-17T19:00", {
     categories: ["children", "running"], interventions: ["family", "verbal"], status: "resolved",
