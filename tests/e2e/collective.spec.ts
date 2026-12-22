@@ -81,6 +81,27 @@ test("mobile · saisie rapide, indicateurs, synthèse, suivi et copie", async ({
   expect(errors).toEqual([]);
 });
 
+test("mobile · saisir et filtrer une absence de l’hôtel sans clôturer le séjour", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start(page);
+  await page.getByLabel("Rechercher une chambre", { exact: true }).fill("210");
+  await page.getByRole("button", { name: "Ajouter une observation" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Afficher tous les types" }).click();
+  await expect(dialog.getByRole("button", { name: "Amélioration constatée" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Absence de l’hôtel" }).click();
+  await dialog.getByRole("button", { name: "Enregistrer l’observation" }).click();
+  await expect(page.getByRole("article")).toContainText("Absence de l’hôtel");
+  await expect(page.getByText(/L’observation concerne une absence de l’hôtel/)).toBeVisible();
+  await page.getByRole("button", { name: "Filtres", exact: true }).click();
+  const type = page.getByLabel("Type d’observation", { exact: true });
+  await expect(type.locator('option[value="improvement"]')).toHaveCount(0);
+  await type.selectOption({ label: "Absence de l’hôtel" });
+  await expect(page.getByRole("article")).toHaveCount(1);
+  await type.selectOption("noise");
+  await expect(page.getByRole("article")).toHaveCount(0);
+});
+
 test("direction · période, filtres, correction, fiche, rapport et suppression", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await start(page, true);

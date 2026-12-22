@@ -16,9 +16,10 @@ import Inventory2Rounded from "@mui/icons-material/Inventory2Rounded";
 import ForumRounded from "@mui/icons-material/ForumRounded";
 import WarningAmberRounded from "@mui/icons-material/WarningAmberRounded";
 import TaskAltRounded from "@mui/icons-material/TaskAltRounded";
+import DirectionsWalkRounded from "@mui/icons-material/DirectionsWalkRounded";
 import EditNoteRounded from "@mui/icons-material/EditNoteRounded";
 import {
-  categoryLabels, fitsStay, interventionLabels, originLabels, parisNow, statusLabels,
+  activeCategoryLabels, categoryLabels, fitsStay, interventionLabels, originLabels, parisNow, statusLabels,
   type Category, type CollectiveCommand, type CollectiveData, type CollectiveStatus, type CollectiveStay,
   type Intervention, type Observation, type ObservationFields,
 } from "@/lib/collective";
@@ -29,7 +30,8 @@ const icons = {
   noise: VolumeUpRounded, children: ChildCareRounded, running: DirectionsRunRounded,
   shouting: RecordVoiceOverRounded, incivility: ReportProblemRounded, disrespect: SpeakerNotesOffRounded,
   rules: RuleRounded, quiet: BedtimeRounded, damage: ConstructionRounded, cleanliness: CleaningServicesRounded,
-  clutter: Inventory2Rounded, conflict: ForumRounded, aggression: WarningAmberRounded, improvement: TaskAltRounded, other: EditNoteRounded,
+  clutter: Inventory2Rounded, conflict: ForumRounded, aggression: WarningAmberRounded, absence: DirectionsWalkRounded,
+  improvement: TaskAltRounded, other: EditNoteRounded,
 };
 
 function toggle<T extends string>(values: T[], key: T) {
@@ -67,6 +69,7 @@ export function ObservationDialog({ room = "", stay, stays, vacant, unverified, 
   const selected = stay || stays.find(s => s.id === selectedId);
   const options = (record || stay) && selected ? [...new Set(selected.segments.map(s => s.room))] : undefined;
   const { occurredAt, categories, interventions, status, description } = values;
+  const choices = record?.categories.includes("improvement") ? categoryLabels : activeCategoryLabels;
   function update(patch: Partial<ObservationFields>) {
     setValues(current => ({ ...current, ...patch }));
     setError("");
@@ -149,7 +152,7 @@ export function ObservationDialog({ room = "", stay, stays, vacant, unverified, 
           <Box role="group" aria-label="Type d’observation">
             <Typography sx={{ fontWeight: 700, mb: 1 }}>Type d’observation <Typography variant="caption" color="text.secondary">· Plusieurs choix possibles</Typography></Typography>
             <Box sx={{ display: "grid", gap: 0.75, gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(3, minmax(0, 1fr))" } }}>
-              {(Object.keys(categoryLabels) as Category[]).map((key, index) => {
+              {(Object.keys(choices) as Category[]).map((key, index) => {
                 const active = categories.includes(key);
                 if (mobile && !allTypes && index >= 4 && !active) return null;
                 const Icon = icons[key];

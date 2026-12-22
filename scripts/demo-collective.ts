@@ -34,8 +34,8 @@ const facts: Pick<Observation, "occurredAt" | "categories" | "description" | "or
     interventions: ["verbal"], status: "resolved",
   },
   {
-    occurredAt: "2026-12-20T17:05", categories: ["improvement"], origin: "direct",
-    description: "À la sortie de l’ascenseur, les enfants ont rangé le ballon et traversé le couloir en marchant, accompagnés d’un adulte.",
+    occurredAt: "2026-12-20T17:05", categories: ["absence"], origin: "staff",
+    description: "La réception a signalé que la famille avait annoncé son absence pour la nuit du 20 au 21 décembre.",
     interventions: ["none"], status: "resolved",
   },
   {
@@ -51,6 +51,10 @@ const observations = facts.map<Observation>((fact, index) => ({
 observations[4].followUps = [{
   at: "2026-12-18T20:00", id: "suivi-fictif", actor: "Équipe de démonstration", status: "resolved",
   interventions: ["none"], notes: "Lors du deuxième passage, la porte était fermée et aucune musique n’était audible depuis le palier.",
+}];
+observations[5].followUps = [{
+  at: "2026-12-21T10:15", id: "retour-fictif", actor: "Équipe de démonstration", status: "resolved",
+  interventions: ["none"], notes: "La famille s’est présentée à la réception à 10 h 15 pour signaler son retour.",
 }];
 const file = process.argv[2];
 if (!file?.toLowerCase().endsWith(".pdf")) throw new Error("Indiquez le fichier PDF de destination.");

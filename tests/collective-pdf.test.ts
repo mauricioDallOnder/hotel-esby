@@ -88,6 +88,17 @@ test("one page retains the exact French summary and history without counting fol
   assert.match(text, /Premier contrôle.*Deuxième contrôle/);
 });
 
+test("the absence filter retains the French category in both the breakdown and the detailed history", () => {
+  const observations = [entry(), entry({
+    id: "absence-fictive", categories: ["absence"], interventions: ["none"],
+    description: "La réception signale une absence pour la nuit.",
+  })];
+  const text = pages(buildCollectivePdf({ ...options, observations, filters: { category: "absence" } })).join(" ");
+  assert.match(text, /Répartition des observations.*Absence de l’hôtel 1 20\/12\/2026/);
+  assert.match(text, /Historique détaillé.*Absence de l’hôtel La réception signale une absence pour la nuit\./);
+  assert.doesNotMatch(text, /Nuisances sonores|Écoute à l’étage/);
+});
+
 test("room transfers preserve the original location while a different stay and out-of-scope dates stay private", () => {
   const observations = [
     entry({ id: "previous", occurredAt: "2026-12-10T20:00", room: "401", description: "Ancienne chambre" }),

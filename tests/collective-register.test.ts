@@ -45,6 +45,21 @@ test("Paris wall time, DST, strict lists, limits, invalid room and forged author
   assert.throws(() => run({...create, occurredAt:"2026-03-01T22:00"}), /occupation/);
   assert.throws(() => run({...create, room:"201"}), /occupation/);
 });
+test("absences keep the stay open and the old improvement category is only valid on existing records", () => {
+  const {run, create, id, first, rows} = setup();
+  assert.throws(() => run({...create, categories:["improvement"]}), /plus disponible/);
+  const data = run({...create, categories:["absence"]});
+  assert.equal(data.stays[0].id, first.id);
+  assert.deepEqual(data.stays[0].rooms, ["204"]);
+  assert.deepEqual(data.observations[0].categories, ["absence"]);
+  const edit = {type:"edit" as const, id, version:1, ...fields};
+  assert.throws(() => run({...edit, categories:["improvement"]}, boss), /plus disponible/);
+  const legacy = rows.get(id);
+  assert.ok(legacy?.kind === "observation");
+  rows.set(id, {...legacy, categories:["improvement"]});
+  const corrected = run({...edit, categories:["improvement"], description:"Correction fictive"}, boss);
+  assert.deepEqual(corrected.observations[0].categories, ["improvement"]);
+});
 test("unique receipts, immutable observation text on follow-up, version, audit, removal and export", () => {
   const {run, create, first, id, rows} = setup();
   assert.equal(run(create).observations[0].actor, staff.actor);

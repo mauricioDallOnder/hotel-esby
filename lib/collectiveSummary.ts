@@ -159,14 +159,16 @@ function themes(summary: CollectiveSummary) {
   // A reported improvement stays a report, even when its category is named "Amélioration constatée".
   const improvement = rows.find(row => row.categories.includes("improvement"));
   const facts = breakdown.filter(item => item.category !== "improvement");
-  const topic = (category: Category) => topics[category] || "la rubrique « " + categoryLabels[category] + " »";
+  const topic = (category: Category, n: number) => category === "absence"
+    ? (n === 1 ? "une absence de l’hôtel" : "des absences de l’hôtel")
+    : topics[category] || "la rubrique « " + categoryLabels[category] + " »";
   const main = facts.slice(0, 3);
   const mentions = main.map(({ category, count: n }, index) => {
     const subject = count(n, true) + (index ? "" : n === 1 ? " observation" : " observations");
     const verb = index === 1 ? n === 1 ? " porte sur " : " portent sur " : n === 1 ? " concerne " : " concernent ";
-    return subject + verb + topic(category);
+    return subject + verb + topic(category, n);
   });
-  const text = total === 1 ? "L’observation concerne " + list.format(main.map(item => topic(item.category)))
+  const text = total === 1 ? "L’observation concerne " + list.format(main.map(item => topic(item.category, item.count)))
     : capital(list.format(mentions));
   return [
     main.length && text + ".",

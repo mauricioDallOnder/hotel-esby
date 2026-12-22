@@ -131,7 +131,8 @@ export function CollectiveView({ data, busy, save, selection, historyOnly }: Reg
   const invalid = filters.period === "custom" && (!filters.start || !filters.end || filters.start > filters.end || filters.end > day);
   const filtered = !!summary.filterLabels.length || !!filters.period && filters.period !== "arrival";
   return <Stack spacing={2}>
-    <Filters stay={selection?.stay} filters={filters} change={setFilters} />
+    <Filters stay={selection?.stay} filters={filters} change={setFilters} hasImprovements={data.observations.some(row =>
+      (!selection || row.stayId === selection.stay.id) && row.categories.includes("improvement"))} />
     {invalid ? <Alert severity="warning">Vérifiez les deux dates. La période doit se terminer au plus tard aujourd’hui.</Alert> : <>
       {!selection && <HotelIndicators summary={summary} filters={filters} day={day} change={value => {
         setFilters(value);
