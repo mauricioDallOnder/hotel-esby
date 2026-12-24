@@ -2305,12 +2305,15 @@ function visible(row, stayId) {
     const { id, actor, createdAt, updatedAt, version, resolvedAt, followUps } = row;
     return { ...observationFields(row), id, actor, createdAt, updatedAt, version, resolvedAt, followUps, stayId };
 }
-/** Run under the storage lock. The data sent to browsers never includes guest names,
- * archived records from other stays, occupancy source rows or technical audit fields. */
+/** Run under the storage lock. Only an explicit archive request returns the text
+ * of a closed stay. The Direction overview receives filter metadata separately. */
 function planCollective(source, rows, command, user, now, followId, retentionDays) {
     const { actor, actorId, direction } = user;
     if (!actor || !actorId || typeof direction !== "boolean" ||
         !["list", "review", "verify", "archive", "export", "create", "edit", "follow", "resolve", "delete"].includes(command.type))
+        deny();
+    const includeArchives = command.type === "list" && command.includeArchives === true;
+    if (includeArchives && (!direction || command.room !== undefined))
         deny();
     const byId = new Map(rows.map(row => [row.id, row]));
     if (byId.size !== rows.length)
@@ -2337,9 +2340,12 @@ function planCollective(source, rows, command, user, now, followId, retentionDay
             }
         }
     }
+    function isArchive(stay) {
+        return !stay.rooms.length && !!stay.until && stay.until <= now && !expired.has(stay.id);
+    }
     const access = (stayId) => {
         const stay = stays.get(stayId);
-        if (!stay || expired.has(stayId) || (!stay.rooms.length && (!direction || !stay.until || stay.until > now)))
+        if (!stay || (!stay.rooms.length && (!direction || !isArchive(stay))))
             deny();
         return stay;
     };
@@ -2349,14 +2355,26 @@ function planCollective(source, rows, command, user, now, followId, retentionDay
             [...stays.values()].filter(stay => room ? stay.rooms.includes(room) : stay.rooms.length);
         const allowed = new Set(scope.map(stay => stay.id));
         const observations = [];
+        const archiveIndex = includeArchives ? [] : undefined;
         for (const row of byId.values()) {
             if (row.kind !== "observation")
                 continue;
             const stayId = canonical(row.stayId);
-            if (allowed.has(stayId) && (0, collective_1.fitsStay)(stays.get(stayId), row.room, row.occurredAt))
+            const stay = stays.get(stayId);
+            if (!stay || !(0, collective_1.fitsStay)(stay, row.room, row.occurredAt))
+                continue;
+            if (allowed.has(stayId))
                 observations.push(visible(row, stayId));
+            else if (archiveIndex && isArchive(stay)) {
+                const { id, room, occurredAt, createdAt, categories, origin, interventions, status } = row;
+                archiveIndex.push({
+                    id, stayId, room, occurredAt, createdAt, categories, origin, interventions, status,
+                    rooms: [...new Set(stay.segments.map(segment => segment.room))], from: stay.from, until: stay.until,
+                    followUps: row.followUps.map(({ at, interventions }) => ({ at, interventions })),
+                });
+            }
         }
-        return { result: { actor, direction, vacant, unverified, stays: scope, observations }, writes };
+        return { result: { actor, direction, vacant, unverified, stays: scope, observations, ...(archiveIndex && { archiveIndex }) }, writes };
     }
     if (command.type === "list")
         return snapshot();
@@ -2393,8 +2411,8 @@ function planCollective(source, rows, command, user, now, followId, retentionDay
         const previousId = prior === null || prior === void 0 ? void 0 : prior.previousId;
         if (command.type === "review") {
             const candidate = segment && { id: segment.id, from: segment.from, confirmed: segment.confirmed, previousId };
-            const archives = [...stays.values()].filter(s => !s.rooms.length && s.until && s.until <= now &&
-                !expired.has(s.id) && s.segments.some(seg => seg.room === command.room)).sort((a, b) => b.from.localeCompare(a.from));
+            const archives = [...stays.values()].filter(s => isArchive(s) && s.segments.some(seg => seg.room === command.room))
+                .sort((a, b) => b.from.localeCompare(a.from));
             return { result: { candidate, archives }, writes };
         }
         if (!segment || command.id !== segment.id || previousId !== command.expectedLink)

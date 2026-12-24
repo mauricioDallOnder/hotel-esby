@@ -5,7 +5,7 @@ import { today } from "../../lib/domain";
 const day = today();
 const earlier = new Date(Date.parse(day) - 10 * 86_400_000).toISOString().slice(0, 10);
 
-async function start(page: Page, direction = false) {
+async function start(page: Page, direction = false, linkedRooms: string[] = []) {
   const role = direction ? "direction" : "employe";
   const password = direction ? "test-direction" : "test-employee";
   expect((await page.request.post("/api/session", { data: { role, password } })).ok()).toBe(true);
@@ -14,6 +14,8 @@ async function start(page: Page, direction = false) {
       { room: "210", status: "occupied", guestName: "Séjour fictif A", stayUntil: day, expectedPreviousEventId: null },
       { room: "312", status: "occupied", guestName: "Séjour fictif B", stayUntil: day, expectedPreviousEventId: null },
       { room: "314", status: "available", expectedPreviousEventId: null },
+      ...linkedRooms.map(room => ({ room, linkedRooms, status: "occupied", guestName: "Séjour fictif lié",
+        stayUntil: day, expectedPreviousEventId: null })),
     ],
   } });
   await expect(roster).toBeOK();
@@ -100,6 +102,139 @@ test("mobile · saisir et filtrer une absence de l’hôtel sans clôturer le s�
   await expect(page.getByRole("article")).toHaveCount(1);
   await type.selectOption("noise");
   await expect(page.getByRole("article")).toHaveCount(0);
+});
+
+test("direction · une absence reste visible après la clôture du séjour lié, sans suivre les nouveaux occupants", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  const previous = await start(page, true, ["212", "215"]);
+  const description = "Absence fictive signalée pendant la ronde.";
+  const notes = "Confirmation fictive encore attendue.";
+  const active = "Observation du séjour en cours.";
+  const id = randomUUID();
+  const create = { type: "create", occurredAt: earlier + "T10:30", interventions: ["none"], status: "pending", origin: "staff" };
+  await expect(await page.request.post("/api/collective", { data: {
+    ...create, id, stayId: previous("212"), room: "212", categories: ["absence"], description,
+  } })).toBeOK();
+  await expect(await page.request.post("/api/collective", { data: {
+    type: "follow", id, version: 1, notes, interventions: ["management"], status: "ongoing",
+  } })).toBeOK();
+  await expect(await page.request.post("/api/collective", { data: {
+    ...create, id: randomUUID(), stayId: previous("210"), room: "210", categories: ["noise"], description: active,
+  } })).toBeOK();
+  await expect(await page.request.post("/api/occupancy/import", { data: {
+    id: randomUUID(), date: day, actor: "Test", rows: [
+      { room: "212", status: "occupied", guestName: "Autre séjour fictif", stayUntil: day, expectedPreviousEventId: previous("212") },
+      { room: "215", status: "available", expectedPreviousEventId: previous("215") },
+    ],
+  } })).toBeOK();
+  await page.reload();
+
+  const archive = page.getByRole("button", { name: /Consulter l’archive/ });
+  const ongoing = page.getByRole("button", { name: /Situations en cours/ });
+  const current = page.getByText(active, { exact: true });
+  await expect(archive).toBeVisible();
+  await expect(current).toBeVisible();
+  await expect(ongoing).toContainText("1");
+  await expect(page.getByRole("button", { name: /Situations à suivre/ })).toContainText("1");
+  await expect(page.locator("body")).not.toContainText(description);
+  await expect(page.locator("body")).not.toContainText(notes);
+  await page.screenshot({ path: testInfo.outputPath("vie-collective-archives.png"), animations: "disabled", fullPage: true });
+
+  await page.getByRole("button", { name: /Séjours en cours/ }).click();
+  await expect(archive).toHaveCount(0);
+  await expect(current).toBeVisible();
+  await page.getByRole("button", { name: /Séjours terminés/ }).click();
+  await expect(current).toHaveCount(0);
+  await expect(archive).toBeVisible();
+  const period = page.getByLabel("Période", { exact: true });
+  await period.selectOption("7");
+  await expect(archive).toHaveCount(0);
+  await period.selectOption("30");
+  await expect(archive).toBeVisible();
+  await page.getByRole("button", { name: /Tous les séjours/ }).click();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(current).toBeVisible();
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
+  await page.screenshot({ path: testInfo.outputPath("vie-collective-archives-mobile.png"), animations: "disabled", fullPage: true });
+  await archive.click();
+  const dialog = page.getByRole("dialog", { name: /Archive · Chambre 212/ });
+  await expect(dialog.getByRole("article")).toContainText(description);
+  await expect(dialog.getByRole("article")).toContainText(notes);
+  await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const search = page.getByLabel("Rechercher une chambre", { exact: true });
+  await search.fill("212");
+  await expect(page.getByText("Aucune observation enregistrée pour cette occupation.")).toBeVisible();
+  await expect(archive).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(description);
+  await search.fill("215");
+  await expect(page.getByText("Cette chambre est actuellement inoccupée.")).toBeVisible();
+  await expect(archive).toBeVisible();
+  await expect(page.getByText("Séjours précédents · Chambre 212")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Ajouter une observation" })).toHaveCount(0);
+
+  await expect(await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).toBeOK();
+  await page.reload();
+  await expect(current).toBeVisible();
+  await expect(ongoing).toContainText("0");
+  await expect(archive).toHaveCount(0);
+  await search.fill("212");
+  await expect(page.getByText("Aucune observation enregistrée pour cette occupation.")).toBeVisible();
+  await expect(archive).toHaveCount(0);
+});
+
+test("direction · les suivis restent visibles quand toutes les observations sont archivées", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  const previous = await start(page, true);
+  const rooms = ["210", "312"];
+  for (const room of rooms) {
+    await expect(await page.request.post("/api/collective", { data: {
+      type: "create", id: randomUUID(), stayId: previous(room), room, occurredAt: earlier + "T11:50",
+      categories: ["absence"], origin: "staff", description: "Exemple de suivi de la réception.",
+      interventions: ["other"], status: "ongoing",
+    } })).toBeOK();
+  }
+  await expect(await page.request.post("/api/occupancy/import", { data: {
+    id: randomUUID(), date: day, actor: "Test", rows: rooms.map(room => ({
+      room, status: "available", expectedPreviousEventId: previous(room),
+    })),
+  } })).toBeOK();
+  await page.reload();
+  await page.getByRole("button", { name: "Activer le mode sombre", exact: true }).click();
+  await page.mouse.move(0, 0);
+  const articles = page.getByRole("article");
+  await expect(articles).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /Situations en cours/ })).toContainText("2");
+  await expect(page.getByRole("button", { name: /Séjours en cours/ })).toContainText("0");
+  await expect(page.getByRole("button", { name: /Séjours terminés/ })).toContainText("2");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("vie-collective-suivis.png"), animations: "disabled", fullPage: true });
+
+  await articles.filter({ hasText: "Chambre 210" }).getByRole("button", { name: /Consulter l’archive/ }).click();
+  const dialog = page.getByRole("dialog", { name: /Archive · Chambre 210/ });
+  await dialog.getByRole("button", { name: "Marquer comme résolu" }).click();
+  await expect(dialog.getByRole("article")).toContainText("Résolu");
+  await dialog.getByRole("button", { name: "Fermer", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Situations en cours/ })).toContainText("1");
+  await expect(page.getByRole("button", { name: /Situations résolues/ })).toContainText("1");
+  await expect(articles).toHaveCount(2);
+});
+
+test("direction · un ancien script signale une vue partielle et laisse la consultation par chambre disponible", async ({ page }) => {
+  await start(page, true);
+  await page.route("**/api/collective", async route => {
+    const request = route.request().postDataJSON();
+    if (request.type === "list" && request.includeArchives) {
+      await route.continue({ postData: JSON.stringify({ type: "list" }) });
+    } else await route.continue();
+  });
+  await page.reload();
+  await expect(page.getByText(/Seuls les séjours en cours sont affichés/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Tous les séjours/ })).toHaveCount(0);
+  await page.getByLabel("Rechercher une chambre", { exact: true }).fill("210");
+  await expect(page.getByRole("button", { name: /Vérifier l’occupation et consulter/ })).toBeVisible();
 });
 
 test("direction · période, filtres, correction, fiche, rapport et suppression", async ({ page }, testInfo) => {

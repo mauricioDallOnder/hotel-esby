@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Stack, TextField, Typography } from "@mui/material";
 import ManageHistoryOutlined from "@mui/icons-material/ManageHistoryOutlined";
@@ -14,7 +14,10 @@ function period(stay: CollectiveStay) {
   return `Du ${dateTime(stay.from)} au ${dateTime(stay.until!)} · Ch. ${[...new Set(stay.segments.map(s => s.room))].join(", ")}`;
 }
 
-export default function CollectiveVerification({room, refresh}: {room:string; refresh:()=>Promise<void>}) {
+export default function CollectiveVerification({room, refresh, shortcut}: {
+  room: string; refresh: () => Promise<void>;
+  shortcut?: { stayId: string; observationId?: string; close: () => void };
+}) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [review, setReview] = useState<CollectiveReview>();
@@ -23,9 +26,30 @@ export default function CollectiveVerification({room, refresh}: {room:string; re
   const [choices, setChoices] = useState<CollectiveStay[]>([]);
   const [previousId, setPreviousId] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(!!shortcut);
   const current = review?.candidate;
   const prior = archive?.stays[0];
+  const directId = shortcut?.stayId;
+  const blockClose = busy && (!shortcut || !!archive);
+
+  // The overview index has no free text. Authorise and load only the selected stay.
+  useEffect(() => {
+    if (!directId) return;
+    let active = true;
+    registerRequest<CollectiveData>({type:"archive", stayId:directId}).then(result => {
+      const stay = result.stays[0];
+      if (!result.direction || result.stays.length !== 1 || stay.id !== directId || stay.rooms.length ||
+          !stay.segments.some(segment => segment.room === room)) throw new Error("Cette archive n’est plus disponible.");
+      if (active) setArchive(result);
+    }).catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [directId, room]);
+
+  function close() {
+    if (shortcut) shortcut.close();
+    else { setOpen(false); setArchive(undefined); }
+  }
 
   async function run(action:()=>Promise<void>) {
     setBusy(true);
@@ -54,22 +78,24 @@ export default function CollectiveVerification({room, refresh}: {room:string; re
         throw new Error("Occupation modifiée. Vérifiez la fiche.");
       }
       setArchive(updated);
+      void refresh();
     } finally { setBusy(false); }
   }
   return <>
-    <Button startIcon={<ManageHistoryOutlined />} sx={{alignSelf:"flex-start"}} onClick={show}>
+    {!shortcut && <Button startIcon={<ManageHistoryOutlined />} sx={{alignSelf:"flex-start"}} onClick={show}>
       Vérifier l’occupation et consulter les archives
-    </Button>
-    <Dialog open={open} maxWidth={archive ? "md" : "sm"} fullWidth onClose={busy ? undefined : () => setOpen(false)}
+    </Button>}
+    <Dialog open={open || !!shortcut} maxWidth={archive || shortcut ? "md" : "sm"} fullWidth onClose={blockClose ? undefined : close}
       aria-labelledby="register-review" sx={{"& .MuiDialog-paper":{m:{xs:1,sm:4},width:"100%"}}}>
-      <DialogTitle id="register-review">{archive ? "Archive" : "Vérifier l’occupation"} · Chambre {room}</DialogTitle>
+      <DialogTitle id="register-review">{archive || shortcut ? "Archive" : "Vérifier l’occupation"} · Chambre {room}</DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2} sx={{overflowWrap:"anywhere"}}>
           {error && <Alert severity="error">{error}</Alert>}
           {busy && <Typography role="status">Vérification en cours…</Typography>}
           {archive && prior ? <>
             <Alert severity="info">Séjour terminé · {period(prior)}</Alert>
-            <CollectiveDetail room={room} stay={prior} observations={archive.observations} actor={archive.actor} direction busy={busy} save={save} />
+            <CollectiveDetail room={room} stay={prior} observations={archive.observations} actor={archive.actor} direction busy={busy} save={save}
+              historyFirst={!!shortcut} focusId={shortcut?.observationId} />
           </> : review && <>
             {!current ? <>
               <Typography>Vérifiez la fiche de séjours ou renseignez l’occupation avant toute saisie.</Typography>
@@ -118,8 +144,8 @@ export default function CollectiveVerification({room, refresh}: {room:string; re
         </Stack>
       </DialogContent>
       <DialogActions>
-        {archive && <Button disabled={busy} onClick={() => setArchive(undefined)}>Retour</Button>}
-        <Button disabled={busy} onClick={() => {setOpen(false); setArchive(undefined);}}>Fermer</Button>
+        {archive && !shortcut && <Button disabled={busy} onClick={() => setArchive(undefined)}>Retour</Button>}
+        <Button disabled={blockClose} onClick={close}>Fermer</Button>
       </DialogActions>
     </Dialog>
   </>;

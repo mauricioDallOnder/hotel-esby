@@ -151,7 +151,15 @@ test("a replacement stay never exposes the prior report, even via export, and da
     const active = db.call({ type: "list" }, user).data;
     assert.notEqual(active.stays[0].id, stayId);
     assert.deepEqual(active.observations, []);
+    assert.ok(!("archiveIndex" in active));
   }
+  const overview = { type: "list", includeArchives: true } as const;
+  assert.equal(db.call(overview, employee).code, 403);
+  assert.equal(db.call({ ...overview, room: "210" }, director).code, 403);
+  const indexed = db.call(overview, director).data;
+  assert.equal(indexed.archiveIndex.length, 1);
+  assert.equal(indexed.archiveIndex[0].stayId, stayId);
+  assert.doesNotMatch(JSON.stringify(indexed), /confidentielle|Séjour fictif|Agent test|audit|test-agent/);
   assert.equal(db.call({ type: "archive", stayId }).code, 403);
   assert.equal(db.call({ type: "export", stayId, versions: [{ id, version: 1 }] }).code, 403);
   assert.equal(db.call({ type: "archive", stayId }, director).data.observations[0].description, create.description);

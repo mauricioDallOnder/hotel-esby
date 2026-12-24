@@ -13,7 +13,8 @@ export async function POST(request: Request) {
     const actor = await collectiveIdentity(request);
     const parsed = collectiveSchema.safeParse(await readBody(request, 3_000_000));
     if (!parsed.success) throw new DomainError("Vérifiez la date, la chambre et les champs saisis.", 400);
-    if (!actor.direction && ["review", "verify", "archive", "edit", "delete"].includes(parsed.data.type))
+    const archiveIndex = parsed.data.type === "list" && parsed.data.includeArchives;
+    if (!actor.direction && (archiveIndex || ["review", "verify", "archive", "edit", "delete"].includes(parsed.data.type)))
       throw new DomainError("Accès réservé à la direction.", 403);
     return Response.json(await collectiveOperation(parsed.data, actor), {headers});
   } catch (error) {

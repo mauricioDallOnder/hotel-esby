@@ -111,6 +111,50 @@ test("reimport, turnover, empty room, archives, configured retention and protect
   assert.equal(rows.get(id)?.kind,"removed");
   assert.throws(() => run({type:"archive",stayId:first.id},boss,10), /accès/);
 });
+test("the Direction overview indexes a closed shared stay once, without private text or a new occupation", () => {
+  const {run, source, create, first, id} = setup();
+  const linked = roster("205", first.date, first.guestName!);
+  first.linkedRooms = linked.linkedRooms = ["204", "205"];
+  linked.occupancyImportId = first.occupancyImportId;
+  source.workEvents.push(linked);
+  const index = {type:"list", includeArchives:true} as const;
+  run({...create, room:"205", categories:["absence"]});
+  run({type:"follow", id, version:1, interventions:["family"], status:"ongoing", notes:"Suivi confidentiel"});
+  source.workEvents.push(roster("204","2026-03-07","Autre occupation",first));
+  const partial = run(index,boss);
+  assert.deepEqual(partial.archiveIndex, []);
+  assert.equal(partial.observations.length, 1);
+  source.workEvents.push(roster("205","2026-03-07","",linked));
+  assert.throws(() => run(index), {code:403});
+  assert.equal(collectiveSchema.safeParse({...index, room:"204"}).success, false);
+  assert.equal(collectiveSchema.safeParse({...index, includeArchives:"true"}).success, false);
+  for (const user of [boss, staff]) {
+    assert.ok(!("archiveIndex" in run({type:"list"}, user)));
+    assert.ok(!("archiveIndex" in run({type:"list", room:"204"}, user)));
+  }
+  const data = run(index,boss);
+  assert.deepEqual(data.observations, []);
+  assert.deepEqual(data.stays.map(s => s.rooms), [["204"]]);
+  assert.deepEqual(data.archiveIndex, [{
+    id, stayId:first.id, room:"205", occurredAt:fields.occurredAt, createdAt:now, categories:["absence"],
+    origin:fields.origin, interventions:fields.interventions, status:"ongoing", rooms:["204","205"],
+    from:"2026-03-02T08:00", until:"2026-03-07T08:00", followUps:[{at:now, interventions:["family"]}],
+  }]);
+  const detail = run({type:"archive", stayId:first.id},boss);
+  assert.equal(detail.observations[0].followUps[0].notes, "Suivi confidentiel");
+  assert.ok(!("archiveIndex" in detail));
+  assert.deepEqual(run(index,boss,10).archiveIndex, []);
+});
+test("the archive index excludes removed observations and facts outside a corrected stay", () => {
+  const {run, source, first, create, id} = setup();
+  const index = {type:"list", includeArchives:true} as const;
+  run(create);
+  run({...create, id:randomUUID(), occurredAt:"2026-03-09T15:00"});
+  source.workEvents.push(roster("204","2026-03-07","",first));
+  assert.deepEqual(run(index,boss).archiveIndex?.map(entry => entry.id), [id]);
+  run({type:"delete", id, version:1},boss);
+  assert.deepEqual(run(index,boss).archiveIndex, []);
+});
 test("explicit transfer keeps rooms of facts, rejects overlap, supports reversal and retroactive events", () => {
   const {run,create,source,first} = setup();
   run(create);

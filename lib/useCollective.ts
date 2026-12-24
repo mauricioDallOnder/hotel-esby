@@ -29,6 +29,7 @@ export function useCollective(room?: string) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const writing = useRef(false);
+  const includeArchives = !room && role === "direction";
   const requestId = useRef(0);
   const invalidate = useCallback(() => ++requestId.current, []);
   // Only occupancy changes (not other hotel updates) invalidate the current stay.
@@ -39,12 +40,13 @@ export function useCollective(room?: string) {
     const seq = invalidate();
     setLoading(true);
     try {
-      const current = await registerRequest<CollectiveData>({type:"list",room});
+      const current = await registerRequest<CollectiveData>(includeArchives
+        ? { type: "list", includeArchives: true } : { type: "list", room });
       if (requestId.current === seq) { setSnapshot(current); setError(""); }
     } catch (e) {
       if (requestId.current === seq) { setSnapshot(null); setError((e as Error).message); }
     } finally { if (requestId.current === seq) setLoading(false); }
-  }, [invalidate, room]);
+  }, [includeArchives, invalidate, room]);
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
     const visible = () => { if (!document.hidden) void refresh(); };
@@ -77,11 +79,16 @@ export function useCollective(room?: string) {
         setSnapshot(null);
         setError("Occupation terminée. Actualisez la liste des chambres.");
       } else {
-        setSnapshot(result);
+        // An active-stay write returns only active data. Never copy an archive into a room snapshot.
+        setSnapshot(current => includeArchives && result.direction && current?.archiveIndex
+          ? { ...result, archiveIndex: current.archiveIndex.filter(entry => !result.stays.some(stay => stay.id === entry.stayId)) }
+          : result);
         setError("");
       }
     } finally { writing.current = false; setBusy(false); }
-  }, [invalidate]);
+    // Refresh separately so a read failure never prompts a duplicate submission.
+    if (includeArchives) void refresh();
+  }, [includeArchives, invalidate, refresh]);
   const data = useMemo(() => {
     if (!ready || !snapshot || snapshot.direction !== (role === "direction")) return null;
     const waiting = new Set(pending.flatMap(({entry}) =>
@@ -91,6 +98,7 @@ export function useCollective(room?: string) {
     const stays = snapshot.stays.filter(stay => !stay.rooms.some(room => waiting.has(room)));
     const allowed = new Set(stays.map(stay => stay.id));
     return {...snapshot, stays, vacant:snapshot.vacant.filter(room => !waiting.has(room)),
+      archiveIndex: snapshot.archiveIndex?.filter(entry => !entry.rooms.some(room => waiting.has(room))),
       unverified:[...snapshot.unverified, ...waiting], observations:snapshot.observations.filter(o => allowed.has(o.stayId))};
   }, [snapshot, pending, ready, role]);
   return {data, loading, busy, error, refresh, save};

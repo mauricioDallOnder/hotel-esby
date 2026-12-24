@@ -24,7 +24,8 @@ const fields = {
   origin: choice(originLabels), description: text, interventions, status,
 };
 export const collectiveSchema = z.discriminatedUnion("type", [
-  z.strictObject({type:z.literal("list"), room:roomSchema.optional()}),
+  z.strictObject({type:z.literal("list"), room:roomSchema.optional(), includeArchives:z.literal(true).optional()})
+    .refine(command => !command.includeArchives || command.room === undefined),
   z.strictObject({type:z.literal("review"), room:roomSchema}),
   z.strictObject({type:z.literal("verify"), room:roomSchema, id, previousId:id.optional(), expectedLink:id.optional()}),
   z.strictObject({type:z.literal("archive"), stayId:id}),
