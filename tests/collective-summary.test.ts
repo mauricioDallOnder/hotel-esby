@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parisNow, type CollectiveStay, type FollowUp, type Observation } from "../lib/collective";
-import { collectiveSummary, type CollectiveFilters } from "../lib/collectiveSummary";
+import { parisNow, type CollectiveArchiveEntry, type CollectiveStay, type FollowUp, type Observation } from "../lib/collective";
+import { collectiveOverview, collectiveSummary, type CollectiveFilters } from "../lib/collectiveSummary";
 
 const day = "2026-12-22";
 const from = "2026-09-01T10:00";
@@ -15,6 +15,29 @@ const follow = (at: string): FollowUp => ({
   id: at, at, actor: "Test", status: "ongoing", notes: "Note de suivi.", interventions: ["verbal"],
 });
 const summarize = (rows: Observation[], filters: CollectiveFilters = {}) => collectiveSummary(rows, filters, day, context);
+
+test("the hotel view counts a closed linked stay once and respects follow-up dates and status filters", () => {
+  const active = event(day + "T10:00");
+  const archive: CollectiveArchiveEntry = {
+    id: "archive", stayId: "past", room: "210", rooms: ["210", "312"], from, until: day + "T00:00",
+    occurredAt: "2026-12-21T11:00", createdAt: "2026-12-21T12:00", categories: ["absence", "other"],
+    origin: "staff", status: "ongoing", interventions: ["none"],
+    followUps: [{ at: day + "T11:00", interventions: ["management"] }],
+  };
+  const all = collectiveOverview([active], [archive], "all", {}, day);
+  assert.deepEqual(all.counts, { all: 2, active: 1, archived: 1 });
+  assert.deepEqual(all.rows.map(row => row.id), [active.id, archive.id]);
+  assert.deepEqual([all.today, all.week, all.pending, all.ongoing], [1, 2, 1, 1]);
+  assert.deepEqual(collectiveOverview([active], [archive], "active", {}, day).rows, [active]);
+  const filters = { category: "absence", status: "ongoing", intervention: "management" } as const;
+  assert.deepEqual(collectiveOverview([active], [archive], "archived", filters, day).rows, [archive]);
+  const past = { period: "custom", start: "2026-12-01", end: "2026-12-21" } as const;
+  assert.equal(collectiveOverview([active], [archive], "all", { ...past, ...filters }, day).rows.length, 0);
+  const restricted = collectiveOverview([active], [archive], "all", past, day);
+  assert.equal(restricted.ongoing, 1);
+  assert.deepEqual(restricted.rows[0].followUps, []);
+  assert.equal(archive.followUps.length, 1);
+});
 
 test("empty stay, empty selection and invalid intervals stay distinct from populated reports", () => {
   const item = event("2026-12-20T08:30");

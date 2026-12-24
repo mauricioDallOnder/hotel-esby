@@ -9,17 +9,22 @@ import { rooms } from "@/lib/rooms";
 import { useCollective } from "@/lib/useCollective";
 import { RoomField } from "./collective/CollectiveFields";
 import { AddObservation, CollectiveView } from "./collective/CollectiveView";
+import { RoomArchives } from "./collective/ArchiveLinks";
 
 export default function CollectivePage() {
   const { data, loading, error, busy, save, refresh } = useCollective();
   const [room, setRoom] = useState("");
+  const [archive, setArchive] = useState<{ stayId: string; room: string; observationId?: string }>();
+  const openArchive = (stayId: string, room: string, observationId?: string) => setArchive({ stayId, room, observationId });
   const valid = rooms.includes(room);
   const stay = data?.stays.find(s => s.rooms.includes(room));
   const selected = stay && { room, stay };
   const register = data && { data, busy, save };
 
   return <>
-    <PageTitle title="Vie collective" description="Recherchez une chambre pour consulter la synthèse du séjour en cours."
+    <PageTitle title="Vie collective" description={data?.direction && data.archiveIndex
+      ? "Retrouvez les observations par chambre, par période ou par séjour."
+      : "Recherchez une chambre pour consulter la synthèse du séjour en cours."}
       action={register && (!room || selected) ? <AddObservation key={selected?.stay.id || "hotel"} {...register} {...selected} /> : undefined} />
     <Stack spacing={2}>
       <Paper variant="outlined" sx={{ p: 1.5 }}>
@@ -36,8 +41,17 @@ export default function CollectivePage() {
         {data.vacant.includes(room) ? "Cette chambre est actuellement inoccupée." :
           "Occupation à vérifier. La direction doit confirmer le séjour avant toute saisie."}
       </Alert>}
-      {register && (!room || selected) && <CollectiveView key={room + (stay?.id || "")} {...register} selection={selected} />}
+      {data?.direction && !data.archiveIndex && <Alert severity="warning">
+        Seuls les séjours en cours sont affichés. Pour consulter une archive, recherchez la chambre puis ouvrez
+        « Vérifier l’occupation et consulter les archives ». La vue d’ensemble nécessite la mise à jour du script Google.
+      </Alert>}
+      {data?.direction && data.archiveIndex && valid &&
+        <RoomArchives key={"previous-" + room} entries={data.archiveIndex} room={room} open={openArchive} />}
+      {register && (!room || selected) && <CollectiveView key={room + (stay?.id || "")} {...register} selection={selected}
+        openArchive={data?.direction && data.archiveIndex ? openArchive : undefined} />}
       {data?.direction && valid && <CollectiveVerification key={room} room={room} refresh={refresh} />}
+      {data?.direction && archive && <CollectiveVerification key={archive.stayId} room={archive.room} refresh={refresh}
+        shortcut={{ ...archive, close: () => setArchive(undefined) }} />}
     </Stack>
   </>;
 }

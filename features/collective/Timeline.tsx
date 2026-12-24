@@ -1,20 +1,24 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Paper, Snackbar, Stack, Typography } from "@mui/material";
 import EditOutlined from "@mui/icons-material/EditOutlined";
 import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
 import TaskAltRounded from "@mui/icons-material/TaskAltRounded";
 import AddCommentOutlined from "@mui/icons-material/AddCommentOutlined";
+import Inventory2Outlined from "@mui/icons-material/Inventory2Outlined";
 import {
-  categoryLabels, interventionLabels, originLabels, type CollectiveCommand, type CollectiveData,
+  categoryLabels, interventionLabels, originLabels, type CollectiveArchiveEntry, type CollectiveCommand, type CollectiveData,
   type Intervention, type Observation,
 } from "@/lib/collective";
 import { dateTime, StatusChip } from "./CollectiveFields";
 import { ObservationDialog } from "./ObservationDialog";
+import type { OverviewRow } from "@/lib/collectiveSummary";
+import { displayDate } from "@/lib/domain";
+import { ArchiveLink, type OpenArchive } from "./ArchiveLinks";
 
 const interventions = (actions: Intervention[]) => actions.map(action => interventionLabels[action]).join(" · ");
-const categories = (row: Observation) => row.categories.map(key => categoryLabels[key]).join(" · ");
+const categories = (row: OverviewRow) => row.categories.map(key => categoryLabels[key]).join(" · ");
 
 export type Register = {
   data: CollectiveData;
@@ -61,21 +65,54 @@ function HistoryRow({ row, onAction, busy, direction }: {
   </Paper>;
 }
 
+function ArchivedRow({ row, open }: { row: CollectiveArchiveEntry; open: OpenArchive }) {
+  const last = row.followUps.at(-1);
+  return <Paper variant="outlined" component="article" aria-label={`Chambre ${row.room} · Séjour terminé · ${dateTime(row.occurredAt)}`}
+    sx={{ p: { xs: 1.5, sm: 2 }, minWidth: 0, scrollMarginTop: 16, overflowWrap: "anywhere" }}>
+    <Stack spacing={1}>
+      <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+          Chambre {row.room} · <time dateTime={row.occurredAt}>{dateTime(row.occurredAt)}</time>
+        </Typography>
+        <StatusChip status={row.status} />
+      </Stack>
+      <Typography variant="subtitle1" component="h3" sx={{ lineHeight: 1.35, fontWeight: 700 }}>{categories(row)}</Typography>
+      <Stack direction="row" useFlexGap sx={{ gap: 1, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
+        <Box>
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", color: "text.secondary" }}>
+            <Inventory2Outlined fontSize="small" />
+            <Typography variant="body2">
+              Séjour terminé le {displayDate(row.until.slice(0, 10))}
+              {row.rooms.length > 1 && " · Ch. " + row.rooms.join(", ")}
+            </Typography>
+          </Stack>
+          {last && <Typography variant="body2" color="text.secondary">Dernier suivi le {dateTime(last.at)}</Typography>}
+        </Box>
+        <ArchiveLink entry={row} room={row.room} observationId={row.id} open={open} />
+      </Stack>
+    </Stack>
+  </Paper>;
+}
+
 type Action = "edit" | "follow" | "resolve" | "delete";
 type OpenAction = { row: Observation; action: Action };
 
-export function Timeline({ rows, data, busy, save, overview, filtered }: Register & {
-  rows: Observation[]; overview: boolean; filtered: boolean;
+export function Timeline({ rows, data, busy, save, overview, filtered, openArchive, focusId }: Register & {
+  rows: OverviewRow[]; overview: boolean; filtered: boolean; openArchive?: OpenArchive; focusId?: string;
 }) {
-  const initial = overview && !filtered ? 5 : 20;
+  const target = focusId ? rows.findIndex(row => row.id === focusId) : -1;
+  const initial = Math.max(overview && !filtered ? 5 : 20, target + 1);
   const [limit, setLimit] = useState(initial);
   const [item, setItem] = useState<OpenAction>();
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const saving = useRef(false);
   const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (target > 0) list.current?.children[target]?.scrollIntoView({ block: "start" });
+  }, [target]);
   const pending = overview ? rows.filter(row => row.status !== "resolved") : [];
-  function showRow(row: Observation) {
+  function showRow(row: OverviewRow) {
     const index = rows.indexOf(row);
     setLimit(current => Math.max(current, index + 1));
     requestAnimationFrame(() => list.current?.children[index]?.scrollIntoView({ block: "start" }));
@@ -101,10 +138,12 @@ export function Timeline({ rows, data, busy, save, overview, filtered }: Registe
     {overview && <Paper component="aside" variant="outlined" sx={{ p: 2, gridArea: { lg: "1 / 2" } }}>
       <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700 }}>Situations nécessitant un suivi · {pending.length}</Typography>
       {!pending.length && <Typography color="text.secondary" variant="body2">Aucune dans cette sélection.</Typography>}
-      {pending.slice(0, 3).map(row => <Button key={row.id} fullWidth onClick={() => showRow(row)}
+      {pending.slice(0, 3).map(row => <Button key={row.id} fullWidth onClick={() =>
+        "until" in row && openArchive ? openArchive(row.stayId, row.room, row.id) : showRow(row)}
         sx={{ display: "block", textAlign: "left", borderBottom: "1px solid", borderColor: "divider", py: 1, lineHeight: 1.4 }}>
         <Typography component="span" variant="body2" sx={{ fontWeight: 700 }}>Ch. {row.room} · {dateTime(row.occurredAt)}</Typography>
         <Typography component="span" variant="body2" sx={{ display: "block", color: "text.primary" }}>{categories(row)}</Typography>
+        {"until" in row && <Typography component="span" variant="caption" color="text.secondary">Séjour terminé</Typography>}
       </Button>)}
     </Paper>}
     <Stack component="section" spacing={1.5} sx={{ minWidth: 0 }}>
@@ -114,7 +153,9 @@ export function Timeline({ rows, data, busy, save, overview, filtered }: Registe
       {!rows.length && overview && <Typography color="text.secondary">Aucune observation enregistrée sur la période sélectionnée.</Typography>}
       {error && !item && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
       <Stack ref={list} spacing={1.5}>
-        {rows.slice(0, limit).map(row => <HistoryRow key={row.id} row={row} direction={data.direction} busy={busy} onAction={action => {
+        {rows.slice(0, limit).map(row => "until" in row
+          ? openArchive && <ArchivedRow key={row.id} row={row} open={openArchive} />
+          : <HistoryRow key={row.id} row={row} direction={data.direction} busy={busy} onAction={action => {
           setError("");
           if (action === "resolve") void change({ action, row });
           else setItem({ action, row });

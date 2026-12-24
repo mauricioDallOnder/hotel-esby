@@ -1,6 +1,6 @@
 import {
   categoryLabels, fitsStay, interventionLabels, originLabels, statusLabels,
-  type Category, type CollectiveStatus, type CollectiveStay, type Intervention, type Observation, type Origin,
+  type Category, type CollectiveArchiveEntry, type CollectiveStatus, type CollectiveStay, type Intervention, type Observation, type Origin,
 } from "./collective";
 import { displayDate } from "./domain";
 
@@ -83,11 +83,14 @@ function selectionLabels({ room, floor, category, origin, intervention, status }
   ].filter((label): label is string => !!label);
 }
 
-function actions(row: Observation) {
+export type OverviewRow = Observation | CollectiveArchiveEntry;
+export type StayScope = "all" | "active" | "archived";
+
+function actions(row: OverviewRow) {
   return [...row.interventions, ...row.followUps.flatMap(item => item.interventions)].filter(action => action !== "none");
 }
 
-function inSelection(row: Observation, filters: CollectiveFilters) {
+function inSelection(row: OverviewRow, filters: CollectiveFilters) {
   const { room, floor, category, origin, status, intervention } = filters;
   if ((room && room !== row.room) || (floor && !row.room.startsWith(floor)) ||
       (category && !row.categories.includes(category)) || (origin && origin !== row.origin) ||
@@ -238,11 +241,10 @@ function narrative(summary: CollectiveSummary, filters: CollectiveFilters, day: 
   ].filter(Boolean).join("\n\n");
 }
 
-/** Derive the dashboard, room timeline, clipboard text and report from one selection.
- * Dates refer to the events. Later follow-ups are excluded, but status is current. */
-export function collectiveSummary(observations: readonly Observation[], filters: CollectiveFilters, day: string, context?: RoomContext): CollectiveSummary {
-  const { start, end, monday, label } = dateRange(filters, day, context?.stay);
-  const rows: Observation[] = [];
+// Dates refer to the events. Later follow-ups are excluded, but status is current.
+function selectRows<T extends OverviewRow>(observations: readonly T[], filters: CollectiveFilters,
+  { start, end }: ReturnType<typeof dateRange>, context?: RoomContext) {
+  const rows: T[] = [];
   const related = !context || context.stay.segments.some(segment => segment.room === context.room);
   for (const row of observations) {
     if (context && (!related || row.stayId !== context.stay.id || !fitsStay(context.stay, row.room, row.occurredAt))) continue;
@@ -253,17 +255,42 @@ export function collectiveSummary(observations: readonly Observation[], filters:
     if (inSelection(selected, filters)) rows.push(selected);
   }
   rows.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+  return rows;
+}
 
-  const frequencies = new Map<Category, Frequency>();
-  const result: CollectiveSummary = {
-    rows, total: rows.length, verbal: 0, pending: 0, ongoing: 0, resolved: 0, today: 0, week: 0,
-    first: rows.at(-1)?.occurredAt, last: rows[0]?.occurredAt, breakdown: [], text: "",
-    periodLabel: label, filterLabels: selectionLabels(filters), multipleCategories: false,
-  };
+function totals(rows: readonly OverviewRow[], day: string, monday: string) {
+  const result = { pending: 0, ongoing: 0, resolved: 0, today: 0, week: 0 };
   for (const row of rows) {
     result[row.status]++;
     if (dateOf(row.occurredAt) === day) result.today++;
     if (row.occurredAt >= monday) result.week++;
+  }
+  return result;
+}
+
+/** Keep the index separate from full observations in individual summaries and exports. */
+export function collectiveOverview(observations: readonly Observation[], archives: readonly CollectiveArchiveEntry[],
+  scope: StayScope, filters: CollectiveFilters, day: string) {
+  const range = dateRange(filters, day);
+  const all = selectRows([...observations, ...archives], filters, range);
+  const archived = all.filter(row => "until" in row).length;
+  const counts = { all: all.length, active: all.length - archived, archived };
+  const rows = scope === "all" ? all : all.filter(row => ("until" in row) === (scope === "archived"));
+  return { rows, counts, ...totals(rows, day, range.monday) };
+}
+
+export function collectiveSummary(observations: readonly Observation[], filters: CollectiveFilters, day: string, context?: RoomContext): CollectiveSummary {
+  const range = dateRange(filters, day, context?.stay);
+  const { start, end, monday, label } = range;
+  const rows = selectRows(observations, filters, range, context);
+
+  const frequencies = new Map<Category, Frequency>();
+  const result: CollectiveSummary = {
+    rows, total: rows.length, verbal: 0, ...totals(rows, day, monday),
+    first: rows.at(-1)?.occurredAt, last: rows[0]?.occurredAt, breakdown: [], text: "",
+    periodLabel: label, filterLabels: selectionLabels(filters), multipleCategories: false,
+  };
+  for (const row of rows) {
     result.verbal += actions(row).filter(action => action === "verbal").length;
     const categories = new Set(row.categories);
     if (categories.size > 1) result.multipleCategories = true;

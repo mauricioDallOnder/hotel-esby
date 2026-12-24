@@ -36,15 +36,21 @@ export type CollectiveStay = {
   id: string; rooms: string[]; from: string; until?: string;
   segments: {room: string; from: string; until?: string}[];
 };
+export type CollectiveArchiveEntry = Pick<Observation,
+  "id" | "stayId" | "room" | "occurredAt" | "createdAt" | "categories" | "origin" | "interventions" | "status"> & {
+  rooms: string[]; from: string; until: string;
+  followUps: Pick<FollowUp, "at" | "interventions">[];
+};
 export type CollectiveData = {
   stays: CollectiveStay[]; observations: Observation[]; vacant: string[]; unverified: string[];
+  archiveIndex?: CollectiveArchiveEntry[];
   actor: string; direction: boolean;
 };
 export type CollectiveReview = {
   candidate?: { id: string; from: string; confirmed: boolean; previousId?: string };
   archives: CollectiveStay[];
 };
-export type CollectiveRequest = CollectiveCommand | { type: "list"; room?: string }
+export type CollectiveRequest = CollectiveCommand | { type: "list"; room?: string; includeArchives?: true }
   | { type: "review"; room: string }
   | { type: "verify"; room: string; id: string; previousId?: string; expectedLink?: string }
   | { type: "archive"; stayId: string }

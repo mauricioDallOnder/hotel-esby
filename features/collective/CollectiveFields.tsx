@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { Box, Button, Chip, InputAdornment, Stack, TextField, Typography } from "@mui/material";
 import SearchRounded from "@mui/icons-material/SearchRounded";
 import FilterListRounded from "@mui/icons-material/FilterListRounded";
+import RestartAltRounded from "@mui/icons-material/RestartAltRounded";
 import ScheduleRounded from "@mui/icons-material/ScheduleRounded";
 import PendingActionsRounded from "@mui/icons-material/PendingActionsRounded";
 import CheckCircleOutlineRounded from "@mui/icons-material/CheckCircleOutlineRounded";
@@ -60,7 +61,8 @@ export function SelectField<K extends string>({ label, all, value, onChange, cho
   </TextField>;
 }
 
-export function Filters({ stay, filters, change, hasImprovements }: {
+export function Filters({ stay, filters, change, hasImprovements, scopeSelector }: {
+  scopeSelector?: React.ReactNode;
   stay?: CollectiveStay; filters: CollectiveFilters; change: (value: CollectiveFilters) => void; hasImprovements: boolean;
 }) {
   const [more, setMore] = useState(false);
@@ -75,12 +77,17 @@ export function Filters({ stay, filters, change, hasImprovements }: {
   }
   return <Stack spacing={1.5}>
     <Stack direction="row" useFlexGap sx={{ gap: 1, flexWrap: "wrap", alignItems: "center" }}>
-      <Box sx={{ flex: "1 1 152px", minWidth: 0, maxWidth: { sm: 300 } }}>
+      {scopeSelector}
+      <Box sx={{ flex: "1 1 190px", minWidth: 0, maxWidth: { sm: 300 } }}>
         <SelectField label="Période" value={filters.period || "arrival"} choices={periods} onChange={period} />
       </Box>
       <Button variant="outlined" startIcon={<FilterListRounded />} aria-expanded={more} aria-controls={fields}
         onClick={() => setMore(!more)}>Filtres{count > 0 && ` (${count})`}</Button>
-      {(!!count || (filters.period && filters.period !== "arrival")) && <Button onClick={() => change({})}>Réinitialiser</Button>}
+      {(!!count || (filters.period && filters.period !== "arrival")) && <Button onClick={() => change({})}
+        aria-label="Réinitialiser" title="Réinitialiser" sx={{ minWidth: 40, px: 1 }}>
+        <RestartAltRounded sx={{ display: { sm: "none" } }} />
+        <Box component="span" sx={{ display: { xs: "none", sm: "inline" } }}>Réinitialiser</Box>
+      </Button>}
     </Stack>
     {filters.period === "custom" && <Box sx={{ display: "grid", gap: 1, gridTemplateColumns: "repeat(auto-fit, minmax(min(150px, 100%), 1fr))", maxWidth: 500 }}>
       <TextField label="Du" required type="date" value={filters.start || ""} onChange={e => filter("start")(e.target.value)}
