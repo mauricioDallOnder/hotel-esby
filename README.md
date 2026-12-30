@@ -63,7 +63,11 @@ Si vous précisez l’emplacement de la lampe, le détail figure dans la descrip
 
 Dans **Chambres → Checklist**, la tournée prévoit **25 chambres par jour**. Une chambre revient dans la liste **7 jours après le dernier contrôle complet**, quel que soit son état. Les chambres déjà contrôlées entièrement aujourd’hui comptent une seule fois dans l’objectif. Si moins de 25 chambres sont à visiter, la tournée ne propose que celles qui sont dues.
 
-La sélection donne la priorité aux chambres sans contrôle complet, puis aux échéances les plus anciennes. Les chambres retenues sont regroupées du **1er au 3e étage**. Touchez **Continuer la tournée** pour ouvrir la prochaine chambre ou choisissez son numéro sous l’étage voulu. Une visite partielle reste à terminer après les chambres encore à visiter. Ouvrez **Ordre de passage** pour distinguer la première visite et les reprises. Après les 25 contrôles, vous pouvez toujours ouvrir une chambre pour une visite manuelle. Une saisie à une date passée ne lance pas la visite suivante.
+La tournée commence par les chambres jamais contrôlées entièrement, puis suit **la date du dernier contrôle complet, de la plus ancienne à la plus récente**, tous étages confondus. Si la tournée s’arrête en cours de journée, les chambres restantes conservent leur ancienneté le lendemain. Une visite partielle ne remet pas le délai à zéro. Les reprises du jour viennent après les premiers passages.
+
+La vue d’ensemble indique la prochaine chambre. Dans **Ordre de passage**, touchez **Continuer la tournée** ou le numéro d’une chambre. Chaque bouton indique le temps écoulé depuis son dernier contrôle complet. Un même étage peut apparaître plusieurs fois. Dépliez l’encadré **30 jours** pour consulter l’historique des chambres concernées, même au-delà des 25 places du jour. Une chambre **À jour** indique la date de son prochain contrôle. **Contrôle manuel** permet toujours une visite ponctuelle. Une saisie à une date passée ne lance pas la visite suivante.
+
+Au démarrage, l’application vérifie les derniers contrôles et les envois de cet appareil avant de proposer la tournée. Si la connexion échoue, la tournée est indiquée comme **provisoire**. Actualisez les données dès que possible. En cas d’**envoi bloqué**, touchez **Vérifier l’envoi** pour retrouver la saisie et la corriger. Pendant les sept jours suivant sa date, cette visite reste à vérifier séparément et ne compte pas comme un contrôle effectué. Après ce délai, le contrôle peut redevenir nécessaire et l’envoi reste accessible dans les enregistrements.
 
 Dans **Liste des chambres**, recherchez un numéro ou un nom et combinez les filtres **Type de chambre**, étage et occupation. **Réinitialiser** réaffiche toutes les chambres, classées par étage. Les compteurs de la tournée sont informatifs. Chaque fiche affiche le type importé, l’occupation, les urgences et les suivis en cours.
 
@@ -75,7 +79,7 @@ Dans **Équipements**, indiquez le premier défaut sur le point concerné. Pour 
 
 Le résumé signale un doublon entre deux saisies de la même visite. Supprimez la répétition ou précisez les emplacements s’il s’agit de deux défauts distincts. Pour un détecteur de fumée ou un ferme-porte **Absent**, choisissez de signaler le défaut, de le relier à une fiche existante ou de conserver la réponse dans l’historique. Les différences avec le contrôle précédent sont visibles dans l’historique de la chambre.
 
-Un chauffage **Caché** apparaît dans **Priorités à contrôler**, même après une visite complète. Touchez le numéro de chambre pour consulter la fiche et ses photos. Seule la résolution de ce constat retire l’alerte. La réponse **Détectés** pour les cafards alimente directement le suivi des traitements.
+Un chauffage **Caché** apparaît dans **Risque d’incendie · Suivi technique**, même après une visite complète. Touchez le numéro de chambre pour consulter la fiche et ses photos. Seule la résolution de ce constat retire l’alerte. Le suivi technique ne modifie pas la date du prochain contrôle de la chambre. La réponse **Détectés** pour les cafards alimente directement le suivi des traitements.
 
 ### 2. Une occupation compréhensible au premier regard
 

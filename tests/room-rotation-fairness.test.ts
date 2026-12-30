@@ -35,7 +35,7 @@ test("the default daily tour has 25 slots and counts each completed room once", 
   assert.ok(tomorrow.plan.every(room => !initial.plan.includes(room)));
 });
 
-test("deadlines select the daily rooms before the route groups them by floor", () => {
+test("the next action and floor headings keep the oldest visit first, even across floors", () => {
   const day = "2026-11-11";
   const history = [inspection("302", "2026-10-01"), inspection("201", "2026-10-02"),
     inspection("103", "2026-10-03"), inspection("101", "2026-10-04"), inspection("102", "2026-10-05")];
@@ -43,10 +43,48 @@ test("deadlines select the daily rooms before the route groups them by floor", (
   const rotation = roomRotation(history, day, 4, 7, [], eligible);
   assert.deepEqual(rotation.candidates, ["302", "201", "103", "101", "102"]);
   assert.deepEqual(rotation.planByFloor, [
-    { label: "1er étage", rooms: ["103", "101"] }, { label: "2e étage", rooms: ["201"] }, { label: "3e étage", rooms: ["302"] },
+    { label: "3e étage", rooms: ["302"] }, { label: "2e étage", rooms: ["201"] }, { label: "1er étage", rooms: ["103", "101"] },
   ]);
-  assert.deepEqual(rotation.plan, ["103", "101", "201", "302"]);
-  assert.equal(rotation.next, "103");
+  assert.deepEqual(rotation.plan, ["302", "201", "103", "101"]);
+  assert.equal(rotation.next, "302");
+  assert.equal(nextAfterVisit(rotation, "302", true), "201");
+});
+
+test("short days cover all 85 rooms before a second visit, even after reloading the history", () => {
+  const history = rooms.map(room => inspection(room, "2026-11-16"));
+  const seen = new Set<string>();
+  const dailyCapacity = 5;
+  for (let shift = 0; shift < Math.ceil(rooms.length / dailyCapacity); shift++) {
+    const day = addDays("2026-11-30", shift);
+    for (let n = 0; n < dailyCapacity && seen.size < rooms.length; n++) {
+      const rotation = roomRotation([...history].reverse(), day);
+      assert.deepEqual(rotation.planByFloor.flatMap(floor => floor.rooms), rotation.plan);
+      const room = rotation.next!;
+      assert.ok(room && !seen.has(room), `unnecessary repeat on ${day} in room ${room}`);
+      seen.add(room);
+      history.push(inspection(room, day));
+      assert.equal(nextAfterVisit(rotation, room, true), roomRotation(history, day).next);
+    }
+  }
+  assert.equal(seen.size, rooms.length);
+});
+
+test("long waits remain visible beyond the quota and recent room 319 stays out across New Year", () => {
+  const history = [
+    inspection("319", "2026-11-01"), inspection("319", "2026-12-29", "mauvais"),
+    inspection("329", "2026-11-13"), inspection("304", "2026-11-30"),
+    inspection("219", "2026-12-01"), inspection("320", "2026-10-01"),
+  ];
+  const scope = ["319", "329", "304", "219"];
+  const today = roomRotation(history, "2026-12-30", 1, 7, [], scope);
+  assert.deepEqual(today.longWait, ["329", "304"]);
+  assert.deepEqual(today.plan, ["329"]);
+  assert.deepEqual(today.candidates, ["329", "304", "219"]);
+  assert.equal(today.byRoom.get("319")?.dueOn, "2027-01-05");
+  for (let elapsed = 1; elapsed <= 7; elapsed++) {
+    const rotation = roomRotation([...history].reverse(), addDays("2026-12-29", elapsed), 25, 7, [], scope);
+    assert.equal(rotation.plan.includes("319"), elapsed === 7);
+  }
 });
 
 test("continue the route on unattempted floors before retrying a partial visit", () => {
@@ -80,11 +118,11 @@ test("the next action respects the goal after a manual visit, recheck, partial o
   assert.equal(nextAfterVisit(extended, "114", true), undefined);
 });
 
-test("completing an unplanned room removes the last eligible slot before grouping by floor", () => {
+test("completing an unplanned room removes the last eligible slot without displacing the oldest", () => {
   const day = "2026-11-11", scope = ["101", "201", "302"];
   const history = [inspection("101", "2026-10-11"), inspection("201", "2026-10-10"), inspection("302", "2026-10-13")];
   const initial = roomRotation(history, day, 2, 7, [], scope);
-  assert.deepEqual(initial.plan, ["101", "201"]);
+  assert.deepEqual(initial.plan, ["201", "101"]);
   assert.equal(nextAfterVisit(initial, "302", true), "201");
   assert.equal(nextAfterVisit(initial, "302", true), roomRotation([...history, inspection("302", day)], day, 2, 7, [], scope).next);
 });

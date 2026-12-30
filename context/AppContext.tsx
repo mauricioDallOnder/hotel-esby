@@ -109,12 +109,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     inFlight.current = true;
     
     // Background refreshes keep the current screen interactive.
-    if (!hasLoaded.current) {
+    const firstRead = !hasLoaded.current;
+    if (firstRead) {
       setBusy(true);
     }
 
     try {
-      if (!hasLoaded.current) {
+      if (firstRead) {
         try {
           const snapshot = await deviceStore<{ data: Data; at: string } | undefined>("get", "snapshot");
           if (snapshot?.data && Array.isArray(snapshot.data.issues) && Array.isArray(snapshot.data.inspections)) {
@@ -128,7 +129,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       
       const before = visibleIssues.current;
-      const result: Data = await request(fresh ? "/api/hotel?fresh=1" : "/api/hotel");
+      // On startup, confirm the local snapshot against the source before planning
+      // visits. A server instance can still cache a read from before a recent save.
+      const result: Data = await request(fresh || firstRead ? "/api/hotel?fresh=1" : "/api/hotel");
       setData(current => mergeHotelRead(current, result, before));
       setLoaded(true);
       hasLoaded.current = true;

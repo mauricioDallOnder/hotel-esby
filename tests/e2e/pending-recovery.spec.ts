@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { expect, test, type Page } from "./fixtures";
 import { today, type Issue, type State } from "../../lib/domain";
 import type { PendingEntry } from "../../lib/entryQueue";
-import { parseEntry, roomChecks, roomIssue, workEntrySchema, type Entry, type RoomEntry, type RoomInspection, type WorkEntry, type WorkEvent } from "../../lib/rooms";
+import { parseEntry, roomChecks, roomIssue, rooms, workEntrySchema, type Entry, type RoomEntry, type RoomInspection, type WorkEntry, type WorkEvent } from "../../lib/rooms";
+import { roomReceipt } from "./helpers/receipts";
 import { prepareRoomInspection, validateRoomIssuePlan } from "../../lib/roomIssueMatching";
 import { validateWorkEntry, validateWorkPredecessor } from "../../lib/work";
 
@@ -95,6 +96,34 @@ test("the room card resumes today's blocked inspection with the answers already 
   await dialog.getByRole("button", { name: "3. Résumé", exact: true }).click();
   await expect(dialog.getByLabel("Observations et problèmes constatés", { exact: true })).toHaveValue(original.notes);
   expect(control.writes).toHaveLength(0);
+});
+
+test("yesterday's blocked control for 319 opens recovery instead of scheduling a repeat after reload", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-04T12:00:00Z"));
+  const original: RoomEntry = {
+    type: "createRoomInspection", id: crypto.randomUUID(), schemaVersion: 9, room: "319", date: "2026-11-03",
+    actor: "Réception", notes: "Contrôle de la veille", inspectedAt: "2026-11-03T10:00:00Z",
+    condition: "bon", occupied: true, cleaning: null, carpet: "ok", carpetNotes: "",
+    microwave: "non", microwaveCleaning: null, fridgeCleaning: "propre", bugs: "non",
+    checks: roomChecks.map(check => ({ key: check.key, result: "ok" })), photosData: [],
+  };
+  // Without the hold, 319 would be the only room due.
+  const roomInspections = rooms.map(room => {
+    const date = room === "319" ? "2026-10-01" : original.date;
+    return roomReceipt({ ...original, room, date, inspectedAt: date + "T08:00:00Z", id: crypto.randomUUID() }).record;
+  });
+  const control = await fixture(page, { issues: [], inspections: [], roomInspections },
+    [{ entry: original, protocol: 2, attempted: true, blocked: true, error: "Envoi à vérifier." }]);
+  await page.goto("/checklist");
+  const card = page.getByRole("article", { name: "Chambre 319", exact: true });
+  const review = card.getByRole("button", { name: "Reprendre le contrôle de la chambre 319", exact: true });
+  await expect(review).toBeVisible();
+  await expect(card).toContainText("03/11/2026");
+  await expect(page.getByRole("button", { name: "Ouvrir la chambre 319 dans la tournée", exact: true, includeHidden: true })).toHaveCount(0);
+  await review.click();
+  await expect(page.getByRole("button", { name: "Corriger le contrôle", exact: true })).toBeVisible();
+  expect(control.writes).toHaveLength(0);
+  expect((await queued(page))[0]).toMatchObject({ entry: { id: original.id }, blocked: true });
 });
 
 test("a refused checklist reopens its full local contents and is atomically replaced after correction", async ({ page }) => {

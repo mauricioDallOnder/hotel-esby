@@ -15,12 +15,12 @@ function control(room: string, date: string, condition: RoomInspection["conditio
   }).record;
 }
 
-async function fixture(page: Page, completed = 0, withPartial = false) {
+async function fixture(page: Page, completed = 0, withPartial = false, initial?: RoomInspection[]) {
   await page.clock.setFixedTime(new Date(day + "T12:00:00.000Z"));
   await page.setViewportSize({ width: 390, height: 844 });
   expect((await page.request.post("/api/session", { data: { role: "employe", password: "test-employee" } })).ok()).toBeTruthy();
   const data = {
-    records: rooms.filter(room => room !== "101").map(room => control(room,
+    records: initial ?? rooms.filter(room => room !== "101").map(room => control(room,
       room === "102" ? "2026-11-01" : room === "103" ? "2026-11-05" : room === "104" ? "2026-11-04" : "2026-11-10",
       ["103", "104"].includes(room) ? "mauvais" : "bon")),
     writes: 0,
@@ -79,10 +79,43 @@ test("the checklist and dashboard ignore saved goals, extensions and intervals",
   await expect(page.getByText("0 / 25", { exact: true })).toBeVisible();
 });
 
+test("a stale local copy never offers yesterday’s 319 before the fresh read, and a month-old visit comes first", async ({ page }) => {
+  const initial = rooms.map(room => control(room, room === "319" ? "2026-09-01"
+    : room === "219" ? "2026-11-01" : room === "329" ? "2026-10-03" : "2026-11-10"));
+  const data = await fixture(page, 0, false, initial);
+  await expect.poll(() => plannedRooms(page)).toEqual(["319", "329", "219"]);
+  const fresh = [...data.records, control("319", "2026-11-10", "mauvais")];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/hotel*", async route => {
+    await gate;
+    await route.fulfill({ json: { mode: "local", issues: [], inspections: [], familyEvents: [], workEvents: [], roomInspections: fresh } });
+  });
+  try {
+    const read = page.waitForRequest("**/api/hotel*");
+    await page.reload();
+    expect(new URL((await read).url()).searchParams.get("fresh")).toBe("1");
+    await expect(page.getByText(/Vérification des derniers contrôles/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Continuer la tournée|Imprimer le checklist/ })).toHaveCount(0);
+    await expect(page.getByText(/Contrôle complet en retard/)).toHaveCount(0);
+  } finally { release(); }
+  await expect.poll(() => plannedRooms(page)).toEqual(["329", "219"]);
+  const recent = page.getByRole("article", { name: "Chambre 319", exact: true });
+  await expect(recent).toContainText("À jour");
+  await expect(recent).toContainText("Prochain contrôle · 17/11/2026");
+  await expect(page.getByText("1 chambre sans contrôle complet depuis au moins 30 jours")).toBeVisible();
+  await page.getByText("1 chambre sans contrôle complet depuis au moins 30 jours").click();
+  await expect(page.getByRole("button", { name: "Historique · 329 · 39 j" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continuer la tournée · chambre 329" })).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByText("Prochaine chambre · 329")).toBeVisible();
+  expect(data.writes).toBe(0);
+});
+
 test("les reprises suivent les premiers passages, même à un autre étage", async ({ page }) => {
   const data = await fixture(page, 0, true);
-  await expect.poll(() => plannedRooms(page)).toEqual(["102", "104", "302", "101"]);
-  await expect(page.getByRole("button", { name: "Continuer la tournée · chambre 102" })).toBeVisible();
+  await expect.poll(() => plannedRooms(page)).toEqual(["302", "102", "104", "101"]);
+  await expect(page.getByRole("button", { name: "Continuer la tournée · chambre 302" })).toBeVisible();
   await expect(page.getByRole("group", { name: "À reprendre · 1er étage" })).toContainText("101");
   const partial = page.getByRole("article", { name: "Chambre 101", exact: true });
   await expect(partial.getByText("À reprendre", { exact: true })).toBeVisible();

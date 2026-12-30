@@ -1,8 +1,9 @@
 import { latestRoomRecords, roomChecks, roomGroups, rooms, type RoomEntry, type RoomInspection } from "./rooms";
 
-type Record = RoomEntry | RoomInspection;
+type Visit = RoomEntry | RoomInspection;
 export const dailyRoomGoal = 25;
 export const roomIntervalDays = 7;
+export const longWaitDays = 30;
 export const roomFloor: ReadonlyMap<string, string> = new Map(roomGroups.flatMap(floor =>
   floor.rooms.map(room => [room, floor.label] as const)));
 export type RoomRotationDetail = {
@@ -21,24 +22,33 @@ function addCalendarDays(date: string, days: number) {
   return new Date(Date.parse(date + "T12:00:00Z") + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-export function completeRoomInspection(record: Pick<Record, "schemaVersion" | "checks" | "microwave" | "occupied" | "bugs">) {
+// A new item on the form must declare its first version. Never add it
+// retroactively to the controls already completed with an older form.
+const requiredFrom: Record<typeof roomChecks[number]["key"], number> = {
+  taps: 1, switches: 1, leaks: 1, lights: 1, smoke: 1, damage: 1, window: 1,
+  bed: 1, mattress: 1, fridge: 1, door_handle_clear: 2, door_closer: 4,
+  radiator_clear: 5, room_clutter: 6,
+};
+
+export function completeRoomInspection(record: Pick<Visit, "schemaVersion" | "checks" | "microwave" | "occupied" | "bugs">) {
   const version = record.schemaVersion ?? 1;
-  const required = roomChecks.filter(c => c.key !== "room_clutter" || version >= 6)
-    .filter(c => c.key !== "radiator_clear" || version >= 5)
-    .filter(c => c.key !== "door_closer" || version >= 4)
-    .filter(c => c.key !== "door_handle_clear" || version >= 2);
-  return required.every(c => record.checks.some(check => check.key === c.key && check.result !== "non_verifie" &&
+  return roomChecks.every(c => version < requiredFrom[c.key] || record.checks.some(check => check.key === c.key && check.result !== "non_verifie" &&
     (!["radiator_clear", "room_clutter"].includes(check.key) || check.result === "ok" || check.result === "probleme"))) &&
     record.microwave !== "non_verifie" && (version < 4 || (typeof record.occupied === "boolean" && !!record.bugs && record.bugs !== "non_verifie"));
 }
 
-/** Choose by urgency first, then group the first pass and the return visits separately.
- * The screen, next action and printed route all use this exact order. */
-function tourByFloor(candidates: string[], remaining: number, attempted: Set<string>) {
-  const selected = candidates.slice(0, Math.max(0, remaining));
-  return [false, true].flatMap(retry => roomGroups.map(({ label }) => ({
-    label, rooms: selected.filter(room => attempted.has(room) === retry && roomFloor.get(room) === label),
-  }))).filter(floor => floor.rooms.length);
+/** Floor headings describe consecutive stops only. Regrouping all rooms by floor
+ * would push older visits to the end every morning on short working days. */
+function tourByFloor(plan: string[], attempted: Set<string>) {
+  const groups: { label: string; rooms: string[] }[] = [];
+  for (const room of plan) {
+    const label = roomFloor.get(room)!;
+    const previous = groups.at(-1);
+    if (previous?.label === label && attempted.has(previous.rooms[0]) === attempted.has(room)) {
+      previous.rooms.push(room);
+    } else groups.push({ label, rooms: [room] });
+  }
+  return groups;
 }
 
 /** Project the remaining slots before offering "Enregistrer et passer à".
@@ -54,11 +64,10 @@ export function nextAfterVisit(rotation: ReturnType<typeof roomRotation>, room: 
   // don't offer an extra room just because the current one cannot be its own successor.
   if (!complete && !leavesTour && rotation.plan.includes(room) &&
       candidates.every(n => attempted.has(n))) return rotation.plan.find(n => n !== room);
-  const route = tourByFloor(candidates, goal - done, attempted);
-  return route[0]?.rooms[0];
+  return done < goal ? candidates[0] : undefined;
 }
 
-export function roomRotation(history: Record[], day: string, dailyGoal = dailyRoomGoal, intervalDays = roomIntervalDays, deferred: string[] = [], eligibleRooms: readonly string[] = rooms) {
+export function roomRotation(history: Visit[], day: string, dailyGoal = dailyRoomGoal, intervalDays = roomIntervalDays, deferred: string[] = [], eligibleRooms: readonly string[] = rooms) {
   const selected = new Set(eligibleRooms);
   const eligible = rooms.filter(room => selected.has(room));
   const goal = Math.min(eligible.length, Math.max(1, Math.floor(dailyGoal) || dailyRoomGoal));
@@ -97,11 +106,15 @@ export function roomRotation(history: Record[], day: string, dailyGoal = dailyRo
     });
   const deferredRooms = new Set(deferred);
   const candidates = due.filter(room => !deferredRooms.has(room));
-  const planByFloor = tourByFloor(candidates, goal - done.length, attempted);
-  const plan = planByFloor.flatMap(floor => floor.rooms);
+  const plan = candidates.slice(0, Math.max(0, goal - done.length));
+  const planByFloor = tourByFloor(plan, attempted);
+  const longWait = due.filter(room => {
+    const date = byRoom.get(room)!.lastComplete;
+    return date && daysSince(date, day) >= longWaitDays;
+  });
   const covered = eligible.filter(room => latestComplete.has(room) && daysSince(latestComplete.get(room)!.date, day) < interval).length;
   const suggestedGoal = Math.ceil(eligible.length / interval);
   return { total: eligible.length, goal, interval, done, partialToday, due, covered, priorityRooms,
-    candidates, latestComplete, byRoom, neverRooms, overdueRooms, dueToday, suggestedGoal,
+    candidates, latestComplete, byRoom, neverRooms, overdueRooms, dueToday, suggestedGoal, longWait,
     planByFloor, plan, next: plan.at(0), cycleWorkDays: goal ? Math.ceil(eligible.length / goal) : 0 };
 }
