@@ -29,7 +29,7 @@ export default function DashboardPage() {
   const [active, setActive] = useState<Issue | "new" | null>(null);
   const [view, setView] = useState<typeof filters[number]["id"]>("pending");
   const [limit, setLimit] = useState(6);
-  const { rotation, day: date, availabilityStates, currentHistory, workEvents, hasPendingControls } = useRoomTour();
+  const { rotation, day: date, availabilityStates, currentHistory, workEvents, pendingControls, blockedControls, tourLoading, tourStale } = useRoomTour();
   const seeds = useMemo(() => cafardSeedsFromIssues(issues), [issues]);
   const activeCafards = cafardCases(currentHistory, workEvents, seeds).filter(record => record.status !== "resolu");
   const cafardChecks = activeCafards.filter(record => cafardTreatmentReminder(record, date)?.due);
@@ -85,15 +85,20 @@ export default function DashboardPage() {
           <Typography component="h2" sx={{ fontSize: { xs: 19, lg: 22 }, fontWeight: 650 }}>Tournée du jour</Typography>
           <Box sx={{ width: "59%", mb: 2, mt: 0.75 }}>
             <Typography variant="body2" sx={{ color: "#deeee8" }}>
-              {rotation.goal ? <><b>{done} / {rotation.goal}</b> contrôles complets</> : "Aucune chambre à contrôler"}
+              {tourLoading ? "Vérification des contrôles…" : rotation.goal ? <><b>{done} / {rotation.goal}</b> contrôles complets</> : "Aucune chambre à contrôler"}
             </Typography>
-            {rotation.goal > 0 && <LinearProgress variant="determinate" value={Math.min(done / rotation.goal * 100, 100)} aria-label="Progression de la tournée"
+            {!tourLoading && rotation.goal > 0 && <LinearProgress variant="determinate" value={Math.min(done / rotation.goal * 100, 100)} aria-label="Progression de la tournée"
               sx={{ width: "92%", maxWidth: 250, height: 6, borderRadius: "4px", mt: 1.25, backgroundColor: "#ffffff38", "& .MuiLinearProgress-bar": { bgcolor: "#b1efd2" } }} />}
-            {hasPendingControls && <Typography variant="caption">Envois en attente</Typography>}
+            {!tourLoading && <Stack sx={{ mt: 1 }}>
+              {tourStale && <Typography variant="caption">Tournée provisoire</Typography>}
+              {blockedControls.size > 0 && <Typography variant="caption">Envois à vérifier</Typography>}
+              {pendingControls.size > 0 && <Typography variant="caption">Envois en attente</Typography>}
+              {rotation.next && <Typography variant="body2">Prochaine chambre · <strong>{rotation.next}</strong></Typography>}
+            </Stack>}
           </Box>
           <Button component={Link} href="/checklist" endIcon={<ArrowForwardRounded />} variant="contained"
             sx={{ bgcolor: "#fff", color: "#154a40", "&:hover": { bgcolor: "#deeee8" } }}>
-            {rotation.plan.length ? done ? "Continuer la tournée" : "Commencer la tournée" : "Voir les contrôles"}
+            {!tourLoading && rotation.plan.length ? done ? "Continuer la tournée" : "Commencer la tournée" : "Voir les contrôles"}
           </Button>
         </Box>
         <Paper component="section" aria-label="Occupation de l’hôtel" variant="outlined" sx={{ p: { xs: 2, lg: 2.5 } }}>

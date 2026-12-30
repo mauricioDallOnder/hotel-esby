@@ -13,8 +13,8 @@ export function RoomPriorities({ issues }: { issues: Issue[] }) {
     .sort((a, b) => issueRoom(a)!.localeCompare(issueRoom(b)!) || a.date.localeCompare(b.date)), [issues]);
   return <>
     {hazards.length > 0 && <Alert severity="error" aria-label="Priorités à contrôler">
-      <Typography variant="h6">Priorités à contrôler</Typography>
-      <Typography variant="body2">Chauffage encombré · Risque d’incendie. Ouvrez la fiche pour vérifier les observations et les photos.</Typography>
+      <Typography variant="h6">Risque d’incendie · Suivi technique</Typography>
+      <Typography variant="body2">Chauffage encombré. Ouvrez la fiche pour vérifier les observations et les photos. Cette alerte reste active jusqu’à la résolution du problème, même si le contrôle de la chambre est à jour.</Typography>
       <Stack direction="row" useFlexGap sx={{ flexWrap: "wrap", gap: 1, mt: 1 }}>
         {hazards.map(issue => <Button key={issue.id} color="error" variant="outlined" sx={{ minHeight: 44 }}
           onClick={() => setSelected(issue)}>Chambre {issueRoom(issue)}</Button>)}

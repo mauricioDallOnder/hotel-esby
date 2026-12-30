@@ -240,8 +240,9 @@ test("room rotation cards keep equal dimensions on mobile and desktop and known 
   });
   await page.goto("/checklist");
   const tour = page.getByRole("group", { name: "Chambres de la tournée", exact: true });
-  for (const [index, count] of [12, 8, 5].entries()) {
-    const floor = tour.getByRole("group").nth(index);
+  // The three overdue follow-ups stay after all first visits, even on a repeated floor.
+  for (const [position, [index, count]] of [[0, 11], [1, 7], [2, 4], [0, 1], [1, 1], [2, 1]].entries()) {
+    const floor = tour.getByRole("group").nth(position);
     await expect(floor).toHaveAccessibleName(roomGroups[index].label);
     const roomOnFloor = new RegExp(`^Ouvrir la chambre ${index + 1}\\d{2} dans la tournée$`);
     await expect(floor.getByRole("button", { name: roomOnFloor })).toHaveCount(count);
